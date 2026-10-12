@@ -32,7 +32,7 @@ object SampleAudioGenerator {
             title = "Naasir 8D Spatial Anthem",
             artist = "Naasir Studio",
             album = "Spatial Horizons",
-            durationSeconds = 8,
+            durationSeconds = 2,
             melodyType = 1
         ),
         SampleTrackDef(
@@ -40,7 +40,7 @@ object SampleAudioGenerator {
             title = "Midnight Cyber Resonance",
             artist = "Acoustic Lab",
             album = "Surround Odyssey",
-            durationSeconds = 8,
+            durationSeconds = 2,
             melodyType = 2
         ),
         SampleTrackDef(
@@ -48,7 +48,7 @@ object SampleAudioGenerator {
             title = "Lo-Fi Spatial Breeze",
             artist = "Chill Horizon",
             album = "Binaural Dreams",
-            durationSeconds = 8,
+            durationSeconds = 2,
             melodyType = 3
         )
     )
@@ -67,7 +67,15 @@ object SampleAudioGenerator {
 
     fun getDemoSongs(context: Context): List<Song> {
         val samplesDir = File(context.filesDir, "samples").apply { mkdirs() }
-        ensureSampleTracksExist(context)
+        val needGeneration = SAMPLE_TRACKS.any { def ->
+            val file = File(samplesDir, def.filename)
+            !file.exists() || file.length() < 1000
+        }
+        if (needGeneration) {
+            kotlin.concurrent.thread(name = "demo-wav-gen", isDaemon = true) {
+                ensureSampleTracksExist(context)
+            }
+        }
         return SAMPLE_TRACKS.mapIndexed { index, def ->
             val file = File(samplesDir, def.filename)
             Song(
@@ -97,7 +105,11 @@ object SampleAudioGenerator {
             val minExpectedSize = 44100 * 2 * 2 * track.durationSeconds
             if (!file.exists() || file.length() < (minExpectedSize - 1000)) {
                 try {
-                    generateWavFile(file, track.durationSeconds, track.melodyType)
+                    val tmpFile = File(samplesDir, "${track.filename}.tmp")
+                    generateWavFile(tmpFile, track.durationSeconds, track.melodyType)
+                    if (tmpFile.exists() && tmpFile.length() > 1000) {
+                        tmpFile.renameTo(file)
+                    }
                 } catch (_: Throwable) {}
             }
             if (file.exists() && file.length() > 1000) {

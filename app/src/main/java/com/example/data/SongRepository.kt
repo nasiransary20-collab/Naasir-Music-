@@ -156,7 +156,6 @@ class SongRepository(
 
         // Fresh install / zero device songs: provide starter tracks immediately
         try {
-            com.example.audio.SampleAudioGenerator.ensureSampleTracksExist(ctx)
             val demoSongs = com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
             if (demoSongs.isNotEmpty()) {
                 if (songDao != null) {
@@ -167,7 +166,7 @@ class SongRepository(
                 return@withContext demoSongs
             }
         } catch (e: Exception) {
-            android.util.Log.e("SongRepository", "Failed to generate sample tracks: ${e.message}", e)
+            android.util.Log.e("SongRepository", "Failed to get sample tracks: ${e.message}", e)
         }
 
         cached.ifEmpty { com.example.audio.SampleAudioGenerator.getDemoSongs(ctx) }

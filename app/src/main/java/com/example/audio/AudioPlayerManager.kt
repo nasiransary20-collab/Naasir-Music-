@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.EnvironmentalReverb
@@ -1003,10 +1004,18 @@ class AudioPlayerManager(
         // 4. Hardware Equalizer (Priority 0)
         if (isEqualizerSupported) {
             try {
-                hardwareEqualizer = Equalizer(0, audioSessionId).apply {
-                    enabled = _state.value.equalizerState.isEnabled || _state.value.dpsEnabled
+                val hasHwEqualizer = try {
+                    AudioEffect.queryEffects()?.any { it.type == AudioEffect.EFFECT_TYPE_EQUALIZER } ?: true
+                } catch (_: Throwable) { true }
+                if (hasHwEqualizer) {
+                    hardwareEqualizer = Equalizer(0, audioSessionId).apply {
+                        enabled = _state.value.equalizerState.isEnabled || _state.value.dpsEnabled
+                    }
+                    Log.d(TAG, "Hardware Equalizer attached to session $audioSessionId with ${hardwareEqualizer?.numberOfBands} bands")
+                } else {
+                    hardwareEqualizer = null
+                    isEqualizerSupported = false
                 }
-                Log.d(TAG, "Hardware Equalizer attached to session $audioSessionId with ${hardwareEqualizer?.numberOfBands} bands")
             } catch (t: Throwable) {
                 Log.d(TAG, "Hardware Equalizer not supported: ${t.message}")
                 hardwareEqualizer = null

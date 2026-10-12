@@ -87,16 +87,21 @@ object AudioScanner {
             Log.e(TAG, "Error in MediaStore scan: ${e.message}", e)
         }
 
-        // Pipeline B: Direct file system discovery across storage directories to catch any unindexed .mp3 files
-        val directFiles = scanStorageFilesDirectly(context)
-
-        // Merge both pipelines seamlessly
+        // Pipeline B: Direct file system discovery only if MediaStore returned empty or for quick unindexed Download check
         val combined = mutableListOf<Song>()
         combined.addAll(mediaStoreSongs)
-        val existingPaths = mediaStoreSongs.mapNotNull { it.path.takeIf { p -> p.isNotBlank() }?.lowercase() }.toSet()
-        for (directSong in directFiles) {
-            if (directSong.path.lowercase() !in existingPaths) {
-                combined.add(directSong)
+
+        if (mediaStoreSongs.isEmpty()) {
+            val directFiles = scanStorageFilesDirectly(context)
+            combined.addAll(directFiles)
+        } else {
+            // MediaStore already indexed device audio; perform fast lightweight top-level download check
+            val quickNew = scanQuickNewFiles(context, 0L)
+            val existingPaths = mediaStoreSongs.mapNotNull { it.path.takeIf { p -> p.isNotBlank() }?.lowercase() }.toSet()
+            for (directSong in quickNew) {
+                if (directSong.path.lowercase() !in existingPaths) {
+                    combined.add(directSong)
+                }
             }
         }
 
@@ -252,19 +257,15 @@ object AudioScanner {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_RECORDINGS)?.let { candidateDirectories.add(it) }
             }
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PODCASTS)?.let { candidateDirectories.add(it) }
-            Environment.getExternalStorageDirectory()?.let { candidateDirectories.add(it) }
             candidateDirectories.add(File("/storage/emulated/0/Music"))
             candidateDirectories.add(File("/storage/emulated/0/Download"))
-            candidateDirectories.add(File("/sdcard/Music"))
-            candidateDirectories.add(File("/sdcard/Download"))
         } catch (_: Exception) {}
 
         val uniqueDirs = candidateDirectories.filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
         val audioFilesToScan = mutableListOf<File>()
 
         for (dir in uniqueDirs) {
-            findAudioFilesRecursive(dir, audioFilesToScan, maxDepth = 4, currentDepth = 0)
+            findAudioFilesRecursive(dir, audioFilesToScan, maxDepth = 2, currentDepth = 0)
         }
 
         if (audioFilesToScan.isEmpty()) return emptyList()
@@ -275,52 +276,37 @@ object AudioScanner {
             MediaScannerConnection.scanFile(context, paths, null, null)
         } catch (_: Exception) {}
 
-        val retriever = MediaMetadataRetriever()
         for (file in audioFilesToScan) {
             if (!scannedPaths.add(file.absolutePath.lowercase())) continue
             try {
-                var title: String? = null
-                var artist: String? = null
-                var album: String? = null
-                var durationMs: Long = 0L
-                var genre: String? = null
-
-                try {
-                    retriever.setDataSource(file.absolutePath)
-                    title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                    genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                    val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    durationMs = durStr?.toLongOrNull() ?: 0L
-                } catch (_: Exception) {}
-
-                val finalTitle = title?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
-                val finalArtist = artist?.takeIf { it.isNotBlank() && !it.contains("<unknown>", ignoreCase = true) } ?: "Unknown Artist"
-                val finalAlbum = album?.takeIf { it.isNotBlank() && !it.contains("<unknown>", ignoreCase = true) } ?: (file.parentFile?.name ?: "Local Music")
+                val rawName = file.nameWithoutExtension
+                val (parsedArtist, parsedTitle) = if (rawName.contains(" - ")) {
+                    val parts = rawName.split(" - ", limit = 2)
+                    parts[0].trim() to parts[1].trim()
+                } else {
+                    "Unknown Artist" to rawName
+                }
                 val finalFolder = file.parentFile?.name?.ifBlank { "Music" } ?: "Music"
-
                 val stableId = (file.absolutePath.hashCode().toLong() and 0x7FFFFFFF).let { if (it == 0L) file.length() else it }
 
                 foundSongs.add(
                     Song(
                         id = stableId,
-                        title = finalTitle,
-                        artist = finalArtist,
-                        album = finalAlbum,
-                        durationMs = durationMs,
+                        title = parsedTitle.ifBlank { rawName },
+                        artist = parsedArtist,
+                        album = finalFolder,
+                        durationMs = 0L,
                         uri = Uri.fromFile(file),
                         path = file.absolutePath,
                         isDemoTrack = false,
                         folder = finalFolder,
-                        albumArtist = finalArtist,
-                        genre = genre ?: "Music",
+                        albumArtist = parsedArtist,
+                        genre = "Music",
                         dateAdded = file.lastModified() / 1000L
                     )
                 )
             } catch (_: Exception) {}
         }
-        try { retriever.release() } catch (_: Exception) {}
 
         return foundSongs
     }
