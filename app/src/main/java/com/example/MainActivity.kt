@@ -84,6 +84,10 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     if (intent?.getBooleanExtra(com.example.audio.FloatingPlayerService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
       musicViewModel.selectTab(com.example.viewmodel.AppTab.NOW_PLAYING)
+    } else {
+      // Explicitly set default tab to ALL_SONGS and category to SONGS on app launch
+      musicViewModel.selectTab(com.example.viewmodel.AppTab.ALL_SONGS)
+      musicViewModel.setActiveCategory(com.example.model.LibraryCategory.SONGS)
     }
 
     setContent {

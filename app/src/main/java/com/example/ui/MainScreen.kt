@@ -256,8 +256,16 @@ fun MainScreen(
         }
     }
 
+    // Explicitly guarantee navigation drawer is closed on app launch
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
+
+    // Ensure drawer is closed upon initial launch
+    LaunchedEffect(Unit) {
+        if (drawerState.isOpen) {
+            drawerState.close()
+        }
+    }
 
     // Intercept back press when drawer is open, or on another tab to return to library smoothly
     BackHandler(enabled = drawerState.isOpen || uiState.selectedTab != AppTab.ALL_SONGS) {
