@@ -330,8 +330,12 @@ class AudioPlayerManager(
 
     fun loadSongSilently(song: Song, initialPositionMs: Long = 0L) {
         isUserInitiatedPlay = false
-        scope.launch(Dispatchers.Main.immediate) {
-            prepareAndSetup(song, autoPlay = false, initialSeekPos = initialPositionMs)
+        scope.launch(Dispatchers.IO) {
+            try {
+                prepareAndSetup(song, autoPlay = false, initialSeekPos = initialPositionMs)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Silent pre-load failed: ${t.message}")
+            }
         }
     }
 
@@ -1187,7 +1191,7 @@ class AudioPlayerManager(
     }
 
     private fun applySpatialSettings() {
-        if (currentAttachedAudioSessionId <= 0 && mediaPlayer != null) {
+        if (currentAttachedAudioSessionId <= 0 && mediaPlayer != null && _state.value.isPlaying) {
             val sessionId = try { mediaPlayer?.audioSessionId ?: 0 } catch (t: Throwable) { 0 }
             if (sessionId > 0) {
                 initAudioEffects(sessionId)
@@ -1291,7 +1295,7 @@ class AudioPlayerManager(
     }
 
     private fun applyEqualizerBandsInternal() {
-        if (currentAttachedAudioSessionId <= 0 && mediaPlayer != null) {
+        if (currentAttachedAudioSessionId <= 0 && mediaPlayer != null && _state.value.isPlaying) {
             val sessionId = try { mediaPlayer?.audioSessionId ?: 0 } catch (t: Throwable) { 0 }
             if (sessionId > 0) {
                 initAudioEffects(sessionId)

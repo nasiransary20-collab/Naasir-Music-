@@ -73,8 +73,6 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     if (intent?.getBooleanExtra(com.example.audio.FloatingPlayerService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
       musicViewModel.selectTab(com.example.viewmodel.AppTab.NOW_PLAYING)
-    } else {
-      musicViewModel.selectTab(com.example.viewmodel.AppTab.ALL_SONGS)
     }
 
     setContent {
@@ -92,11 +90,10 @@ class MainActivity : ComponentActivity() {
           color = MaterialTheme.colorScheme.background
         ) {
           Box(modifier = Modifier.fillMaxSize()) {
-            // Main App loads immediately in background for instantaneous responsiveness
-            MainScreen(viewModel = musicViewModel)
-
-            // Sleek JetAudio-style launch animation on app launch
-            if (isSplashActive) {
+            if (!isSplashActive) {
+              MainScreen(viewModel = musicViewModel)
+            } else {
+              // Sleek JetAudio-style launch animation displays instantly on frame 0
               LaunchAnimationScreen(
                 onAnimationFinished = {
                   isSplashActive = false

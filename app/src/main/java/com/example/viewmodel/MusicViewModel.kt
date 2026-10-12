@@ -111,10 +111,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         context = application
     )
 
-    private val initialSongsList: List<Song> = songRepository.getInitialCachedSongsFast()
-    private val _rawScannedSongs = MutableStateFlow<List<Song>>(initialSongsList)
-    private val _allSongs = MutableStateFlow<List<Song>>(initialSongsList)
-    private val _simpleSongs = MutableStateFlow<List<Song>>(initialSongsList)
+    private val _rawScannedSongs = MutableStateFlow<List<Song>>(emptyList())
+    private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
+    private val _simpleSongs = MutableStateFlow<List<Song>>(emptyList())
     private val _searchQuery = MutableStateFlow("")
     private val _isScanning = MutableStateFlow(false)
     private val _activeCategory = MutableStateFlow(LibraryCategory.SONGS)
@@ -338,7 +337,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = sortSongList(initialSongsList, prefsManager.loadSongSortOption())
+        initialValue = emptyList()
     )
 
     private data class LibraryData(
@@ -520,9 +519,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = MusicUiState(
-            songs = initialSongsList,
-            simpleSongs = initialSongsList,
-            filteredSongs = initialSongsList,
+            songs = emptyList(),
+            simpleSongs = emptyList(),
+            filteredSongs = emptyList(),
             selectedTab = AppTab.ALL_SONGS,
             isScanning = false,
             selectedTheme = _selectedTheme.value,
@@ -550,59 +549,61 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        // Restore saved equalizer, spatial audio, playback parameters, and favorites into audio player
-        val savedEq = prefsManager.loadEqualizer()
-        val savedFavs = prefsManager.loadFavorites()
-        val savedShuffle = prefsManager.loadLastShuffle()
-        val savedRepeat = try {
-            com.example.model.RepeatMode.valueOf(prefsManager.loadLastRepeat())
-        } catch (t: Throwable) {
-            com.example.model.RepeatMode.OFF
+        // Offload audio engine settings & preferences restoration to background thread (Dispatchers.Default)
+        viewModelScope.launch(Dispatchers.Default) {
+            val savedEq = prefsManager.loadEqualizer()
+            val savedFavs = prefsManager.loadFavorites()
+            val savedShuffle = prefsManager.loadLastShuffle()
+            val savedRepeat = try {
+                com.example.model.RepeatMode.valueOf(prefsManager.loadLastRepeat())
+            } catch (t: Throwable) {
+                com.example.model.RepeatMode.OFF
+            }
+            val savedAppVol = prefsManager.loadAppVolume()
+
+            playerManager.restoreSavedSettings(
+                equalizerState = savedEq,
+                favorites = savedFavs,
+                shuffle = savedShuffle,
+                repeat = savedRepeat,
+                appVolume = savedAppVol
+            )
+
+            // Restore playback speed and pitch
+            val savedSpeed = prefsManager.loadPlaybackSpeed()
+            val savedPitch = prefsManager.loadPlaybackPitch()
+            playerManager.setPlaybackSpeed(savedSpeed)
+            playerManager.setPlaybackPitch(savedPitch)
+
+            // Restore spatial preferences with 8D auto-rotate off by default
+            val restoredSpatial = prefsManager.loadSpatial(playerManager.state.value)
+            playerManager.restoreSavedSettings(savedEq, savedFavs)
+            playerManager.setAutoRotateSpeed(restoredSpatial.autoRotateSpeedSec)
+            playerManager.setAutoRotateDirection(restoredSpatial.autoRotateDirection)
+            playerManager.setStereoWidth(restoredSpatial.stereoWidth)
+            playerManager.setVirtualizer(restoredSpatial.virtualizerEnabled, restoredSpatial.virtualizerStrength)
+            playerManager.setBassBoost(restoredSpatial.bassBoostEnabled, restoredSpatial.bassBoostStrength)
+            playerManager.setSpatialEnvironment(restoredSpatial.spatialEnvironment)
+            playerManager.setReverbMaster(restoredSpatial.reverbMasterEnabled)
+            playerManager.setReverbWetDryMix(restoredSpatial.reverbWetDryMix)
+            playerManager.setReverbDecayTime(restoredSpatial.reverbDecayTime)
+            playerManager.setDpsMaster(restoredSpatial.dpsEnabled)
+            playerManager.setDpsProfile(restoredSpatial.dpsProfile)
+            playerManager.setDpsBassBoost(restoredSpatial.dpsBassBoost)
+            playerManager.setDpsClarity(restoredSpatial.dpsClarity)
+            playerManager.setSoundstageDistance(restoredSpatial.soundstageDistance)
+            playerManager.setHeadShadowEnabled(restoredSpatial.headShadowEnabled)
+            playerManager.setBinauralWidener(restoredSpatial.binauralWidener)
+
+            // Restore Stereo Delay settings
+            playerManager.setDelayEnabled(restoredSpatial.delayEnabled)
+            playerManager.setDelayTimeMs(restoredSpatial.delayTimeMs)
+            playerManager.setDelayFeedbackPercent(restoredSpatial.delayFeedbackPercent)
+            playerManager.setDelayMixPercent(restoredSpatial.delayMixPercent)
+
+            // Auto rotate defaults to false on app launch per Request 5
+            playerManager.setAutoRotateEnabled(false)
         }
-        val savedAppVol = prefsManager.loadAppVolume()
-
-        playerManager.restoreSavedSettings(
-            equalizerState = savedEq,
-            favorites = savedFavs,
-            shuffle = savedShuffle,
-            repeat = savedRepeat,
-            appVolume = savedAppVol
-        )
-
-        // Restore playback speed and pitch
-        val savedSpeed = prefsManager.loadPlaybackSpeed()
-        val savedPitch = prefsManager.loadPlaybackPitch()
-        playerManager.setPlaybackSpeed(savedSpeed)
-        playerManager.setPlaybackPitch(savedPitch)
-
-        // Restore spatial preferences with 8D auto-rotate off by default
-        val restoredSpatial = prefsManager.loadSpatial(playerManager.state.value)
-        playerManager.restoreSavedSettings(savedEq, savedFavs)
-        playerManager.setAutoRotateSpeed(restoredSpatial.autoRotateSpeedSec)
-        playerManager.setAutoRotateDirection(restoredSpatial.autoRotateDirection)
-        playerManager.setStereoWidth(restoredSpatial.stereoWidth)
-        playerManager.setVirtualizer(restoredSpatial.virtualizerEnabled, restoredSpatial.virtualizerStrength)
-        playerManager.setBassBoost(restoredSpatial.bassBoostEnabled, restoredSpatial.bassBoostStrength)
-        playerManager.setSpatialEnvironment(restoredSpatial.spatialEnvironment)
-        playerManager.setReverbMaster(restoredSpatial.reverbMasterEnabled)
-        playerManager.setReverbWetDryMix(restoredSpatial.reverbWetDryMix)
-        playerManager.setReverbDecayTime(restoredSpatial.reverbDecayTime)
-        playerManager.setDpsMaster(restoredSpatial.dpsEnabled)
-        playerManager.setDpsProfile(restoredSpatial.dpsProfile)
-        playerManager.setDpsBassBoost(restoredSpatial.dpsBassBoost)
-        playerManager.setDpsClarity(restoredSpatial.dpsClarity)
-        playerManager.setSoundstageDistance(restoredSpatial.soundstageDistance)
-        playerManager.setHeadShadowEnabled(restoredSpatial.headShadowEnabled)
-        playerManager.setBinauralWidener(restoredSpatial.binauralWidener)
-
-        // Restore Stereo Delay settings
-        playerManager.setDelayEnabled(restoredSpatial.delayEnabled)
-        playerManager.setDelayTimeMs(restoredSpatial.delayTimeMs)
-        playerManager.setDelayFeedbackPercent(restoredSpatial.delayFeedbackPercent)
-        playerManager.setDelayMixPercent(restoredSpatial.delayMixPercent)
-
-        // Auto rotate defaults to false on app launch per Request 5
-        playerManager.setAutoRotateEnabled(false)
 
         // Observe playback state: instantly dismiss custom volume HUD when paused or stopped
         viewModelScope.launch {
@@ -720,26 +721,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Instantly prime playlist and first track into Now Playing on frame 0
-        if (initialSongsList.isNotEmpty()) {
-            playerManager.setPlaylist(initialSongsList)
-            ensureTrackLoaded(autoPlay = false)
-        }
-
-        // Background synchronization and demo track assurance strictly on Dispatchers.IO
+        // Background media scanning and cache loading strictly on Dispatchers.IO
         viewModelScope.launch(Dispatchers.IO) {
-            val hasPerm = _hasStoragePermission.value
-            val isOnlyDemo = initialSongsList.isEmpty() || initialSongsList.all { it.isDemoTrack }
+            _isScanning.value = true
+
+            // Fast phase: Load cached songs from JSON or Room without blocking Main thread
+            val cachedSongs = songRepository.getCachedSongs() ?: emptyList()
+            val initial = if (cachedSongs.isNotEmpty()) {
+                cachedSongs
+            } else {
+                try {
+                    com.example.audio.SampleAudioGenerator.getDemoSongs(getApplication())
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+
+            if (initial.isNotEmpty()) {
+                withContext(Dispatchers.Main.immediate) {
+                    _allSongs.value = initial
+                    _rawScannedSongs.value = initial
+                    _simpleSongs.value = initial
+                    playerManager.setPlaylist(initial)
+                    ensureTrackLoaded(autoPlay = false)
+                }
+            }
 
             // Ensure physical sample audio files exist in app cache
             try {
                 com.example.audio.SampleAudioGenerator.ensureSampleTracksExist(getApplication())
             } catch (_: Throwable) {}
 
+            val hasPerm = _hasStoragePermission.value
+            val isOnlyDemo = initial.isEmpty() || initial.all { it.isDemoTrack }
+
             // If storage permission is already granted or we need real songs, sync in background
             if (hasPerm || isOnlyDemo) {
                 val fresh = songRepository.syncWithMediaStore(forceRescan = isOnlyDemo)
-                if (fresh.isNotEmpty() && fresh != initialSongsList) {
+                if (fresh.isNotEmpty() && fresh != initial) {
                     withContext(Dispatchers.Main.immediate) {
                         _allSongs.value = fresh
                         _rawScannedSongs.value = fresh

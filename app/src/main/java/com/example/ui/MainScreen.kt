@@ -96,6 +96,7 @@ import com.example.ui.components.MiniPlayer
 import com.example.ui.components.NaasirMusicLogo
 import com.example.ui.components.RightEdgeSpeedometerVolumeGauge
 import com.example.ui.components.SideNavigationDrawerContent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.LibraryScreen
@@ -158,6 +159,7 @@ fun MainScreen(
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
         }
         if (ungranted.isNotEmpty()) {
+            delay(350L)
             permissionLauncher.launch(ungranted.toTypedArray())
         }
     }
