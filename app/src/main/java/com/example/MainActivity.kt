@@ -26,7 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.ui.MainScreen
+import com.example.ui.screens.LaunchAnimationScreen
 import com.example.ui.screens.LoadingScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.MusicViewModel
@@ -83,11 +85,25 @@ class MainActivity : ComponentActivity() {
         naturalTheme = activeTheme,
         isDarkTheme = isDarkTheme
       ) {
+        var isSplashActive by rememberSaveable { mutableStateOf(true) }
+
         Surface(
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background
         ) {
-          MainScreen(viewModel = musicViewModel)
+          Box(modifier = Modifier.fillMaxSize()) {
+            // Main App loads immediately in background for instantaneous responsiveness
+            MainScreen(viewModel = musicViewModel)
+
+            // Sleek JetAudio-style launch animation on app launch
+            if (isSplashActive) {
+              LaunchAnimationScreen(
+                onAnimationFinished = {
+                  isSplashActive = false
+                }
+              )
+            }
+          }
         }
       }
     }
