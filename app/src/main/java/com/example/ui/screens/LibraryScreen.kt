@@ -357,6 +357,13 @@ fun LibraryScreen(
     val landingListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val groupedListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
+    // Explicitly guarantee the songs list starts strictly at the very top (index 0) on launch
+    LaunchedEffect(selectedCategory) {
+        if (selectedCategory == LibraryCategory.SONGS) {
+            songListState.scrollToItem(0)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
