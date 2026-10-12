@@ -7,7 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.audio.MediaContentObserver
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -39,18 +42,20 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
-    try {
-      if (mediaContentObserver == null) {
-        mediaContentObserver = MediaContentObserver(
-          context = applicationContext,
-          coroutineScope = lifecycleScope
-        ) {
-          musicViewModel.syncNewSongsSilently()
+    lifecycleScope.launch(Dispatchers.IO) {
+      try {
+        if (mediaContentObserver == null) {
+          mediaContentObserver = MediaContentObserver(
+            context = applicationContext,
+            coroutineScope = lifecycleScope
+          ) {
+            musicViewModel.syncNewSongsSilently()
+          }
+          mediaContentObserver?.register()
         }
-        mediaContentObserver?.register()
+      } catch (e: Exception) {
+        android.util.Log.e("MainActivity", "Error registering MediaContentObserver: ${e.message}", e)
       }
-    } catch (e: Exception) {
-      android.util.Log.e("MainActivity", "Error registering MediaContentObserver: ${e.message}", e)
     }
   }
 
@@ -63,10 +68,17 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // 1. Android Core SplashScreen API: Installs immediately before super.onCreate
+    val splashScreen = installSplashScreen()
     super.onCreate(savedInstanceState)
-    try {
-      com.example.audio.MediaNotificationManager.createNotificationChannel(this)
-    } catch (_: Exception) {}
+
+    // 2. Offload channel creation to background coroutine thread so main thread is not blocked
+    lifecycleScope.launch(Dispatchers.IO) {
+      try {
+        com.example.audio.MediaNotificationManager.createNotificationChannel(applicationContext)
+      } catch (_: Exception) {}
+    }
+
     try {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     } catch (_: Exception) {}

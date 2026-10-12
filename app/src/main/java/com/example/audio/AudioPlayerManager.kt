@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.cos
@@ -197,42 +199,14 @@ class AudioPlayerManager(
         instance = this
         startAutoRotateLoop()
         registerAudioBecomingNoisyReceiver()
-        warmUpEngine()
     }
 
     /**
-     * Pre-warms the MediaPlayer and audio attributes on background/standby so
-     * when the user taps play on any song, playback starts instantly with 0ms delay.
+     * Engine warm-up placeholder (kept for API compatibility).
+     * Creating unattached MediaPlayers on startup is intentionally avoided to prevent native race conditions.
      */
     fun warmUpEngine() {
-        scope.launch(Dispatchers.Default) {
-            try {
-                if (mediaPlayer == null) {
-                    val player = MediaPlayer().apply {
-                        setOnErrorListener { mp, what, extra ->
-                            Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
-                            scope.launch(Dispatchers.Main.immediate) {
-                                _state.update { it.copy(isPlaying = false) }
-                                try { mp.reset() } catch (_: Throwable) {}
-                            }
-                            true
-                        }
-                        try {
-                            setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
-                        } catch (_: Throwable) {}
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .build()
-                        )
-                    }
-                    mediaPlayer = player
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "Engine warm-up: ${t.message}")
-            }
-        }
+        // No-op: MediaPlayers are instantiated cleanly on-demand per song
     }
 
     private var isNoisyReceiverRegistered: Boolean = false
@@ -328,193 +302,254 @@ class AudioPlayerManager(
         currentShufflePointer = 0
     }
 
+    private val prepareMutex = Mutex()
+    private var prepareJob: Job? = null
+    @Volatile
+    private var preparingSongId: Long? = null
+
     fun loadSongSilently(song: Song, initialPositionMs: Long = 0L) {
+        if (_state.value.currentSong?.id == song.id || preparingSongId == song.id) {
+            return
+        }
+        preparingSongId = song.id
         isUserInitiatedPlay = false
-        scope.launch(Dispatchers.IO) {
+        prepareJob?.cancel()
+        prepareJob = scope.launch(Dispatchers.IO) {
             try {
                 prepareAndSetup(song, autoPlay = false, initialSeekPos = initialPositionMs)
             } catch (t: Throwable) {
                 Log.w(TAG, "Silent pre-load failed: ${t.message}")
+            } finally {
+                if (preparingSongId == song.id) {
+                    preparingSongId = null
+                }
             }
         }
     }
 
     fun playSong(song: Song, autoPlay: Boolean = true) {
         isUserInitiatedPlay = true
-        scope.launch(Dispatchers.Main.immediate) {
+        preparingSongId = song.id
+        prepareJob?.cancel()
+        prepareJob = scope.launch(Dispatchers.IO) {
             try {
                 prepareAndSetup(song, autoPlay = autoPlay)
             } catch (t: Throwable) {
                 Log.e(TAG, "Error playing song: ${song.title} - ${t.message}", t)
                 _state.update { it.copy(isPlaying = false) }
+            } finally {
+                if (preparingSongId == song.id) {
+                    preparingSongId = null
+                }
             }
         }
     }
 
-    private fun prepareAndSetup(song: Song, autoPlay: Boolean, initialSeekPos: Long = 0L) {
-        isSwitchingTrack = true
-        try { mediaPlayer?.setVolume(1.0f, 1.0f) } catch (_: Exception) {}
+    private suspend fun prepareAndSetup(song: Song, autoPlay: Boolean, initialSeekPos: Long = 0L) = withContext(Dispatchers.IO) {
+        prepareMutex.withLock {
+            if (!coroutineContext.isActive) return@withContext
 
-        var player = mediaPlayer
-        if (player != null) {
-            try {
-                if (player.isPlaying) {
-                    player.stop()
+            val currentLoadedSong = _state.value.currentSong
+            val activePlayer = mediaPlayer
+            // If already prepared and currently loaded
+            if (currentLoadedSong?.id == song.id && activePlayer != null) {
+                if (autoPlay && isUserInitiatedPlay) {
+                    withContext(Dispatchers.Main.immediate) {
+                        play()
+                    }
                 }
-            } catch (t: Throwable) {}
-            try {
-                player.reset()
-            } catch (t: Throwable) {
-                try { player.release() } catch (e: Throwable) {}
-                releaseEffects()
-                player = null
-                mediaPlayer = null
+                return@withContext
             }
-        }
 
-        if (player == null) {
-            player = MediaPlayer().apply {
+            isSwitchingTrack = true
+            try { activePlayer?.setVolume(1.0f, 1.0f) } catch (_: Exception) {}
+
+            // Always completely release the previous MediaPlayer to prevent native state machine conflicts.
+            // Android MediaPlayerNative logs "attachNewPlayer called in state 4" when setDataSource or reset
+            // is called on a player that is in preparing or transitional state. Creating a fresh instance
+            // guarantees the native state is MEDIA_PLAYER_IDLE (state 1).
+            val oldPlayer = mediaPlayer
+            mediaPlayer = null
+            if (oldPlayer != null) {
+                try {
+                    oldPlayer.setOnErrorListener(null)
+                    oldPlayer.setOnCompletionListener(null)
+                    if (oldPlayer.isPlaying) {
+                        oldPlayer.stop()
+                    }
+                } catch (_: Throwable) {}
+                try {
+                    oldPlayer.reset()
+                } catch (_: Throwable) {}
+                try {
+                    oldPlayer.release()
+                } catch (_: Throwable) {}
+                releaseEffects()
+            }
+
+            if (!coroutineContext.isActive) {
+                isSwitchingTrack = false
+                return@withContext
+            }
+
+            // Fresh instance in clean IDLE state
+            val player = MediaPlayer().apply {
                 setOnErrorListener { mp, what, extra ->
                     Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
                     scope.launch(Dispatchers.Main.immediate) {
                         _state.update { it.copy(isPlaying = false) }
-                        try { mp.reset() } catch (t: Throwable) {}
+                        try { mp.reset() } catch (_: Throwable) {}
                     }
                     true
                 }
             }
-            mediaPlayer = player
-        }
 
-        try {
-            player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
-        } catch (t: Throwable) {}
-        player.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .build()
-        )
+            try {
+                player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+            } catch (_: Throwable) {}
 
-        // Safe data source loading without premature closing of descriptors
-        try {
-            if (song.isDemoTrack && song.path.isNotEmpty() && !java.io.File(song.path).exists()) {
-                SampleAudioGenerator.ensureSampleTracksExist(context)
-            }
-            if (song.path.isNotEmpty() && java.io.File(song.path).exists()) {
-                player.setDataSource(song.path)
-            } else if (song.uri != Uri.EMPTY) {
-                if (song.uri.scheme == "file") {
-                    val filePath = song.uri.path
-                    if (filePath != null && !java.io.File(filePath).exists()) {
-                        Log.w(TAG, "File does not exist: $filePath, skipping MediaPlayer data source")
-                        _state.update {
-                            it.copy(
-                                currentSong = song,
-                                isPlaying = false,
-                                durationMs = song.durationMs,
-                                currentPositionMs = 0L
-                            )
-                        }
-                        isSwitchingTrack = false
-                        return
-                    }
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+
+            // Safe data source loading without premature closing of descriptors
+            try {
+                if (song.isDemoTrack && song.path.isNotEmpty() && !java.io.File(song.path).exists()) {
+                    SampleAudioGenerator.ensureSampleTracksExist(context)
                 }
-                player.setDataSource(context, song.uri)
-            } else {
+                if (song.path.isNotEmpty() && java.io.File(song.path).exists()) {
+                    player.setDataSource(song.path)
+                } else if (song.uri != Uri.EMPTY) {
+                    if (song.uri.scheme == "file") {
+                        val filePath = song.uri.path
+                        if (filePath != null && !java.io.File(filePath).exists()) {
+                            Log.w(TAG, "File does not exist: $filePath, skipping MediaPlayer data source")
+                            _state.update {
+                                it.copy(
+                                    currentSong = song,
+                                    isPlaying = false,
+                                    durationMs = song.durationMs,
+                                    currentPositionMs = 0L
+                                )
+                            }
+                            isSwitchingTrack = false
+                            try { player.release() } catch (_: Throwable) {}
+                            return@withContext
+                        }
+                    }
+                    player.setDataSource(context, song.uri)
+                } else {
+                    isSwitchingTrack = false
+                    try { player.release() } catch (_: Throwable) {}
+                    return@withContext
+                }
+
+                if (!coroutineContext.isActive) {
+                    isSwitchingTrack = false
+                    try { player.release() } catch (_: Throwable) {}
+                    return@withContext
+                }
+
+                player.prepare()
+            } catch (t: Throwable) {
+                Log.w(TAG, "MediaPlayer setDataSource/prepare error: ${t.message}")
+                _state.update {
+                    it.copy(
+                        currentSong = song,
+                        isPlaying = false,
+                        durationMs = song.durationMs,
+                        currentPositionMs = 0L
+                    )
+                }
                 isSwitchingTrack = false
-                return
+                try { player.release() } catch (_: Throwable) {}
+                return@withContext
             }
-            player.prepare()
-        } catch (t: Throwable) {
-            Log.w(TAG, "MediaPlayer setDataSource/prepare error: ${t.message}")
-            _state.update {
-                it.copy(
-                    currentSong = song,
-                    isPlaying = false,
-                    durationMs = song.durationMs,
-                    currentPositionMs = 0L
-                )
+
+            if (!coroutineContext.isActive) {
+                isSwitchingTrack = false
+                try { player.release() } catch (_: Throwable) {}
+                return@withContext
+            }
+
+            mediaPlayer = player
+
+            val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
+            if (autoPlay && isUserInitiatedPlay) {
+                if (sessionId > 0) {
+                    initAudioEffects(sessionId)
+                }
+                applySpatialSettings()
+                applyEqualizerBands()
+                applyPlaybackParams()
+            }
+
+            val dur = try {
+                player.duration.toLong().coerceAtLeast(song.durationMs)
+            } catch (t: Throwable) {
+                song.durationMs
+            }
+
+            player.setOnCompletionListener {
+                handleTrackCompletion()
+            }
+
+            if (autoPlay && isUserInitiatedPlay) {
+                try {
+                    if (!player.isPlaying) {
+                        player.start()
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed to start player in prepareAndSetup", t)
+                }
+                // Immediately apply current spatial pan
+                val curPan = if (_state.value.autoRotateEnabled) {
+                    _state.value.currentPanValue * _state.value.stereoWidth
+                } else {
+                    0.0f
+                }
+                applyVolumePan(curPan)
+
+                _state.update {
+                    it.copy(
+                        currentSong = song,
+                        isPlaying = true,
+                        durationMs = dur,
+                        currentPositionMs = 0L,
+                        playSessionId = it.playSessionId + 1
+                    )
+                }
+                startProgressTracker()
+                notifyServiceState(song = song, isPlaying = true, pos = 0L, dur = dur)
+            } else {
+                // HARD LOCK IDLE STATE
+                val targetPos = initialSeekPos.coerceAtLeast(0L).toInt()
+                try {
+                    if (player.isPlaying) {
+                        player.pause()
+                    }
+                    if (targetPos > 0) {
+                        player.seekTo(targetPos)
+                    } else {
+                        player.seekTo(0)
+                    }
+                } catch (_: Exception) {}
+
+                _state.update {
+                    it.copy(
+                        currentSong = song,
+                        isPlaying = false,
+                        durationMs = dur,
+                        currentPositionMs = targetPos.toLong()
+                    )
+                }
+                notifyServiceState(song = song, isPlaying = false, pos = targetPos.toLong(), dur = dur)
             }
             isSwitchingTrack = false
-            return
         }
-
-        val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
-        if (autoPlay && isUserInitiatedPlay) {
-            if (sessionId > 0) {
-                initAudioEffects(sessionId)
-            }
-            applySpatialSettings()
-            applyEqualizerBands()
-            applyPlaybackParams()
-        } else {
-            // PRELOAD ONLY: Do not attach hardware audio effects to idle session (pipeline not yet active in AudioFlinger).
-            // Hardware effects attach cleanly when playback starts.
-        }
-
-        val dur = try {
-            player.duration.toLong().coerceAtLeast(song.durationMs)
-        } catch (t: Throwable) {
-            song.durationMs
-        }
-
-        player.setOnCompletionListener {
-            handleTrackCompletion()
-        }
-
-        if (autoPlay && isUserInitiatedPlay) {
-            try {
-                if (!player.isPlaying) {
-                    player.start()
-                }
-            } catch (t: Throwable) {
-                Log.e(TAG, "Failed to start player in prepareAndSetup", t)
-            }
-            // Immediately apply current spatial pan
-            val curPan = if (_state.value.autoRotateEnabled) {
-                _state.value.currentPanValue * _state.value.stereoWidth
-            } else {
-                0.0f
-            }
-            applyVolumePan(curPan)
-
-            _state.update {
-                it.copy(
-                    currentSong = song,
-                    isPlaying = true,
-                    durationMs = dur,
-                    currentPositionMs = 0L,
-                    playSessionId = it.playSessionId + 1
-                )
-            }
-            startProgressTracker()
-            notifyServiceState(song = song, isPlaying = true, pos = 0L, dur = dur)
-        } else {
-            // HARD LOCK IDLE STATE
-            val targetPos = initialSeekPos.coerceAtLeast(0L).toInt()
-            try {
-                if (player.isPlaying) {
-                    player.pause()
-                }
-                if (targetPos > 0) {
-                    player.seekTo(targetPos)
-                } else {
-                    player.seekTo(0)
-                }
-            } catch (_: Exception) {}
-
-            _state.update {
-                it.copy(
-                    currentSong = song,
-                    isPlaying = false,
-                    durationMs = dur,
-                    currentPositionMs = targetPos.toLong()
-                )
-            }
-            notifyServiceState(song = song, isPlaying = false, pos = targetPos.toLong(), dur = dur)
-        }
-        isSwitchingTrack = false
     }
 
     fun togglePlayPause() {
@@ -666,7 +701,7 @@ class AudioPlayerManager(
             val player = mediaPlayer
             if (player == null) {
                 isUserInitiatedPlay = true
-                prepareAndSetup(current, autoPlay = true)
+                playSong(current, autoPlay = true)
                 return@launch
             }
             try {

@@ -42,6 +42,7 @@ media = "1.7.0"
 recyclerview = "1.4.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
+coreSplashScreen = "1.0.1"
 
 
 [libraries]
@@ -98,6 +99,7 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
 androidx-media = { group = "androidx.media", name = "media", version.ref = "media" }
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
+androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashScreen" }
 
 
 [plugins]

@@ -122,35 +122,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // Default to library on launch so all songs appear immediately
     private val _selectedTab = MutableStateFlow(AppTab.ALL_SONGS)
 
-    private val _hasStoragePermission = MutableStateFlow(prefsManager.loadStoragePermission())
-    private val _selectedTheme = MutableStateFlow(prefsManager.loadTheme())
-    private val _currentThemePalette = MutableStateFlow(getPaletteById(prefsManager.loadSelectedThemePaletteId()))
+    private val _hasStoragePermission = MutableStateFlow(false)
+    private val _selectedTheme = MutableStateFlow(AppNaturalTheme.BLUE)
+    private val _currentThemePalette = MutableStateFlow(CuratedThemePalettes.find { it.id == "blue" } ?: CuratedThemePalettes[0])
     val currentThemePalette: StateFlow<AppThemePalette> = _currentThemePalette.asStateFlow()
-    private val _edgeLightingSettings = MutableStateFlow(prefsManager.loadEdgeLighting())
+    private val _edgeLightingSettings = MutableStateFlow(EdgeLightingSettings())
 
     // Visualizer state (Request 7)
-    private val _isVisualizerEnabled = MutableStateFlow(prefsManager.loadVisualizerEnabled())
-    private val _selectedVisualizerEffectId = MutableStateFlow(prefsManager.loadVisualizerEffectId())
-    private val _customVisualizerText = MutableStateFlow(prefsManager.loadCustomVisualizerText())
+    private val _isVisualizerEnabled = MutableStateFlow(true)
+    private val _selectedVisualizerEffectId = MutableStateFlow(1)
+    private val _customVisualizerText = MutableStateFlow("Naasir")
 
     // Expanded Settings & Preferences
-    private val _showVisualizerText = MutableStateFlow(prefsManager.loadShowVisualizerText())
-    private val _visualizerTextColorHex = MutableStateFlow(prefsManager.loadVisualizerTextColor())
-    private val _gaplessPlayback = MutableStateFlow(prefsManager.loadGaplessPlayback())
-    private val _crossfadeSec = MutableStateFlow(prefsManager.loadCrossfadeSec())
-    private val _autoplayHeadset = MutableStateFlow(prefsManager.loadAutoplayHeadset())
-    private val _notificationControls = MutableStateFlow(prefsManager.loadNotificationControls())
-    private val _keepScreenOn = MutableStateFlow(prefsManager.loadKeepScreenOn())
-    private val _shakeToSkip = MutableStateFlow(prefsManager.loadShakeToSkip())
-    private val _sleepTimerMinutes = MutableStateFlow(prefsManager.loadSleepTimerMinutes())
-    private val _spinningVinyl = MutableStateFlow(prefsManager.loadSpinningVinyl())
-    private val _albumArtStyle = MutableStateFlow(prefsManager.loadAlbumArtStyle())
+    private val _showVisualizerText = MutableStateFlow(true)
+    private val _visualizerTextColorHex = MutableStateFlow(0xFF00E5FF)
+    private val _gaplessPlayback = MutableStateFlow(true)
+    private val _crossfadeSec = MutableStateFlow(0)
+    private val _autoplayHeadset = MutableStateFlow(false)
+    private val _notificationControls = MutableStateFlow(true)
+    private val _keepScreenOn = MutableStateFlow(false)
+    private val _shakeToSkip = MutableStateFlow(false)
+    private val _sleepTimerMinutes = MutableStateFlow(0)
+    private val _spinningVinyl = MutableStateFlow(false)
+    private val _albumArtStyle = MutableStateFlow("Classic Cover")
 
-    private val _customThemeSettings = MutableStateFlow(prefsManager.loadCustomThemeSettings())
-    private val _appThemeMode = MutableStateFlow(prefsManager.loadAppThemeMode())
+    private val _customThemeSettings = MutableStateFlow(CustomThemeSettings())
+    private val _appThemeMode = MutableStateFlow(com.example.model.AppThemeMode.DARK_OLED)
     val appThemeMode: StateFlow<com.example.model.AppThemeMode> = _appThemeMode.asStateFlow()
 
-    private val _useSystemMediaNotification = MutableStateFlow(prefsManager.loadUseSystemMediaNotification())
+    private val _useSystemMediaNotification = MutableStateFlow(false)
     val useSystemMediaNotification: StateFlow<Boolean> = _useSystemMediaNotification.asStateFlow()
 
     fun setUseSystemMediaNotification(enabled: Boolean) {
@@ -174,10 +174,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Top Bar and Bottom Navigation Visibility States (Default: false / hidden)
-    private val _showTopBar = MutableStateFlow(prefsManager.loadShowTopBar())
+    private val _showTopBar = MutableStateFlow(false)
     val showTopBar: StateFlow<Boolean> = _showTopBar.asStateFlow()
 
-    private val _showBottomBar = MutableStateFlow(prefsManager.loadShowBottomBar())
+    private val _showBottomBar = MutableStateFlow(false)
     val showBottomBar: StateFlow<Boolean> = _showBottomBar.asStateFlow()
 
     fun setShowTopBar(show: Boolean) {
@@ -191,7 +191,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Right-Edge Analog Speedometer Volume Gauge State & Debounce
-    private val _volumeGaugeSettings = MutableStateFlow(prefsManager.loadVolumeGaugeSettings())
+    private val _volumeGaugeSettings = MutableStateFlow(VolumeGaugeSettings())
     val volumeGaugeSettings: StateFlow<VolumeGaugeSettings> = _volumeGaugeSettings.asStateFlow()
 
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -312,7 +312,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveVolumeGaugeSettings(settings)
     }
 
-    private val _songSortOption = MutableStateFlow(prefsManager.loadSongSortOption())
+    private val _songSortOption = MutableStateFlow(SongSortOption.TITLE_A_TO_Z)
     val songSortOption: StateFlow<SongSortOption> = _songSortOption.asStateFlow()
 
     private fun sortSongList(list: List<Song>, option: SongSortOption): List<Song> {
@@ -549,8 +549,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        // Offload audio engine settings & preferences restoration to background thread (Dispatchers.Default)
-        viewModelScope.launch(Dispatchers.Default) {
+        // Offload ALL disk preferences, audio settings & JSON deserialization to background thread (Dispatchers.IO)
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPerm = prefsManager.loadStoragePermission()
+            val savedTheme = prefsManager.loadTheme()
+            val savedPaletteId = prefsManager.loadSelectedThemePaletteId()
+            val savedPalette = getPaletteById(savedPaletteId)
+            val savedEdge = prefsManager.loadEdgeLighting()
+            val savedVisEnabled = prefsManager.loadVisualizerEnabled()
+            val savedVisEffect = prefsManager.loadVisualizerEffectId()
+            val savedVisText = prefsManager.loadCustomVisualizerText()
+            val savedShowVisText = prefsManager.loadShowVisualizerText()
+            val savedVisColor = prefsManager.loadVisualizerTextColor()
+            val savedGapless = prefsManager.loadGaplessPlayback()
+            val savedCrossfade = prefsManager.loadCrossfadeSec()
+            val savedAutoplay = prefsManager.loadAutoplayHeadset()
+            val savedNotif = prefsManager.loadNotificationControls()
+            val savedKeepScreen = prefsManager.loadKeepScreenOn()
+            val savedShake = prefsManager.loadShakeToSkip()
+            val savedSleepTimer = prefsManager.loadSleepTimerMinutes()
+            val savedSpinning = prefsManager.loadSpinningVinyl()
+            val savedArtStyle = prefsManager.loadAlbumArtStyle()
+            val savedCustomTheme = prefsManager.loadCustomThemeSettings()
+            val savedThemeMode = prefsManager.loadAppThemeMode()
+            val savedUseSystemNotif = prefsManager.loadUseSystemMediaNotification()
+            val savedTopBar = prefsManager.loadShowTopBar()
+            val savedBottomBar = prefsManager.loadShowBottomBar()
+            val savedGauge = prefsManager.loadVolumeGaugeSettings()
+            val savedSort = prefsManager.loadSongSortOption()
+
             val savedEq = prefsManager.loadEqualizer()
             val savedFavs = prefsManager.loadFavorites()
             val savedShuffle = prefsManager.loadLastShuffle()
@@ -603,6 +630,34 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
             // Auto rotate defaults to false on app launch per Request 5
             playerManager.setAutoRotateEnabled(false)
+
+            withContext(Dispatchers.Main.immediate) {
+                _hasStoragePermission.value = savedPerm
+                _selectedTheme.value = savedTheme
+                _currentThemePalette.value = savedPalette
+                _edgeLightingSettings.value = savedEdge
+                _isVisualizerEnabled.value = savedVisEnabled
+                _selectedVisualizerEffectId.value = savedVisEffect
+                _customVisualizerText.value = savedVisText
+                _showVisualizerText.value = savedShowVisText
+                _visualizerTextColorHex.value = savedVisColor
+                _gaplessPlayback.value = savedGapless
+                _crossfadeSec.value = savedCrossfade
+                _autoplayHeadset.value = savedAutoplay
+                _notificationControls.value = savedNotif
+                _keepScreenOn.value = savedKeepScreen
+                _shakeToSkip.value = savedShake
+                _sleepTimerMinutes.value = savedSleepTimer
+                _spinningVinyl.value = savedSpinning
+                _albumArtStyle.value = savedArtStyle
+                _customThemeSettings.value = savedCustomTheme
+                _appThemeMode.value = savedThemeMode
+                _useSystemMediaNotification.value = savedUseSystemNotif
+                _showTopBar.value = savedTopBar
+                _showBottomBar.value = savedBottomBar
+                _volumeGaugeSettings.value = savedGauge
+                _songSortOption.value = savedSort
+            }
         }
 
         // Observe playback state: instantly dismiss custom volume HUD when paused or stopped
