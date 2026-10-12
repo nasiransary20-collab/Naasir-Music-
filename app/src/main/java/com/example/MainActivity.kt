@@ -31,7 +31,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.ui.MainScreen
-import com.example.ui.screens.LaunchAnimationScreen
 import com.example.ui.screens.LoadingScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.MusicViewModel
@@ -105,9 +104,9 @@ class MainActivity : ComponentActivity() {
             if (!isSplashActive) {
               MainScreen(viewModel = musicViewModel)
             } else {
-              // Sleek JetAudio-style launch animation displays instantly on frame 0
-              LaunchAnimationScreen(
-                onAnimationFinished = {
+              // 3D Blue Naasir Music Logo launch animation
+              LoadingScreen(
+                onLoadingComplete = {
                   isSplashActive = false
                 }
               )

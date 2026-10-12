@@ -164,7 +164,6 @@ fun LibraryScreen(
     var selectedCategory by remember { mutableStateOf<LibraryCategory?>(LibraryCategory.SONGS) }
     var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
-    var hasScrolledToActiveTrack by rememberSaveable { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val palette = LocalAppThemePalette.current
 
@@ -187,17 +186,6 @@ fun LibraryScreen(
 
     // Delete dialog state
     var songToDelete by remember { mutableStateOf<Song?>(null) }
-
-    // Reset scroll flag on navigation exit (e.g. leaving Library to Now Playing)
-    DisposableEffect(Unit) {
-        onDispose {
-            hasScrolledToActiveTrack = false
-        }
-    }
-
-    LaunchedEffect(selectedCategory, selectedGroupFilter) {
-        hasScrolledToActiveTrack = false
-    }
 
     // Sync active category selected from Navigation Drawer or external action
     LaunchedEffect(categoryEventId) {
@@ -834,31 +822,6 @@ fun LibraryScreen(
         }
         // View 2: Song Lists (Songs, Favorites, or drilled-down Group Filter)
         else {
-            val currentPlayingSongId = currentSong?.id
-            val targetIndex = remember(displaySongs, currentPlayingSongId) {
-                if (currentPlayingSongId == null) -1 else displaySongs.indexOfFirst { it.id == currentPlayingSongId }
-            }
-
-            // High-Performance Two-Stage Auto-Scroll: Proximity Snap + Micro Settle
-            LaunchedEffect(targetIndex) {
-                if (targetIndex >= 0 && !hasScrolledToActiveTrack) {
-                    val visibleIndices = songListState.layoutInfo.visibleItemsInfo.map { it.index }
-
-                    // If item is already visible on screen, do nothing
-                    if (targetIndex !in visibleIndices) {
-                        // Instant jump close to target to prevent measuring intermediate items
-                        val snapIndex = (targetIndex - 2).coerceAtLeast(0)
-                        songListState.scrollToItem(index = snapIndex)
-
-                        // Micro smooth scroll to perfectly center the track
-                        songListState.animateScrollToItem(
-                            index = (targetIndex - 1).coerceAtLeast(0),
-                            scrollOffset = -40 // Clean breathing room from top header
-                        )
-                    }
-                    hasScrolledToActiveTrack = true
-                }
-            }
 
             val effectiveDisplaySongs = if (displaySongs.isEmpty() && deduplicatedSongs.isNotEmpty() && searchQuery.isBlank() && currentCat == LibraryCategory.SONGS) {
                 deduplicatedSongs
