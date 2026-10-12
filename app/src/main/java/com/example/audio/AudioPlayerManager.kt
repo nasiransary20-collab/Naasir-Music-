@@ -121,6 +121,10 @@ class AudioPlayerManager(
     private var lastAcousticPreset: Short = -1
     private var lastAcousticActive: Boolean = false
     private var isReverbAuxAttached: Boolean = false
+    private var isVirtualizerSupported: Boolean = true
+    private var isBassBoostSupported: Boolean = true
+    private var isEqualizerSupported: Boolean = true
+    private var isLoudnessEnhancerSupported: Boolean = true
     private var isDpsSupported: Boolean = true
 
     // Dedicated Real-time Stereo Delay / Echo DSP Processor
@@ -440,18 +444,8 @@ class AudioPlayerManager(
             applyEqualizerBands()
             applyPlaybackParams()
         } else {
-            // PRELOAD ONLY: Do NOT call applyPlaybackParams() while paused.
-            // MediaPlayer.playbackParams implicitly forces playback to start!
-            scope.launch(Dispatchers.Default) {
-                if (sessionId > 0) {
-                    initAudioEffects(sessionId)
-                }
-                withContext(Dispatchers.Main.immediate) {
-                    applySpatialSettings()
-                    applyEqualizerBands()
-                    // OMIT applyPlaybackParams() here so the engine never starts
-                }
-            }
+            // PRELOAD ONLY: Do not attach hardware audio effects to idle session (pipeline not yet active in AudioFlinger).
+            // Hardware effects attach cleanly when playback starts.
         }
 
         val dur = try {
@@ -673,6 +667,10 @@ class AudioPlayerManager(
             try {
                 if (!player.isPlaying) {
                     player.start()
+                }
+                val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
+                if (sessionId > 0 && currentAttachedAudioSessionId != sessionId) {
+                    initAudioEffects(sessionId)
                 }
                 applyPlaybackParams()
                 val curPan = if (_state.value.autoRotateEnabled) {
@@ -943,52 +941,58 @@ class AudioPlayerManager(
         releaseEffects()
 
         // 1. Hardware 3D Virtualizer Surround (Priority 0 is standard Android user-space priority)
-        try {
-            virtualizer = Virtualizer(0, audioSessionId).apply {
-                enabled = _state.value.virtualizerEnabled || _state.value.equalizerState.isEnabled
-                if (strengthSupported) {
-                    val str = if (_state.value.virtualizerEnabled) _state.value.virtualizerStrength else 0
-                    setStrength(str.toShort())
-                }
-                try {
-                    val mode = if (_state.value.virtualizerMode == "External Speakers") {
-                        Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
-                    } else {
-                        Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+        if (isVirtualizerSupported) {
+            try {
+                virtualizer = Virtualizer(0, audioSessionId).apply {
+                    enabled = _state.value.virtualizerEnabled || _state.value.equalizerState.isEnabled
+                    if (strengthSupported) {
+                        val str = if (_state.value.virtualizerEnabled) _state.value.virtualizerStrength else 0
+                        setStrength(str.toShort())
                     }
-                    forceVirtualizationMode(mode)
-                } catch (t: Throwable) {}
+                    try {
+                        val mode = if (_state.value.virtualizerMode == "External Speakers") {
+                            Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
+                        } else {
+                            Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+                        }
+                        forceVirtualizationMode(mode)
+                    } catch (t: Throwable) {}
+                }
+                Log.d(TAG, "Hardware Virtualizer attached to session $audioSessionId")
+            } catch (t: Throwable) {
+                Log.d(TAG, "Virtualizer effect not supported: ${t.message}")
+                virtualizer = null
+                isVirtualizerSupported = false
             }
-            Log.d(TAG, "Hardware Virtualizer attached to session $audioSessionId")
-        } catch (t: Throwable) {
-            Log.w(TAG, "Virtualizer effect not supported: ${t.message}")
-            virtualizer = null
         }
 
         // 2. Hardware BassBoost (Priority 0)
-        try {
-            bassBoost = BassBoost(0, audioSessionId).apply {
-                val effectiveBass = if (_state.value.dpsEnabled) {
-                    val mult = when (_state.value.dpsProfile) {
-                        DpsProfile.MOVIE -> 1.25f
-                        DpsProfile.GAMING -> 1.10f
-                        DpsProfile.MUSIC -> 1.0f
-                        DpsProfile.VOICE -> 0.35f
+        if (isBassBoostSupported) {
+            try {
+                bassBoost = BassBoost(0, audioSessionId).apply {
+                    val effectiveBass = if (_state.value.dpsEnabled) {
+                        val mult = when (_state.value.dpsProfile) {
+                            DpsProfile.MOVIE -> 1.25f
+                            DpsProfile.GAMING -> 1.10f
+                            DpsProfile.MUSIC -> 1.0f
+                            DpsProfile.VOICE -> 0.35f
+                        }
+                        (_state.value.dpsBassBoost * 10f * mult).toInt().coerceIn(0, 1000)
+                    } else if (_state.value.bassBoostEnabled) {
+                        _state.value.bassBoostStrength
+                    } else 0
+                    val shouldEnable = _state.value.dpsEnabled || _state.value.bassBoostEnabled || _state.value.equalizerState.isEnabled
+                    enabled = shouldEnable
+                    if (strengthSupported && shouldEnable) {
+                        setStrength(effectiveBass.toShort())
                     }
-                    (_state.value.dpsBassBoost * 10f * mult).toInt().coerceIn(0, 1000)
-                } else if (_state.value.bassBoostEnabled) {
-                    _state.value.bassBoostStrength
-                } else 0
-                val shouldEnable = _state.value.dpsEnabled || _state.value.bassBoostEnabled || _state.value.equalizerState.isEnabled
-                enabled = shouldEnable
-                if (strengthSupported && shouldEnable) {
-                    setStrength(effectiveBass.toShort())
                 }
+                Log.d(TAG, "Hardware BassBoost attached to session $audioSessionId")
+            } catch (t: Throwable) {
+                Log.d(TAG, "BassBoost effect not supported: ${t.message}")
+                bassBoost = null
+                isBassBoostSupported = false
             }
-            Log.d(TAG, "Hardware BassBoost attached to session $audioSessionId")
-        } catch (t: Throwable) {
-            Log.w(TAG, "BassBoost effect not supported: ${t.message}")
-            bassBoost = null
         }
 
         // 3. Hardware Dual-Engine Reverb (Acoustic Environment)
@@ -997,26 +1001,32 @@ class AudioPlayerManager(
         applyAcousticEnvironment(mapEnvironmentToPresetIndex(currentEnv), isAcousticActive)
 
         // 4. Hardware Equalizer (Priority 0)
-        try {
-            hardwareEqualizer = Equalizer(0, audioSessionId).apply {
-                enabled = _state.value.equalizerState.isEnabled || _state.value.dpsEnabled
+        if (isEqualizerSupported) {
+            try {
+                hardwareEqualizer = Equalizer(0, audioSessionId).apply {
+                    enabled = _state.value.equalizerState.isEnabled || _state.value.dpsEnabled
+                }
+                Log.d(TAG, "Hardware Equalizer attached to session $audioSessionId with ${hardwareEqualizer?.numberOfBands} bands")
+            } catch (t: Throwable) {
+                Log.d(TAG, "Hardware Equalizer not supported: ${t.message}")
+                hardwareEqualizer = null
+                isEqualizerSupported = false
             }
-            Log.d(TAG, "Hardware Equalizer attached to session $audioSessionId with ${hardwareEqualizer?.numberOfBands} bands")
-        } catch (t: Throwable) {
-            Log.w(TAG, "Hardware Equalizer not supported: ${t.message}")
-            hardwareEqualizer = null
         }
 
         // 5. Hardware LoudnessEnhancer (DPS Engine)
-        try {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                setTargetGain(_state.value.dpsProfile.loudnessTarget)
-                enabled = _state.value.dpsEnabled
+        if (isLoudnessEnhancerSupported) {
+            try {
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                    setTargetGain(_state.value.dpsProfile.loudnessTarget)
+                    enabled = _state.value.dpsEnabled
+                }
+                Log.d(TAG, "Hardware LoudnessEnhancer attached to session $audioSessionId")
+            } catch (t: Throwable) {
+                Log.d(TAG, "Hardware LoudnessEnhancer not supported: ${t.message}")
+                loudnessEnhancer = null
+                isLoudnessEnhancerSupported = false
             }
-            Log.d(TAG, "Hardware LoudnessEnhancer attached to session $audioSessionId")
-        } catch (t: Throwable) {
-            Log.w(TAG, "Hardware LoudnessEnhancer not supported: ${t.message}")
-            loudnessEnhancer = null
         }
 
         // 6. Hardware DynamicsProcessing (DPS Multi-band Compression & Headroom Limiter)
