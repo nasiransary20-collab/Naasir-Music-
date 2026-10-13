@@ -161,7 +161,7 @@ fun LibraryScreen(
     onScrollStateChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedCategory by remember { mutableStateOf<LibraryCategory?>(LibraryCategory.SONGS) }
+    var selectedCategory by remember { mutableStateOf<LibraryCategory>(LibraryCategory.SONGS) }
     var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
@@ -195,13 +195,7 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(currentSong?.id) {
-        if (currentSong != null && selectedCategory == null) {
-            selectedCategory = LibraryCategory.SONGS
-        }
-    }
-
-    BackHandler(enabled = (selectedCategory != null && selectedCategory != LibraryCategory.SONGS) || selectedGroupFilter != null) {
+    BackHandler(enabled = selectedCategory != LibraryCategory.SONGS || selectedGroupFilter != null) {
         if (selectedGroupFilter != null) {
             selectedGroupFilter = null
         } else {
@@ -209,7 +203,7 @@ fun LibraryScreen(
         }
     }
 
-    val currentCat = selectedCategory ?: LibraryCategory.SONGS
+    val currentCat = selectedCategory
 
     val filteredSimple = remember(simpleSongs, searchQuery) {
         if (searchQuery.isBlank()) {
@@ -317,44 +311,38 @@ fun LibraryScreen(
     }
 
     val displaySongs = remember(selectedCategory, deduplicatedSongs, effectiveSongs, mostPlayedList, favoriteIds, selectedGroupFilter, searchQuery, categoryIndex) {
-        if (searchQuery.isNotBlank() && selectedCategory == null) {
-            deduplicatedSongs
-        } else {
-            when (selectedCategory) {
-                LibraryCategory.SONGS -> deduplicatedSongs
-                LibraryCategory.FAVORITES -> deduplicatedSongs.filter { favoriteIds.contains(it.id) }
-                LibraryCategory.MOST_PLAYED -> mostPlayedList
-                LibraryCategory.PLAYLISTS -> deduplicatedSongs.filter { favoriteIds.contains(it.id) }
-                LibraryCategory.ARTISTS -> if (selectedGroupFilter != null) {
-                    categoryIndex.artistSongsMap[selectedGroupFilter]
-                        ?: deduplicatedSongs.filter { it.artist.ifBlank { "Unknown Artist" } == selectedGroupFilter }
-                } else emptyList()
-                LibraryCategory.ALBUMS -> if (selectedGroupFilter != null) {
-                    categoryIndex.albumSongsMap[selectedGroupFilter]
-                        ?: deduplicatedSongs.filter { it.album.ifBlank { "Unknown Album" } == selectedGroupFilter }
-                } else emptyList()
-                LibraryCategory.FOLDERS -> if (selectedGroupFilter != null) {
-                    categoryIndex.folderSongsMap[selectedGroupFilter]
-                        ?: com.example.audio.AudioScanner.cachedFolders[selectedGroupFilter]
-                        ?: effectiveSongs.filter { it.folder.ifBlank { "Music" } == selectedGroupFilter }
-                } else emptyList()
-                LibraryCategory.GENRE -> if (selectedGroupFilter != null) {
-                    categoryIndex.genreSongsMap[selectedGroupFilter]
-                        ?: deduplicatedSongs.filter { it.genre.ifBlank { "General" } == selectedGroupFilter }
-                } else emptyList()
-                LibraryCategory.ALBUM_ARTISTS -> if (selectedGroupFilter != null) deduplicatedSongs.filter { it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } } == selectedGroupFilter } else emptyList()
-                LibraryCategory.COMPILATIONS -> if (selectedGroupFilter != null) {
-                    categoryIndex.albumSongsMap[selectedGroupFilter]
-                        ?: deduplicatedSongs.filter { it.album.ifBlank { "Unknown Album" } == selectedGroupFilter }
-                } else emptyList()
-                LibraryCategory.COMPOSERS -> if (selectedGroupFilter != null) deduplicatedSongs.filter { it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter } else emptyList()
-                null -> deduplicatedSongs
-            }
+        when (selectedCategory) {
+            LibraryCategory.SONGS -> deduplicatedSongs
+            LibraryCategory.FAVORITES -> deduplicatedSongs.filter { favoriteIds.contains(it.id) }
+            LibraryCategory.MOST_PLAYED -> mostPlayedList
+            LibraryCategory.PLAYLISTS -> deduplicatedSongs.filter { favoriteIds.contains(it.id) }
+            LibraryCategory.ARTISTS -> if (selectedGroupFilter != null) {
+                categoryIndex.artistSongsMap[selectedGroupFilter]
+                    ?: deduplicatedSongs.filter { it.artist.ifBlank { "Unknown Artist" } == selectedGroupFilter }
+            } else emptyList()
+            LibraryCategory.ALBUMS -> if (selectedGroupFilter != null) {
+                categoryIndex.albumSongsMap[selectedGroupFilter]
+                    ?: deduplicatedSongs.filter { it.album.ifBlank { "Unknown Album" } == selectedGroupFilter }
+            } else emptyList()
+            LibraryCategory.FOLDERS -> if (selectedGroupFilter != null) {
+                categoryIndex.folderSongsMap[selectedGroupFilter]
+                    ?: com.example.audio.AudioScanner.cachedFolders[selectedGroupFilter]
+                    ?: effectiveSongs.filter { it.folder.ifBlank { "Music" } == selectedGroupFilter }
+            } else emptyList()
+            LibraryCategory.GENRE -> if (selectedGroupFilter != null) {
+                categoryIndex.genreSongsMap[selectedGroupFilter]
+                    ?: deduplicatedSongs.filter { it.genre.ifBlank { "General" } == selectedGroupFilter }
+            } else emptyList()
+            LibraryCategory.ALBUM_ARTISTS -> if (selectedGroupFilter != null) deduplicatedSongs.filter { it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } } == selectedGroupFilter } else emptyList()
+            LibraryCategory.COMPILATIONS -> if (selectedGroupFilter != null) {
+                categoryIndex.albumSongsMap[selectedGroupFilter]
+                    ?: deduplicatedSongs.filter { it.album.ifBlank { "Unknown Album" } == selectedGroupFilter }
+            } else emptyList()
+            LibraryCategory.COMPOSERS -> if (selectedGroupFilter != null) deduplicatedSongs.filter { it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter } else emptyList()
         }
     }
 
     val songListState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val landingListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val groupedListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     // Explicitly guarantee the songs list starts strictly at the very top (index 0) on launch
@@ -408,203 +396,16 @@ fun LibraryScreen(
             )
         )
 
-        // Main Landing Page vs Drilled-down Category View
-        if (selectedCategory == null && searchQuery.isBlank()) {
-            // Subheader: Quick Action row (Total tracks, Shuffle All, Rescan)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${songs.size} Device Audio Files",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Sort Action Button & DropdownMenu
-                    Box {
-                        IconButton(
-                            onClick = { sortMenuExpanded = true },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("library_sort_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Sort,
-                                contentDescription = "Sort Songs",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        SongSortDropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
-                            selectedOption = sortOption,
-                            onOptionSelected = onSortOptionSelected,
-                            palette = palette
-                        )
-                    }
-
-                    if (songs.isNotEmpty()) {
-                        IconButton(
-                            onClick = onShuffleAllClick,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("library_shuffle_all")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shuffle,
-                                contentDescription = "Shuffle All",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onRescanClick,
-                        enabled = !isScanning,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("library_rescan_button")
-                    ) {
-                        if (isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Rescan Media",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = "LIBRARY VIEWS",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp,
-                modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
-            )
-
-            // Primary Landing Page: Vertical List of Library Category Views
-            LazyColumn(
-                state = landingListState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("library_views_landing_list"),
-                contentPadding = PaddingValues(bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val categoryItems = listOf(
-                    LibraryCategory.SONGS to ("${filteredSongs.size} tracks • All audio files" to (Icons.Default.Audiotrack to CyanNeon)),
-                    LibraryCategory.FAVORITES to ("${favoriteIds.size} tracks • Liked & favorite songs" to (Icons.Default.Favorite to Color(0xFFEF4444))),
-                    LibraryCategory.MOST_PLAYED to ("${mostPlayedList.size} tracks • Top played tracks" to (Icons.Default.LocalFireDepartment to Color(0xFFFF9100))),
-                    LibraryCategory.PLAYLISTS to ("${favoriteIds.size} tracks • Custom playlists" to (Icons.Default.QueueMusic to Color(0xFF8B5CF6))),
-                    LibraryCategory.ARTISTS to ("${artistsList.size} artists • Grouped by performers" to (Icons.Default.Person to PurpleNeon)),
-                    LibraryCategory.ALBUMS to ("${albumsList.size} albums • Grouped by releases" to (Icons.Default.Album to Color(0xFF38BDF8))),
-                    LibraryCategory.FOLDERS to ("${foldersList.size} folders • Directory browser" to (Icons.Default.Folder to Color(0xFF10B981))),
-                    LibraryCategory.GENRE to ("${genresList.size} genres • Musical styles" to (Icons.Default.Category to Color(0xFFF59E0B))),
-                    LibraryCategory.ALBUM_ARTISTS to ("${albumArtistsList.size} album artists" to (Icons.Default.People to Color(0xFFA855F7))),
-                    LibraryCategory.COMPILATIONS to ("${albumsList.size} compilations & releases" to (Icons.Default.Album to Color(0xFFEC4899))),
-                    LibraryCategory.COMPOSERS to ("${composersList.size} composers" to (Icons.Default.AutoStories to Color(0xFF06B6D4)))
-                )
-
-                items(categoryItems, key = { it.first.name }) { (cat, info) ->
-                    val (subtitle, iconPair) = info
-                    val (icon, accentColor) = iconPair
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(width = 1.dp, color = MaterialTheme.colorScheme.outline, shape = RoundedCornerShape(12.dp))
-                            .clickable {
-                                selectedCategory = cat
-                                selectedGroupFilter = null
-                                onSelectCategory(cat)
-                            }
-                            .testTag("lib_category_${cat.name.lowercase()}"),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(accentColor.copy(alpha = 0.15f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = accentColor,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column {
-                                    Text(
-                                        text = cat.title,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            // Sub-Screen: Category or Search Results with Back Navigation
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        // Main Header & Action Row
+        val showBackButton = selectedGroupFilter != null || selectedCategory != LibraryCategory.SONGS || searchQuery.isNotEmpty()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (showBackButton) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -614,7 +415,7 @@ fun LibraryScreen(
                             } else if (searchQuery.isNotEmpty()) {
                                 onSearchChange("")
                             } else {
-                                selectedCategory = null
+                                selectedCategory = LibraryCategory.SONGS
                             }
                         }
                         .padding(4.dp),
@@ -631,94 +432,101 @@ fun LibraryScreen(
                         Text(
                             text = when {
                                 selectedGroupFilter != null -> selectedGroupFilter!!
-                                searchQuery.isNotEmpty() && selectedCategory == null -> "Search Results"
-                                selectedCategory != null -> selectedCategory!!.title
-                                else -> "Library Views"
+                                searchQuery.isNotEmpty() -> "Search Results"
+                                else -> selectedCategory.title
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (selectedGroupFilter != null) "Back to ${selectedCategory?.title}" else "Back to Library Views",
+                            text = if (selectedGroupFilter != null) "Back to ${selectedCategory.title}" else "Back to Songs",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
+            } else {
+                Text(
+                    text = "${filteredSongs.size} Songs",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Sort Action Button & DropdownMenu
-                    Box {
-                        IconButton(
-                            onClick = { sortMenuExpanded = true },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("library_sub_sort_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Sort,
-                                contentDescription = "Sort Songs",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        SongSortDropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
-                            selectedOption = sortOption,
-                            onOptionSelected = onSortOptionSelected,
-                            palette = palette
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Sort Action Button & DropdownMenu
+                Box {
+                    IconButton(
+                        onClick = { sortMenuExpanded = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("library_sub_sort_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sort,
+                            contentDescription = "Sort Songs",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    if (filteredSongs.isNotEmpty()) {
-                        IconButton(
-                            onClick = onShuffleAllClick,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("library_shuffle_all")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shuffle,
-                                contentDescription = "Shuffle All",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    SongSortDropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                        selectedOption = sortOption,
+                        onOptionSelected = onSortOptionSelected,
+                        palette = palette
+                    )
+                }
 
+                if (filteredSongs.isNotEmpty()) {
                     IconButton(
-                        onClick = onRescanClick,
-                        enabled = !isScanning,
+                        onClick = onShuffleAllClick,
                         modifier = Modifier
                             .size(36.dp)
-                            .testTag("library_rescan_button")
+                            .testTag("library_shuffle_all")
                     ) {
-                        if (isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Rescan Media",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = "Shuffle All",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onRescanClick,
+                    enabled = !isScanning,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("library_rescan_button")
+                    ) {
+                    if (isScanning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Rescan Media",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
+        }
 
-            val isGroupedCategory = selectedCategory != null &&
-                selectedCategory != LibraryCategory.SONGS &&
-                selectedCategory != LibraryCategory.FAVORITES &&
-                selectedCategory != LibraryCategory.MOST_PLAYED &&
-                selectedCategory != LibraryCategory.PLAYLISTS
+        val isGroupedCategory = selectedCategory != LibraryCategory.SONGS &&
+            selectedCategory != LibraryCategory.FAVORITES &&
+            selectedCategory != LibraryCategory.MOST_PLAYED &&
+            selectedCategory != LibraryCategory.PLAYLISTS
             val activeGroupList: List<Pair<String, List<Song>>> = when (selectedCategory) {
                 LibraryCategory.ARTISTS -> artistsList
                 LibraryCategory.ALBUMS -> albumsList
@@ -836,11 +644,12 @@ fun LibraryScreen(
                 displaySongs
             }
 
-            // High-Performance Lazy Chunk Loading / Paging (Tukdo me loading)
-            // Loads top 30 tracks initially; auto-appends 25 tracks on scrolling near end.
+            // High-Performance Smooth Pagination (Gradual loading for optimal speed & memory)
+            // Loads top 20 tracks initially; auto-appends 20 tracks smoothly as the user scrolls.
             val totalTrackCount = effectiveDisplaySongs.size
-            var loadedChunkCount by remember(effectiveDisplaySongs) {
-                mutableIntStateOf(if (totalTrackCount <= 40) totalTrackCount else 30)
+            val pageSize = 20
+            var loadedChunkCount by remember(effectiveDisplaySongs, currentCat, searchQuery) {
+                mutableIntStateOf(if (totalTrackCount <= 25) totalTrackCount else pageSize)
             }
 
             val pagedSongs = remember(effectiveDisplaySongs, loadedChunkCount) {
@@ -851,17 +660,17 @@ fun LibraryScreen(
                 }
             }
 
-            // Pre-fetch next chunk smoothly when user scrolls within 8 items of the current end
+            // Pre-fetch next page smoothly when user scrolls within 5 items of the current end
             val shouldLoadMore by remember {
                 derivedStateOf {
                     val lastVisible = songListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    lastVisible >= loadedChunkCount - 8 && loadedChunkCount < totalTrackCount
+                    lastVisible >= loadedChunkCount - 5 && loadedChunkCount < totalTrackCount
                 }
             }
 
             LaunchedEffect(shouldLoadMore) {
                 if (shouldLoadMore && loadedChunkCount < totalTrackCount) {
-                    loadedChunkCount = (loadedChunkCount + 25).coerceAtMost(totalTrackCount)
+                    loadedChunkCount = (loadedChunkCount + pageSize).coerceAtMost(totalTrackCount)
                 }
             }
 
@@ -1026,6 +835,34 @@ fun LibraryScreen(
                                     songToDelete = song
                                 }
                             )
+                        }
+
+                        if (loadedChunkCount < totalTrackCount) {
+                            item(key = "pagination_loading_indicator") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Loading more songs...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1218,7 +1055,6 @@ fun LibraryScreen(
             }
         )
     }
-}
 }
 
 @Composable

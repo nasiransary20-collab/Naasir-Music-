@@ -256,15 +256,20 @@ fun MainScreen(
         }
     }
 
-    // Explicitly guarantee navigation drawer is closed on app launch
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    // Force the Navigation Drawer to initialize in a fully Closed state upon app launch
+    val drawerState = rememberDrawerState(
+        initialValue = DrawerValue.Closed,
+        confirmStateChange = { true }
+    )
     val coroutineScope = rememberCoroutineScope()
 
-    // Ensure drawer is closed upon initial launch
+    // Strictly enforce drawer closed and Songs screen open on app launch
     LaunchedEffect(Unit) {
         if (drawerState.isOpen) {
-            drawerState.close()
+            drawerState.snapTo(DrawerValue.Closed)
         }
+        viewModel.selectTab(AppTab.ALL_SONGS)
+        viewModel.setActiveCategory(LibraryCategory.SONGS)
     }
 
     // Intercept back press when drawer is open, or on another tab to return to library smoothly
@@ -303,6 +308,7 @@ fun MainScreen(
         ) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                gesturesEnabled = false,
                 drawerContent = {
                     ModalDrawerSheet(
                         drawerContainerColor = MaterialTheme.colorScheme.surface,
