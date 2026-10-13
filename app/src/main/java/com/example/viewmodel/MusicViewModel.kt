@@ -73,7 +73,7 @@ data class MusicUiState(
     val categoryIndex: CategoryIndex = CategoryIndex(),
     val searchQuery: String = "",
     val isScanning: Boolean = false,
-    val selectedTab: AppTab = AppTab.ALL_SONGS,
+    val selectedTab: AppTab = AppTab.NOW_PLAYING,
     val activeCategory: LibraryCategory = LibraryCategory.SONGS,
     val categoryEventId: Long = 0L,
     val playerState: PlayerState = PlayerState(),
@@ -119,8 +119,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeCategory = MutableStateFlow(LibraryCategory.SONGS)
     private val _categoryEventId = MutableStateFlow(0L)
 
-    // Default to library on launch so all songs appear immediately
-    private val _selectedTab = MutableStateFlow(AppTab.ALL_SONGS)
+    // Default to Now Playing screen on launch and first install
+    private val _selectedTab = MutableStateFlow(AppTab.NOW_PLAYING)
 
     private val _hasStoragePermission = MutableStateFlow(false)
     private val _selectedTheme = MutableStateFlow(AppNaturalTheme.BLUE)

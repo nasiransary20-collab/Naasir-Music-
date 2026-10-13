@@ -54,7 +54,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -256,20 +258,16 @@ fun MainScreen(
         }
     }
 
-    // Force the Navigation Drawer to initialize in a fully Closed state upon app launch
-    val drawerState = rememberDrawerState(
-        initialValue = DrawerValue.Closed,
-        confirmStateChange = { true }
-    )
+    // Force the Navigation Drawer to initialize freshly in a Closed state upon every launch (never restored to open)
+    val drawerState = remember { DrawerState(DrawerValue.Closed) }
     val coroutineScope = rememberCoroutineScope()
 
-    // Strictly enforce drawer closed and Songs screen open on app launch
+    // Strictly enforce drawer closed and Now Playing screen open on app launch
     LaunchedEffect(Unit) {
         if (drawerState.isOpen) {
             drawerState.snapTo(DrawerValue.Closed)
         }
-        viewModel.selectTab(AppTab.ALL_SONGS)
-        viewModel.setActiveCategory(LibraryCategory.SONGS)
+        viewModel.selectTab(AppTab.NOW_PLAYING)
     }
 
     // Intercept back press when drawer is open, or on another tab to return to library smoothly
@@ -277,7 +275,7 @@ fun MainScreen(
         if (drawerState.isOpen) {
             coroutineScope.launch { drawerState.close() }
         } else {
-            viewModel.setActiveCategory(LibraryCategory.SONGS)
+            viewModel.selectTab(AppTab.ALL_SONGS)
         }
     }
 
@@ -730,7 +728,10 @@ fun MainScreen(
                                     onStopFastForward = { viewModel.stopFastForward() },
                                     onStartRewind = { viewModel.startRewind() },
                                     onStopRewind = { viewModel.stopRewind() },
-                                    onBack = { viewModel.setActiveCategory(LibraryCategory.SONGS) },
+                                    onBack = {
+                                        viewModel.setActiveCategory(LibraryCategory.SONGS)
+                                        viewModel.selectTab(AppTab.ALL_SONGS)
+                                    },
                                     onMinimize = handleMinimizeNowPlaying
                                 )
                             }
