@@ -54,22 +54,21 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DrawerState
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import com.example.ui.components.SideNavigationDrawerContent
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -97,7 +96,6 @@ import com.example.ui.components.EdgeLightingOverlay
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.NaasirMusicLogo
 import com.example.ui.components.RightEdgeSpeedometerVolumeGauge
-import com.example.ui.components.SideNavigationDrawerContent
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.ui.screens.EqualizerScreen
@@ -258,25 +256,22 @@ fun MainScreen(
         }
     }
 
-    // Force the Navigation Drawer to initialize freshly in a Closed state upon every launch (never restored to open)
-    val drawerState = remember { DrawerState(DrawerValue.Closed) }
     val coroutineScope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-    // Strictly enforce drawer closed and Now Playing screen open on app launch
+    // Close navigation drawer smoothly on back press if open
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
+
+    // Strictly enforce Now Playing screen open on app launch
     LaunchedEffect(Unit) {
-        if (drawerState.isOpen) {
-            drawerState.snapTo(DrawerValue.Closed)
-        }
         viewModel.selectTab(AppTab.NOW_PLAYING)
     }
 
-    // Intercept back press when drawer is open, or on another tab to return to library smoothly
-    BackHandler(enabled = drawerState.isOpen || uiState.selectedTab != AppTab.ALL_SONGS) {
-        if (drawerState.isOpen) {
-            coroutineScope.launch { drawerState.close() }
-        } else {
-            viewModel.selectTab(AppTab.ALL_SONGS)
-        }
+    // Intercept back press when on another tab to return to library smoothly
+    BackHandler(enabled = !drawerState.isOpen && uiState.selectedTab != AppTab.ALL_SONGS) {
+        viewModel.selectTab(AppTab.ALL_SONGS)
     }
 
     val activeNaturalTheme = com.example.model.AppNaturalTheme.BLUE
@@ -306,31 +301,27 @@ fun MainScreen(
         ) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                gesturesEnabled = false,
+                gesturesEnabled = true,
                 drawerContent = {
-                    ModalDrawerSheet(
-                        drawerContainerColor = MaterialTheme.colorScheme.surface,
-                        drawerContentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.width(320.dp)
-                    ) {
-                        SideNavigationDrawerContent(
-                            totalSongsCount = uiState.songs.size,
-                            activeCategory = uiState.activeCategory,
-                            onSelectCategory = { category ->
-                                viewModel.setActiveCategory(category)
+                    SideNavigationDrawerContent(
+                        totalSongsCount = uiState.songs.size,
+                        activeCategory = uiState.activeCategory,
+                        onSelectCategory = { category ->
+                            coroutineScope.launch { drawerState.close() }
+                            viewModel.setActiveCategory(category)
+                            if (uiState.selectedTab != AppTab.ALL_SONGS) {
                                 viewModel.selectTab(AppTab.ALL_SONGS)
-                                coroutineScope.launch { drawerState.close() }
-                            },
-                            onNavigateSettings = {
-                                viewModel.selectTab(AppTab.SETTINGS)
-                                coroutineScope.launch { drawerState.close() }
-                            },
-                            onCloseDrawer = {
-                                coroutineScope.launch { drawerState.close() }
-                            },
-                            isCosmicOrbit = false
-                        )
-                    }
+                            }
+                        },
+                        onNavigateSettings = {
+                            coroutineScope.launch { drawerState.close() }
+                            viewModel.selectTab(AppTab.SETTINGS)
+                        },
+                        onCloseDrawer = {
+                            coroutineScope.launch { drawerState.close() }
+                        },
+                        isCosmicOrbit = false
+                    )
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -349,15 +340,11 @@ fun MainScreen(
                                     isLightBackground = false,
                                     isNowPlaying = isNowPlaying,
                                     showSettingsGear = !showBottomBar,
+                                    onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                    onMinimize = handleMinimizeNowPlaying,
-                                    onOpenDrawer = {
-                                        coroutineScope.launch { drawerState.open() }
-                                    }
+                                    onMinimize = handleMinimizeNowPlaying
                                 )
-                            } else {
-                                // Top bar branding is hidden, but Hamburger Menu NEVER hides (Requirement 1)
-                                // And when bottom navigation is hidden on Now Playing, Settings gear is on opposite corner (Requirement 2)
+                            } else if (isNowPlaying && !showBottomBar) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -369,32 +356,28 @@ fun MainScreen(
                                         onClick = { coroutineScope.launch { drawerState.open() } },
                                         modifier = Modifier
                                             .size(40.dp)
-                                            .testTag("drawer_hamburger_button")
+                                            .testTag("now_playing_corner_menu_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Menu,
-                                            contentDescription = "Open navigation menu",
+                                            contentDescription = "Open Navigation Menu",
                                             tint = MaterialTheme.colorScheme.onBackground,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
 
-                                    if (isNowPlaying && !showBottomBar) {
-                                        IconButton(
-                                            onClick = { viewModel.selectTab(AppTab.SETTINGS) },
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .testTag("now_playing_corner_settings_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Settings,
-                                                contentDescription = "Open Settings",
-                                                tint = MaterialTheme.colorScheme.onBackground,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.size(40.dp))
+                                    IconButton(
+                                        onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("now_playing_corner_settings_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Settings,
+                                            contentDescription = "Open Settings",
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.size(24.dp)
+                                        )
                                     }
                                 }
                             }
@@ -681,6 +664,7 @@ fun MainScreen(
                                     sortOption = songSortOption,
                                     onSortOptionSelected = { viewModel.setSongSortOption(it) },
                                     onSelectCategory = { viewModel.setActiveCategory(it) },
+                                    onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                                     onSearchChange = { viewModel.updateSearchQuery(it) },
                                     onSongClick = { song ->
                                         viewModel.playSong(song)
@@ -889,7 +873,7 @@ fun MainScreen(
 }
 
 /**
- * Top App Bar featuring "Naasir Music" with Navigation Drawer trigger
+ * Top App Bar featuring "Naasir Music"
  */
 @Composable
 fun NaasirTopBar(
@@ -900,9 +884,9 @@ fun NaasirTopBar(
     isLightBackground: Boolean = false,
     isNowPlaying: Boolean = false,
     showSettingsGear: Boolean = false,
+    onOpenDrawer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    onMinimize: () -> Unit = {},
-    onOpenDrawer: () -> Unit = {}
+    onMinimize: () -> Unit = {}
 ) {
     Surface(
         modifier = Modifier
@@ -913,25 +897,27 @@ fun NaasirTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Hamburger Drawer Button (Request 3: Open drawer via hamburger icon)
+            // Hamburger Menu Icon
             IconButton(
                 onClick = onOpenDrawer,
                 modifier = Modifier
                     .size(40.dp)
-                    .testTag("drawer_hamburger_button")
+                    .testTag("top_bar_hamburger_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.Menu,
-                    contentDescription = "Open navigation menu",
+                    contentDescription = "Open Drawer Menu",
                     tint = if (isLightBackground) Color(0xFF0F172A) else MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.size(24.dp)
                 )
             }
 
-            // App Icon directly following hamburger menu (arrow deleted, replaced with Logo and Naasir Music)
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // App Icon Logo
             NaasirMusicLogo(
                 size = 36.dp,
                 animatedWavePulse = true,
@@ -950,8 +936,8 @@ fun NaasirTopBar(
                 modifier = Modifier.weight(1f)
             )
 
-            // Settings Gear Icon: shown on Now Playing screen when bottom navigation is hidden (opposite corner of hamburger)
-            if (isNowPlaying && showSettingsGear) {
+            // Settings Gear Icon: shown when bottom navigation is hidden (opposite corner of hamburger)
+            if (showSettingsGear) {
                 IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier

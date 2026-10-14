@@ -6,13 +6,21 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [SongMetadataEntity::class, SongEntity::class],
-    version = 2,
+    entities = [
+        SongEntity::class,
+        SongMetadataEntity::class,
+        FavoriteEntity::class,
+        PlaylistEntity::class,
+        PlaylistSongEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun songMetadataDao(): SongMetadataDao
     abstract fun songDao(): SongDao
+    abstract fun songMetadataDao(): SongMetadataDao
+    abstract fun favoriteDao(): FavoriteDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
         @Volatile
@@ -24,7 +32,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "naasir_music_database"
-                ).fallbackToDestructiveMigration().build()
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

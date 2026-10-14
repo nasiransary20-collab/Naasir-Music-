@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -149,6 +150,7 @@ fun LibraryScreen(
     sortOption: SongSortOption = SongSortOption.DATE_ADDED_DESC,
     onSortOptionSelected: (SongSortOption) -> Unit = {},
     onSelectCategory: (LibraryCategory) -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSongClick: (Song) -> Unit,
     onShuffleAllClick: () -> Unit,
@@ -447,13 +449,28 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                Text(
-                    text = "${filteredSongs.size} Songs",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("library_hamburger_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "Open Drawer Menu",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${filteredSongs.size} Songs",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {

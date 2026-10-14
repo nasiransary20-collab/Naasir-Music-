@@ -108,6 +108,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val songRepository = SongRepository(
         dao = appDb.songMetadataDao(),
         songDao = appDb.songDao(),
+        favoriteDao = appDb.favoriteDao(),
+        playlistDao = appDb.playlistDao(),
         context = application
     )
 
@@ -173,8 +175,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Top Bar and Bottom Navigation Visibility States (Default: false / hidden)
-    private val _showTopBar = MutableStateFlow(false)
+    // Top Bar and Bottom Navigation Visibility States (Top Bar default: true / visible so hamburger menu is always active)
+    private val _showTopBar = MutableStateFlow(true)
     val showTopBar: StateFlow<Boolean> = _showTopBar.asStateFlow()
 
     private val _showBottomBar = MutableStateFlow(false)
@@ -653,7 +655,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 _customThemeSettings.value = savedCustomTheme
                 _appThemeMode.value = savedThemeMode
                 _useSystemMediaNotification.value = savedUseSystemNotif
-                _showTopBar.value = savedTopBar
+                _showTopBar.value = true
+                prefsManager.saveShowTopBar(true)
                 _showBottomBar.value = savedBottomBar
                 _volumeGaugeSettings.value = savedGauge
                 _songSortOption.value = savedSort
@@ -694,6 +697,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main.immediate) {
                     _allSongs.value = merged
                     playerManager.setPlaylist(merged)
+                }
+            }
+        }
+
+        // Observe reactive Room DB songs flow: automatically updates UI when DB changes
+        viewModelScope.launch {
+            songRepository.allSongsFlow.collect { dbSongs ->
+                if (dbSongs.isNotEmpty()) {
+                    withContext(Dispatchers.Main.immediate) {
+                        _rawScannedSongs.value = dbSongs
+                        _allSongs.value = dbSongs
+                        _simpleSongs.value = dbSongs
+                        playerManager.setPlaylist(dbSongs)
+                    }
+                }
+            }
+        }
+
+        // Observe reactive Room DB favorites flow
+        viewModelScope.launch {
+            songRepository.favoriteIdsFlow.collect { favIds ->
+                if (favIds.isNotEmpty() || playerManager.state.value.favoriteIds.isNotEmpty()) {
+                    playerManager.setFavoriteIds(favIds)
+                    prefsManager.saveFavorites(favIds)
                 }
             }
         }
@@ -1146,12 +1173,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFavorite(songId: Long): Boolean {
         val result = playerManager.toggleFavorite(songId)
+        viewModelScope.launch(Dispatchers.IO) {
+            songRepository.toggleFavorite(songId)
+        }
         prefsManager.saveFavorites(playerManager.state.value.favoriteIds)
         return result
     }
 
     fun clearAllFavorites() {
         playerManager.clearAllFavorites()
+        viewModelScope.launch(Dispatchers.IO) {
+            songRepository.clearAllFavorites()
+        }
         prefsManager.saveFavorites(emptySet())
     }
 

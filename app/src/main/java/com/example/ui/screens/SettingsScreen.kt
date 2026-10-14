@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureInPicture
@@ -270,7 +271,7 @@ fun SettingsScreen(
     onUpdateVolumeGaugeSettings: (VolumeGaugeSettings) -> Unit = {},
     onSetAppVolume: (Float) -> Unit = {},
     onResetAllSettings: () -> Unit = {},
-    showTopBar: Boolean = false,
+    showTopBar: Boolean = true,
     onToggleTopBar: (Boolean) -> Unit = {},
     showBottomBar: Boolean = false,
     onToggleBottomBar: (Boolean) -> Unit = {},
@@ -1088,7 +1089,7 @@ private fun LookAndFeelSubScreen(
     prefsManager: SettingsPreferencesManager? = null,
     volumeGaugeSettings: VolumeGaugeSettings = VolumeGaugeSettings(),
     onUpdateVolumeGaugeSettings: (VolumeGaugeSettings) -> Unit = {},
-    showTopBar: Boolean = false,
+    showTopBar: Boolean = true,
     onToggleTopBar: (Boolean) -> Unit = {},
     showBottomBar: Boolean = false,
     onToggleBottomBar: (Boolean) -> Unit = {}
@@ -1198,7 +1199,7 @@ private fun LookAndFeelSubScreen(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "Top: ${if (showTopBar) "Visible" else "Hidden"} • Bottom: ${if (showBottomBar) "Visible" else "Hidden"}",
+                            text = "Top: Visible (Hamburger Active) • Bottom: ${if (showBottomBar) "Visible" else "Hidden"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
@@ -1567,45 +1568,49 @@ private fun LookAndFeelSubScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Switch 1: Top Bar
-                    Row(
+                    // Top Bar Status Banner (Always On & Active as requested)
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f))
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Top Bar",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Menu,
+                                contentDescription = "Hamburger Menu Active",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (showTopBar) "On • Top bar visible" else "Off • Top bar hidden",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (showTopBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
-                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Top Bar & Hamburger Menu: Always On",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Navigation drawer is permanently enabled for fast access to all music categories.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.5.sp
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = showTopBar,
-                            onCheckedChange = onToggleTopBar,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                            modifier = Modifier.testTag("switch_show_top_bar")
-                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Switch 2: Bottom Navigation
+                    // Bottom Navigation Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically

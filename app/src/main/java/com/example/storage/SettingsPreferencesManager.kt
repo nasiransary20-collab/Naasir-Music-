@@ -834,7 +834,7 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun loadShowTopBar(): Boolean {
-        return prefs.getBoolean("key_show_top_bar", false)
+        return prefs.getBoolean("key_show_top_bar", true)
     }
 
     fun saveShowBottomBar(show: Boolean) {

@@ -695,6 +695,10 @@ class AudioPlayerManager(
         _state.update { it.copy(favoriteIds = emptySet()) }
     }
 
+    fun setFavoriteIds(favs: Set<Long>) {
+        _state.update { it.copy(favoriteIds = favs) }
+    }
+
     fun play() {
         scope.launch(Dispatchers.Main.immediate) {
             val current = _state.value.currentSong ?: playlist.firstOrNull() ?: return@launch

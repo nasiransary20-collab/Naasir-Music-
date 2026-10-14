@@ -2,6 +2,9 @@ package com.example.data
 
 import android.content.Context
 import com.example.audio.AudioScanner
+import com.example.database.FavoriteDao
+import com.example.database.FavoriteEntity
+import com.example.database.PlaylistDao
 import com.example.database.SongDao
 import com.example.database.SongEntity
 import com.example.database.SongMetadataDao
@@ -9,56 +12,126 @@ import com.example.database.SongMetadataEntity
 import com.example.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 class SongRepository(
     private val dao: SongMetadataDao,
     private val songDao: SongDao? = null,
+    private val favoriteDao: FavoriteDao? = null,
+    private val playlistDao: PlaylistDao? = null,
     private val context: Context? = null
 ) {
     val songCacheManager: SongCacheManager? = context?.let { SongCacheManager(it) }
+
+    /**
+     * Reactive Stream of all songs directly from Room Database.
+     * Automatically emits updates whenever songs are scanned, inserted, renamed, or updated.
+     */
+    val allSongsFlow: Flow<List<Song>> = songDao?.getAllSongs()?.map { list ->
+        list.map { it.toSong() }
+    } ?: flowOf(emptyList())
+
+    /**
+     * Reactive Stream of favorite song IDs directly from Room Database.
+     */
+    val favoriteIdsFlow: Flow<Set<Long>> = favoriteDao?.getAllFavoriteIds()?.map { list ->
+        list.toSet()
+    } ?: flowOf(emptySet())
 
     val allMetadata: Flow<Map<Long, SongMetadataEntity>> = dao.getAllMetadata().map { list ->
         list.associateBy { it.songId }
     }
 
     /**
-     * Primary instant cache reader: checks SongCacheManager (songs_cache.json) for 0ms instant load.
-     * Falls back to Room DB if JSON is empty, and updates SongCacheManager.
+     * Primary instant cache reader: checks Room DB directly first for 0ms sub-millisecond load.
+     * If Room is empty, falls back to disk cache / starter songs and immediately seeds Room DB.
      */
     suspend fun getCachedSongs(): List<Song>? = withContext(Dispatchers.IO) {
-        // Step 1: Read from SongCacheManager
-        val jsonCached = songCacheManager?.getCachedSongs()
-        if (!jsonCached.isNullOrEmpty()) {
-            return@withContext jsonCached
-        }
-        // Step 2: Fallback to Room DB if JSON is empty
+        // Step 1: Query Room DB directly (indexed SQLite binary read, ~0-1ms)
         val roomCached = songDao?.getAllSongsSync()?.map { it.toSong() }
         if (!roomCached.isNullOrEmpty()) {
-            songCacheManager?.saveSongs(roomCached)
             return@withContext roomCached
+        }
+
+        // Step 2: Fallback to SongCacheManager (migration from JSON cache)
+        val jsonCached = songCacheManager?.getCachedSongs()
+        if (!jsonCached.isNullOrEmpty()) {
+            // Seed Room DB immediately
+            val entities = jsonCached.map { SongEntity.fromSong(it) }
+            songDao?.insertSongs(entities)
+            return@withContext jsonCached
+        }
+
+        // Step 3: Starter demo tracks if clean install
+        val ctx = context
+        if (ctx != null) {
+            try {
+                val demoSongs = com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
+                if (demoSongs.isNotEmpty()) {
+                    val entities = demoSongs.map { SongEntity.fromSong(it) }
+                    songDao?.insertSongs(entities)
+                    songCacheManager?.saveSongs(demoSongs)
+                    return@withContext demoSongs
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("SongRepository", "Failed demo songs initialization: ${e.message}")
+            }
         }
         null
     }
 
     /**
-     * Saves songs to both local JSON disk cache and Room DB.
+     * Saves songs to Room DB (and backup JSON disk cache) on Dispatchers.IO.
      */
     suspend fun saveSongs(songs: List<Song>) = withContext(Dispatchers.IO) {
-        songCacheManager?.saveSongs(songs)
-        if (songDao != null && songs.isNotEmpty()) {
-            val entities = songs.map { SongEntity.fromSong(it) }
-            songDao.insertSongs(entities)
+        if (songs.isNotEmpty()) {
+            if (songDao != null) {
+                val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
+                val entities = songs.map { song ->
+                    SongEntity.fromSong(song, isFavorite = favIds.contains(song.id))
+                }
+                songDao.insertSongs(entities)
+            }
+            songCacheManager?.saveSongs(songs)
         }
     }
 
     /**
-     * Clears both local disk file cache and Room DB.
+     * Toggles favorite status in Room Database.
+     */
+    suspend fun toggleFavorite(songId: Long): Boolean = withContext(Dispatchers.IO) {
+        val favDao = favoriteDao
+        if (favDao != null) {
+            val isFav = favDao.isFavoriteSync(songId)
+            if (isFav) {
+                favDao.removeFavorite(songId)
+                songDao?.setFavorite(songId, false)
+                false
+            } else {
+                favDao.addFavorite(FavoriteEntity(songId = songId))
+                songDao?.setFavorite(songId, true)
+                true
+            }
+        } else {
+            false
+        }
+    }
+
+    /**
+     * Clears all favorites from Room Database.
+     */
+    suspend fun clearAllFavorites() = withContext(Dispatchers.IO) {
+        favoriteDao?.clearAll()
+    }
+
+    /**
+     * Clears both Room DB and local disk file cache.
      */
     suspend fun clearCache() = withContext(Dispatchers.IO) {
-        songCacheManager?.clearCache()
         songDao?.clearAll()
+        songCacheManager?.clearCache()
     }
 
     /**
@@ -70,7 +143,7 @@ class SongRepository(
     }
 
     /**
-     * Synchronously returns cached songs in ~1ms or instant starter songs if cache is empty.
+     * Synchronously returns cached songs or instant starter songs if cache is empty.
      * Guarantees non-empty song list on frame 0 of app launch.
      */
     fun getInitialCachedSongsFast(): List<Song> {
@@ -91,8 +164,7 @@ class SongRepository(
 
     /**
      * Incremental sync query: queries MediaStore ONLY for songs with DATE_ADDED > latest dateAdded.
-     * Inserts new songs into Room & fast disk cache (which automatically pushes updates via Room Flow).
-     * Also checks if songs have been removed from storage and prunes them cleanly.
+     * Inserts new songs into Room (which automatically pushes updates via Room Flow).
      */
     suspend fun syncNewSongs(): List<Song> = withContext(Dispatchers.IO) {
         val ctx = context ?: return@withContext emptyList()
@@ -100,7 +172,6 @@ class SongRepository(
         val hasOnlyDemoTracks = cached.isEmpty() || cached.all { it.isDemoTrack }
 
         if (hasOnlyDemoTracks) {
-            // First time or had only demo tracks: perform full auto-scan
             return@withContext syncWithMediaStore(forceRescan = true)
         }
 
@@ -111,37 +182,37 @@ class SongRepository(
 
         val newSongs = AudioScanner.scanDeviceAudioAfter(ctx, latestTimestamp)
         if (newSongs.isNotEmpty() && songDao != null) {
-            val entities = newSongs.map { SongEntity.fromSong(it) }
+            val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
+            val entities = newSongs.map { SongEntity.fromSong(it, isFavorite = favIds.contains(it.id)) }
             songDao.insertSongs(entities)
             val updatedAll = songDao.getAllSongsSync().map { it.toSong() }
             songCacheManager?.saveSongs(updatedAll)
             return@withContext updatedAll
         }
 
-        // If no new songs were found, return empty list immediately in 0ms (no heavy full scan)
         emptyList()
     }
 
     /**
      * Efficiently syncs with MediaStore:
-     * - Fast path: Checks MediaStore audio count. If count matches Room DB count and !forceRescan, returns cached songs immediately (0ms).
-     * - Refresh path: If files changed or forceRescan is requested, queries MediaStore, updates Room DB & JSON cache, prunes removed songs, and returns updated list.
+     * - Fast path: returns cached songs immediately (0ms).
+     * - Refresh path: queries MediaStore, stores in Room DB, prunes removed songs, and returns updated list.
      */
     suspend fun syncWithMediaStore(forceRescan: Boolean = false): List<Song> = withContext(Dispatchers.IO) {
         val ctx = context ?: return@withContext emptyList()
         val cached = getCachedSongs() ?: emptyList()
 
         if (!forceRescan && cached.isNotEmpty() && cached.any { !it.isDemoTrack }) {
-            // Instant 0ms cache return without any disk/MediaStore scanning
             return@withContext cached
         }
 
-        // Full scan: Audio files changed or forced manual refresh
+        // Full scan
         val scanned = AudioScanner.scanDeviceAudio(ctx)
         if (scanned.isNotEmpty()) {
             if (songDao != null) {
+                val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
                 val entities = scanned.map { song ->
-                    SongEntity.fromSong(song)
+                    SongEntity.fromSong(song, isFavorite = favIds.contains(song.id))
                 }
                 songDao.insertSongs(entities)
                 songDao.deleteRemovedSongs(scanned.map { it.id })
@@ -178,6 +249,7 @@ class SongRepository(
 
     suspend fun recordSongPlayed(songId: Long) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
+        songDao?.incrementPlayCount(songId, now)
         val rows = dao.incrementPlayCount(songId, now)
         if (rows == 0) {
             dao.insertOrUpdate(
@@ -193,19 +265,23 @@ class SongRepository(
     suspend fun incrementPlayCount(songId: Long) = recordSongPlayed(songId)
 
     suspend fun renameSong(songId: Long, newTitle: String, newArtist: String) = withContext(Dispatchers.IO) {
-        val rows = dao.updateTitleAndArtist(songId, newTitle.trim(), newArtist.trim())
+        val trimmedTitle = newTitle.trim()
+        val trimmedArtist = newArtist.trim()
+        songDao?.updateTitleAndArtist(songId, trimmedTitle, trimmedArtist)
+        val rows = dao.updateTitleAndArtist(songId, trimmedTitle, trimmedArtist)
         if (rows == 0) {
             dao.insertOrUpdate(
                 SongMetadataEntity(
                     songId = songId,
-                    customTitle = newTitle.trim(),
-                    customArtist = newArtist.trim()
+                    customTitle = trimmedTitle,
+                    customArtist = trimmedArtist
                 )
             )
         }
     }
 
     suspend fun deleteSong(songId: Long) = withContext(Dispatchers.IO) {
+        songDao?.markDeleted(songId)
         val rows = dao.markDeleted(songId)
         if (rows == 0) {
             dao.insertOrUpdate(
@@ -218,6 +294,7 @@ class SongRepository(
     }
 
     suspend fun setCustomAlbumArt(songId: Long, artUri: String) = withContext(Dispatchers.IO) {
+        songDao?.updateAlbumArt(songId, artUri)
         val rows = dao.updateAlbumArt(songId, artUri)
         if (rows == 0) {
             dao.insertOrUpdate(
