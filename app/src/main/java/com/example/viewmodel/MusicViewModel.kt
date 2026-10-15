@@ -73,7 +73,7 @@ data class MusicUiState(
     val categoryIndex: CategoryIndex = CategoryIndex(),
     val searchQuery: String = "",
     val isScanning: Boolean = false,
-    val selectedTab: AppTab = AppTab.NOW_PLAYING,
+    val selectedTab: AppTab = AppTab.ALL_SONGS,
     val activeCategory: LibraryCategory = LibraryCategory.SONGS,
     val categoryEventId: Long = 0L,
     val playerState: PlayerState = PlayerState(),
@@ -122,8 +122,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeCategory = MutableStateFlow(LibraryCategory.SONGS)
     private val _categoryEventId = MutableStateFlow(0L)
 
-    // Default to Now Playing screen on launch and first install
-    private val _selectedTab = MutableStateFlow(AppTab.NOW_PLAYING)
+    // Default to All Songs (Library) screen on launch and first install
+    private val _selectedTab = MutableStateFlow(AppTab.ALL_SONGS)
 
     private val _hasStoragePermission = MutableStateFlow(false)
     private val _selectedTheme = MutableStateFlow(AppNaturalTheme.BLUE)
@@ -478,10 +478,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         extraSettingsFlow,
         playbackPrefFlow,
         miscPrefFlow,
-        combine(_customThemeSettings, _currentThemePalette, _appThemeMode) { customTheme, palette, mode ->
-            Triple(customTheme, palette, mode)
+        combine(_customThemeSettings, _currentThemePalette, _appThemeMode, _isDrawerOpen) { customTheme, palette, mode, drawerOpen ->
+            listOf(customTheme, palette, mode, drawerOpen)
         }
-    ) { (lib, tab, pState), extraList, playbackList, miscList, (customTheme, currentPalette, mode) ->
+    ) { (lib, tab, pState), extraList, playbackList, miscList, themeList ->
         val theme = extraList[0] as AppThemePreset
         val edgeSettings = extraList[1] as EdgeLightingSettings
         val visEnabled = extraList[2] as Boolean
@@ -500,6 +500,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val sleepTimer = miscList[3] as Int
         val spinning = miscList[4] as Boolean
         val artStyle = miscList[5] as String
+
+        val customTheme = themeList[0] as CustomThemeSettings
+        val currentPalette = themeList[1] as AppThemePalette
+        val mode = themeList[2] as com.example.model.AppThemeMode
+        val drawerOpen = themeList[3] as Boolean
 
         MusicUiState(
             songs = lib.songs,
@@ -533,7 +538,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             customThemeSettings = customTheme,
             appThemeMode = mode,
             useSystemMediaNotification = _useSystemMediaNotification.value,
-            isDrawerOpen = _isDrawerOpen.value
+            isDrawerOpen = drawerOpen
         )
     }.stateIn(
         scope = viewModelScope,

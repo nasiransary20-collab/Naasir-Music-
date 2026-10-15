@@ -82,8 +82,8 @@ class MainActivity : ComponentActivity() {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     } catch (_: Exception) {}
     enableEdgeToEdge()
-    // Explicitly set default tab to NOW_PLAYING and ensure navigation drawer is strictly closed on app launch
-    musicViewModel.selectTab(com.example.viewmodel.AppTab.NOW_PLAYING)
+    // Explicitly set default tab to ALL_SONGS (Library) and ensure navigation drawer is strictly closed on app launch
+    musicViewModel.selectTab(com.example.viewmodel.AppTab.ALL_SONGS)
     musicViewModel.setActiveCategory(com.example.model.LibraryCategory.SONGS)
     musicViewModel.closeDrawer()
 

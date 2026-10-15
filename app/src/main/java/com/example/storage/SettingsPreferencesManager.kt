@@ -667,7 +667,7 @@ class SettingsPreferencesManager(context: Context) {
         prefs.edit().putString(KEY_LAST_TAB, tabName).apply()
     }
 
-    fun loadLastTab(defaultTab: String = "NOW_PLAYING"): String {
+    fun loadLastTab(defaultTab: String = "ALL_SONGS"): String {
         return prefs.getString(KEY_LAST_TAB, defaultTab) ?: defaultTab
     }
 
