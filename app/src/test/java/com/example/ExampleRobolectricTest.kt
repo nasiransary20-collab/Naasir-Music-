@@ -41,4 +41,24 @@ class ExampleRobolectricTest {
     viewModel.closeDrawer()
     assertFalse("isDrawerOpen must be false when closed", viewModel.isDrawerOpen.value)
   }
+
+  @Test
+  fun `verify drawer stays closed on tab selection and category changes`() {
+    val application = ApplicationProvider.getApplicationContext<Application>()
+    val viewModel = MusicViewModel(application)
+
+    // Ensure tab selection does not open drawer
+    viewModel.selectTab(com.example.viewmodel.AppTab.NOW_PLAYING)
+    assertFalse(viewModel.isDrawerOpen.value)
+
+    viewModel.selectTab(com.example.viewmodel.AppTab.ALL_SONGS)
+    assertFalse(viewModel.isDrawerOpen.value)
+
+    viewModel.setActiveCategory(com.example.model.LibraryCategory.ALBUMS)
+    assertFalse(viewModel.isDrawerOpen.value)
+
+    // Explicit close Drawer ensures state remains false
+    viewModel.closeDrawer()
+    assertFalse(viewModel.isDrawerOpen.value)
+  }
 }
