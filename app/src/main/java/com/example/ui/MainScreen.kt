@@ -147,7 +147,9 @@ fun MainScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        val isGranted = results[audioPermission] ?: false
+        val isGranted = results[audioPermission] ?: (
+            ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+        )
         viewModel.onPermissionResult(isGranted)
     }
 
@@ -157,6 +159,14 @@ fun MainScreen(
             audioPermission
         ) == PackageManager.PERMISSION_GRANTED
         viewModel.onPermissionResult(granted)
+
+        val ungranted = permissionsToRequest.filter { perm: String ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (ungranted.isNotEmpty()) {
+            delay(200L)
+            permissionLauncher.launch(ungranted.toTypedArray())
+        }
     }
 
     // Dynamic Navigation Bar transparency ONLY when Edge Lighting is enabled AND audio is playing; visible device navigation when off or paused
