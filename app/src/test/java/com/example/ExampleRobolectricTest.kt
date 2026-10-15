@@ -1,8 +1,13 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
+import androidx.compose.material3.DrawerValue
 import androidx.test.core.app.ApplicationProvider
+import com.example.viewmodel.MusicViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,5 +22,23 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Naasir Music", appName)
+  }
+
+  @Test
+  fun `verify navigation drawer isDrawerOpen boolean is false initially`() {
+    val application = ApplicationProvider.getApplicationContext<Application>()
+    val viewModel = MusicViewModel(application)
+
+    // Verify initial drawer state is false / closed
+    assertFalse("isDrawerOpen must initially be false", viewModel.isDrawerOpen.value)
+    assertFalse("uiState.isDrawerOpen must initially be false", viewModel.uiState.value.isDrawerOpen)
+
+    // Test opening drawer
+    viewModel.openDrawer()
+    assertTrue("isDrawerOpen must be true when opened", viewModel.isDrawerOpen.value)
+
+    // Test closing drawer
+    viewModel.closeDrawer()
+    assertFalse("isDrawerOpen must be false when closed", viewModel.isDrawerOpen.value)
   }
 }

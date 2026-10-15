@@ -97,7 +97,8 @@ data class MusicUiState(
     val albumArtStyle: String = "Classic Cover",
     val customThemeSettings: CustomThemeSettings = CustomThemeSettings(),
     val appThemeMode: com.example.model.AppThemeMode = com.example.model.AppThemeMode.DARK_OLED,
-    val useSystemMediaNotification: Boolean = false
+    val useSystemMediaNotification: Boolean = false,
+    val isDrawerOpen: Boolean = false
 )
 
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -190,6 +191,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setShowBottomBar(show: Boolean) {
         _showBottomBar.value = show
         prefsManager.saveShowBottomBar(show)
+    }
+
+    // Navigation Drawer State (Initial state: closed / false)
+    private val _isDrawerOpen = MutableStateFlow(false)
+    val isDrawerOpen: StateFlow<Boolean> = _isDrawerOpen.asStateFlow()
+
+    fun setDrawerOpen(isOpen: Boolean) {
+        _isDrawerOpen.value = isOpen
+    }
+
+    fun openDrawer() {
+        setDrawerOpen(true)
+    }
+
+    fun closeDrawer() {
+        setDrawerOpen(false)
     }
 
     // Right-Edge Analog Speedometer Volume Gauge State & Debounce
@@ -515,7 +532,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             albumArtStyle = artStyle,
             customThemeSettings = customTheme,
             appThemeMode = mode,
-            useSystemMediaNotification = _useSystemMediaNotification.value
+            useSystemMediaNotification = _useSystemMediaNotification.value,
+            isDrawerOpen = _isDrawerOpen.value
         )
     }.stateIn(
         scope = viewModelScope,

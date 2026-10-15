@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
@@ -41,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -180,23 +182,24 @@ fun SideNavigationDrawerContent(
                     .padding(16.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NaasirMusicLogo(
-                        size = 52.dp,
+                        size = 46.dp,
                         animatedWavePulse = true,
                         glowIntensity = if (isCosmicOrbit) 0.85f else 0.6f,
                         onClick = { /* Interactive click zoom */ }
                     )
 
-                    Spacer(modifier = Modifier.width(14.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
 
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "Naasir Music",
                                 color = if (isCosmicOrbit) Color(0xFF1E222B) else MaterialTheme.colorScheme.onSurface,
-                                fontSize = 18.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -227,6 +230,21 @@ fun SideNavigationDrawerContent(
                             text = if (totalSongsCount > 0) "$totalSongsCount local tracks" else "Hi-Res Audio Player",
                             color = if (isCosmicOrbit) Color(0xFF7E8B9B) else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
+                        )
+                    }
+
+                    // Direct Dismiss / Close Button in Drawer Header
+                    IconButton(
+                        onClick = onCloseDrawer,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("drawer_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Drawer",
+                            tint = if (isCosmicOrbit) Color(0xFF1E222B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

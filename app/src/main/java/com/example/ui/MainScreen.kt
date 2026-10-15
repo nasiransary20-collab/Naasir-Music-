@@ -57,9 +57,11 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DrawerDefaults
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -257,16 +259,38 @@ fun MainScreen(
     }
 
     val coroutineScope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    // Explicitly set initial state to Closed and isDrawerOpen boolean to false.
+    // Use remember { DrawerState(DrawerValue.Closed) } to prevent restoring stale Open state across sessions.
+    val drawerState = remember { DrawerState(initialValue = DrawerValue.Closed) }
+    var isDrawerOpen by remember { mutableStateOf(false) }
 
-    // Close navigation drawer smoothly on back press if open
-    BackHandler(enabled = drawerState.isOpen) {
-        coroutineScope.launch { drawerState.close() }
+    // Enforce initial Closed state on app launch and screen creation
+    LaunchedEffect(Unit) {
+        drawerState.snapTo(DrawerValue.Closed)
+        isDrawerOpen = false
+        viewModel.closeDrawer()
+        viewModel.selectTab(AppTab.NOW_PLAYING)
     }
 
-    // Strictly enforce Now Playing screen open on app launch
-    LaunchedEffect(Unit) {
-        viewModel.selectTab(AppTab.NOW_PLAYING)
+    // Keep drawerState and ViewModel/local isDrawerOpen in sync
+    LaunchedEffect(drawerState.isOpen) {
+        isDrawerOpen = drawerState.isOpen
+        viewModel.setDrawerOpen(drawerState.isOpen)
+    }
+
+    // Only close drawer if ViewModel signals closed state; never open automatically
+    LaunchedEffect(uiState.isDrawerOpen) {
+        if (!uiState.isDrawerOpen && drawerState.isOpen) {
+            drawerState.close()
+        }
+    }
+
+    // Close navigation drawer smoothly on back press if open
+    BackHandler(enabled = drawerState.isOpen || isDrawerOpen) {
+        coroutineScope.launch {
+            drawerState.close()
+            viewModel.closeDrawer()
+        }
     }
 
     // Intercept back press when on another tab to return to library smoothly
@@ -301,27 +325,45 @@ fun MainScreen(
         ) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                gesturesEnabled = true,
+                // Only enable drag/swipe gestures when drawer is already open to swipe it closed.
+                // When closed, gestures are disabled so the drawer NEVER opens via swipe/touch until user clicks drawer button.
+                gesturesEnabled = drawerState.isOpen,
+                scrimColor = DrawerDefaults.scrimColor,
                 drawerContent = {
-                    SideNavigationDrawerContent(
-                        totalSongsCount = uiState.songs.size,
-                        activeCategory = uiState.activeCategory,
-                        onSelectCategory = { category ->
-                            coroutineScope.launch { drawerState.close() }
-                            viewModel.setActiveCategory(category)
-                            if (uiState.selectedTab != AppTab.ALL_SONGS) {
-                                viewModel.selectTab(AppTab.ALL_SONGS)
-                            }
-                        },
-                        onNavigateSettings = {
-                            coroutineScope.launch { drawerState.close() }
-                            viewModel.selectTab(AppTab.SETTINGS)
-                        },
-                        onCloseDrawer = {
-                            coroutineScope.launch { drawerState.close() }
-                        },
-                        isCosmicOrbit = false
-                    )
+                    ModalDrawerSheet(
+                        drawerContainerColor = Color.Transparent,
+                        drawerTonalElevation = 0.dp,
+                        modifier = Modifier.width(320.dp)
+                    ) {
+                        SideNavigationDrawerContent(
+                            totalSongsCount = uiState.songs.size,
+                            activeCategory = uiState.activeCategory,
+                            onSelectCategory = { category ->
+                                coroutineScope.launch {
+                                    drawerState.close()
+                                    viewModel.closeDrawer()
+                                }
+                                viewModel.setActiveCategory(category)
+                                if (uiState.selectedTab != AppTab.ALL_SONGS) {
+                                    viewModel.selectTab(AppTab.ALL_SONGS)
+                                }
+                            },
+                            onNavigateSettings = {
+                                coroutineScope.launch {
+                                    drawerState.close()
+                                    viewModel.closeDrawer()
+                                }
+                                viewModel.selectTab(AppTab.SETTINGS)
+                            },
+                            onCloseDrawer = {
+                                coroutineScope.launch {
+                                    drawerState.close()
+                                    viewModel.closeDrawer()
+                                }
+                            },
+                            isCosmicOrbit = false
+                        )
+                    }
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -850,25 +892,27 @@ fun MainScreen(
                 }
             }
 
-            // Edge Lighting visual overlay along all device borders (True outer screen perimeter)
-            EdgeLightingOverlay(
-                settings = uiState.edgeLightingSettings,
-                isPlaying = uiState.playerState.isPlaying,
-                modifier = Modifier.fillMaxSize()
-            )
+                // Edge Lighting visual overlay along all device borders (True outer screen perimeter)
+                // Placed inside ModalNavigationDrawer content so drawer scrim sits above it and receives tap-to-dismiss gestures cleanly
+                EdgeLightingOverlay(
+                    settings = uiState.edgeLightingSettings,
+                    isPlaying = uiState.playerState.isPlaying,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            // Speedometer Volume Gauge Overlay (Left or Right Edge, Isolated from audio threads)
-            RightEdgeSpeedometerVolumeGauge(
-                visible = isSpeedometerVisible,
-                volumeLevel = volumeLevel,
-                settings = volumeGaugeSettings,
-                onVolumeChange = { viewModel.onVolumeGaugeScrub(it) },
-                onTouchHold = { viewModel.holdSpeedometerVisible() },
-                onTouchRelease = { viewModel.releaseSpeedometerTouch() }
-            )
+                // Speedometer Volume Gauge Overlay (Left or Right Edge, Isolated from audio threads)
+                // Placed inside ModalNavigationDrawer content so drawer scrim sits above it and receives tap-to-dismiss gestures cleanly
+                RightEdgeSpeedometerVolumeGauge(
+                    visible = isSpeedometerVisible,
+                    volumeLevel = volumeLevel,
+                    settings = volumeGaugeSettings,
+                    onVolumeChange = { viewModel.onVolumeGaugeScrub(it) },
+                    onTouchHold = { viewModel.holdSpeedometerVisible() },
+                    onTouchRelease = { viewModel.releaseSpeedometerTouch() }
+                )
+            }
         }
     }
-}
 }
 }
 
