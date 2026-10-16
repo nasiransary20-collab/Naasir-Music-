@@ -162,19 +162,6 @@ fun MainScreen(
             audioPermission
         ) == PackageManager.PERMISSION_GRANTED
         viewModel.onPermissionResult(granted)
-
-        // Only prompt automatically on the very FIRST launch of the app.
-        // On subsequent launches, permissions are checked silently in the background
-        // so the permission prompt does not open on every app launch.
-        val hasPrompted = prefsManager.hasPromptedInitialPermissions()
-        val ungranted = permissionsToRequest.filter { perm: String ->
-            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
-        }
-        if (!hasPrompted && ungranted.isNotEmpty()) {
-            prefsManager.setInitialPermissionsPrompted(true)
-            delay(200L)
-            permissionLauncher.launch(ungranted.toTypedArray())
-        }
     }
 
     // Dynamic Navigation Bar transparency ONLY when Edge Lighting is enabled AND audio is playing; visible device navigation when off or paused

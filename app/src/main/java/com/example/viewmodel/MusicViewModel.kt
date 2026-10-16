@@ -114,9 +114,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         context = application
     )
 
-    private val _rawScannedSongs = MutableStateFlow<List<Song>>(emptyList())
-    private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
-    private val _simpleSongs = MutableStateFlow<List<Song>>(emptyList())
+    private val _rawScannedSongs = MutableStateFlow<List<Song>>(songRepository.getInitialCachedSongsFast())
+    private val _allSongs = MutableStateFlow<List<Song>>(_rawScannedSongs.value)
+    private val _simpleSongs = MutableStateFlow<List<Song>>(_rawScannedSongs.value)
     private val _searchQuery = MutableStateFlow("")
     private val _isScanning = MutableStateFlow(false)
     private val _activeCategory = MutableStateFlow(LibraryCategory.SONGS)
@@ -544,9 +544,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = MusicUiState(
-            songs = emptyList(),
-            simpleSongs = emptyList(),
-            filteredSongs = emptyList(),
+            songs = _allSongs.value,
+            simpleSongs = _simpleSongs.value,
+            filteredSongs = _allSongs.value,
             selectedTab = AppTab.ALL_SONGS,
             isScanning = false,
             selectedTheme = _selectedTheme.value,

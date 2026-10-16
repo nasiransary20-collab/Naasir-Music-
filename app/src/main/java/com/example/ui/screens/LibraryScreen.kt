@@ -734,10 +734,10 @@ fun LibraryScreen(
                         subMessage = when {
                             currentCat == LibraryCategory.MOST_PLAYED -> "Songs will appear here after being played for at least 1 minute"
                             currentCat == LibraryCategory.FAVORITES || currentCat == LibraryCategory.PLAYLISTS -> "Tap the heart icon on any song to save it here"
-                            !hasStoragePermission -> "Grant permission to index music from your device"
-                            else -> "Check audio files on your device"
+                            searchQuery.isNotEmpty() -> "No matching songs found"
+                            else -> "No tracks in this section"
                         },
-                        hasPermissionButton = !hasStoragePermission,
+                        hasPermissionButton = false,
                         onRequestPermission = onRequestPermissionClick
                     )
                 }
