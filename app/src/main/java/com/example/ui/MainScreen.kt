@@ -144,9 +144,12 @@ fun MainScreen(
         }
     }
 
+    val prefsManager = remember { SettingsPreferencesManager(context) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
+        prefsManager.setInitialPermissionsPrompted(true)
         val isGranted = results[audioPermission] ?: (
             ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
         )
@@ -160,10 +163,15 @@ fun MainScreen(
         ) == PackageManager.PERMISSION_GRANTED
         viewModel.onPermissionResult(granted)
 
+        // Only prompt automatically on the very FIRST launch of the app.
+        // On subsequent launches, permissions are checked silently in the background
+        // so the permission prompt does not open on every app launch.
+        val hasPrompted = prefsManager.hasPromptedInitialPermissions()
         val ungranted = permissionsToRequest.filter { perm: String ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
         }
-        if (ungranted.isNotEmpty()) {
+        if (!hasPrompted && ungranted.isNotEmpty()) {
+            prefsManager.setInitialPermissionsPrompted(true)
             delay(200L)
             permissionLauncher.launch(ungranted.toTypedArray())
         }
@@ -293,8 +301,6 @@ fun MainScreen(
     val activeNaturalTheme = com.example.model.AppNaturalTheme.BLUE
     val isNowPlaying = uiState.selectedTab == AppTab.NOW_PLAYING
     val palette = com.example.model.getPaletteForPreset(activeNaturalTheme)
-
-    val prefsManager = remember { SettingsPreferencesManager(context) }
 
     val handleMinimizeNowPlaying: () -> Unit = {
         val isFloatingEnabled = prefsManager.loadFloatingPlayerEnabled()

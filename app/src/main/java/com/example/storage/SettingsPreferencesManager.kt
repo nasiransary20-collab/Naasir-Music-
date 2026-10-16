@@ -33,6 +33,7 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_PROGRESS_BAR_COLOR = "key_progress_bar_color"
         private const val KEY_PROGRESS_BAR_ANIM = "key_progress_bar_anim"
         private const val KEY_STORAGE_PERMISSION = "key_storage_permission_granted"
+        private const val KEY_INITIAL_PERMISSIONS_PROMPTED = "key_initial_permissions_prompted"
 
         // Edge Lighting
         private const val KEY_EDGE_ENABLED = "key_edge_enabled"
@@ -437,6 +438,14 @@ class SettingsPreferencesManager(context: Context) {
 
     fun loadStoragePermission(): Boolean {
         return prefs.getBoolean(KEY_STORAGE_PERMISSION, false)
+    }
+
+    fun hasPromptedInitialPermissions(): Boolean {
+        return prefs.getBoolean(KEY_INITIAL_PERMISSIONS_PROMPTED, false)
+    }
+
+    fun setInitialPermissionsPrompted(prompted: Boolean = true) {
+        prefs.edit().putBoolean(KEY_INITIAL_PERMISSIONS_PROMPTED, prompted).apply()
     }
 
     // --- EDGE LIGHTING ---
