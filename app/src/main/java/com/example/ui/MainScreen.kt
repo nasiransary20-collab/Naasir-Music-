@@ -157,11 +157,28 @@ fun MainScreen(
     }
 
     LaunchedEffect(Unit) {
-        val granted = ContextCompat.checkSelfPermission(
+        val isAudioGranted = ContextCompat.checkSelfPermission(
             context,
             audioPermission
         ) == PackageManager.PERMISSION_GRANTED
-        viewModel.onPermissionResult(granted)
+        viewModel.onPermissionResult(isAudioGranted)
+
+        // Once permission is granted ("jab ek baar permission aajaye"), never ask again
+        if (isAudioGranted) {
+            prefsManager.setInitialPermissionsPrompted(true)
+        } else {
+            // First open: If permissions have not been prompted yet, request music and notification permissions
+            if (!prefsManager.hasPromptedInitialPermissions()) {
+                val ungranted = permissionsToRequest.filter { perm ->
+                    ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+                }.toTypedArray()
+
+                if (ungranted.isNotEmpty()) {
+                    prefsManager.setInitialPermissionsPrompted(true)
+                    permissionLauncher.launch(ungranted)
+                }
+            }
+        }
     }
 
     // Dynamic Navigation Bar transparency ONLY when Edge Lighting is enabled AND audio is playing; visible device navigation when off or paused

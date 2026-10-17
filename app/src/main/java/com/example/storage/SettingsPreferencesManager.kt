@@ -33,7 +33,7 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_PROGRESS_BAR_COLOR = "key_progress_bar_color"
         private const val KEY_PROGRESS_BAR_ANIM = "key_progress_bar_anim"
         private const val KEY_STORAGE_PERMISSION = "key_storage_permission_granted"
-        private const val KEY_INITIAL_PERMISSIONS_PROMPTED = "key_initial_permissions_prompted"
+        private const val KEY_INITIAL_PERMISSIONS_PROMPTED = "key_initial_permissions_prompted_v2"
 
         // Edge Lighting
         private const val KEY_EDGE_ENABLED = "key_edge_enabled"
