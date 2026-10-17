@@ -940,10 +940,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 // Sync user's device audio strictly on Dispatchers.IO with disk & Room caching
                 val scanned = songRepository.syncWithMediaStore(forceRescan = forceRescan)
                 withContext(Dispatchers.Main.immediate) {
-                    _allSongs.value = scanned
-                    _rawScannedSongs.value = scanned
-                    _simpleSongs.value = scanned
-                    ensureTrackLoaded(autoPlay = false)
+                    if (scanned.isNotEmpty()) {
+                        _allSongs.value = scanned
+                        _rawScannedSongs.value = scanned
+                        _simpleSongs.value = scanned
+                        playerManager.setPlaylist(scanned)
+                        ensureTrackLoaded(autoPlay = false)
+                    }
                 }
             } catch (e: Exception) {
                 // Keep existing songs on error
@@ -988,10 +991,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val fresh = songRepository.rescanLibrary()
                 withContext(Dispatchers.Main.immediate) {
-                    _allSongs.value = fresh
-                    _rawScannedSongs.value = fresh
-                    _simpleSongs.value = fresh
-                    ensureTrackLoaded(autoPlay = false)
+                    if (fresh.isNotEmpty()) {
+                        _allSongs.value = fresh
+                        _rawScannedSongs.value = fresh
+                        _simpleSongs.value = fresh
+                        playerManager.setPlaylist(fresh)
+                        ensureTrackLoaded(autoPlay = false)
+                    }
                 }
             } catch (e: Exception) {
                 Log.e("MusicViewModel", "Error in rescanLibrary: ${e.message}")

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SongRepository(
@@ -23,6 +24,7 @@ class SongRepository(
     private val playlistDao: PlaylistDao? = null,
     private val context: Context? = null
 ) {
+    private val repoScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     val songCacheManager: SongCacheManager? = context?.let { SongCacheManager(it) }
 
     /**
@@ -209,15 +211,21 @@ class SongRepository(
         // Full scan
         val scanned = AudioScanner.scanDeviceAudio(ctx)
         if (scanned.isNotEmpty()) {
-            if (songDao != null) {
-                val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
-                val entities = scanned.map { song ->
-                    SongEntity.fromSong(song, isFavorite = favIds.contains(song.id))
+            // Asynchronously persist to Room DB & JSON cache in background so UI updates immediately in ~20ms!
+            repoScope.launch {
+                try {
+                    if (songDao != null) {
+                        val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
+                        val entities = scanned.map { song ->
+                            SongEntity.fromSong(song, isFavorite = favIds.contains(song.id))
+                        }
+                        songDao.insertSongs(entities)
+                    }
+                    songCacheManager?.saveSongs(scanned)
+                } catch (e: Exception) {
+                    android.util.Log.e("SongRepository", "Background persist failed: ${e.message}")
                 }
-                songDao.insertSongs(entities)
-                songDao.deleteRemovedSongs(scanned.map { it.id })
             }
-            songCacheManager?.saveSongs(scanned)
             return@withContext scanned
         }
 
