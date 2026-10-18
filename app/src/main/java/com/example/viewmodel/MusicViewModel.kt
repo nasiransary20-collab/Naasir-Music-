@@ -828,20 +828,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         // Background media scanning and cache loading strictly on Dispatchers.IO
         viewModelScope.launch(Dispatchers.IO) {
-            _isScanning.value = true
-
-            // Fast phase: Load cached songs from JSON or Room without blocking Main thread
-            val cachedSongs = songRepository.getCachedSongs() ?: emptyList()
-            val initial = if (cachedSongs.isNotEmpty()) {
-                cachedSongs
-            } else {
-                try {
-                    com.example.audio.SampleAudioGenerator.getDemoSongs(getApplication())
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-            }
-
+            val initial = songRepository.getInitialCachedSongsFast()
             if (initial.isNotEmpty()) {
                 withContext(Dispatchers.Main.immediate) {
                     _allSongs.value = initial
@@ -857,24 +844,43 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 com.example.audio.SampleAudioGenerator.ensureSampleTracksExist(getApplication())
             } catch (_: Throwable) {}
 
-            val hasPerm = _hasStoragePermission.value
-            val isOnlyDemo = initial.isEmpty() || initial.all { it.isDemoTrack }
+            val ctx = getApplication<android.app.Application>()
+            val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                android.Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                android.Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(ctx, audioPerm) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            _hasStoragePermission.value = hasPerm
 
-            // If storage permission is already granted or we need real songs, sync in background
-            if (hasPerm || isOnlyDemo) {
-                val fresh = songRepository.syncWithMediaStore(forceRescan = isOnlyDemo)
-                if (fresh.isNotEmpty() && fresh != initial) {
+            if (hasPerm) {
+                withContext(Dispatchers.Main.immediate) {
+                    _isScanning.value = true
+                }
+                try {
+                    kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                        val fresh = songRepository.syncWithMediaStore(forceRescan = false)
+                        if (fresh.isNotEmpty() && fresh != initial) {
+                            withContext(Dispatchers.Main.immediate) {
+                                _allSongs.value = fresh
+                                _rawScannedSongs.value = fresh
+                                _simpleSongs.value = fresh
+                                playerManager.setPlaylist(fresh)
+                                ensureTrackLoaded(autoPlay = false)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("MusicViewModel", "Error in init scan: ${e.message}")
+                } finally {
                     withContext(Dispatchers.Main.immediate) {
-                        _allSongs.value = fresh
-                        _rawScannedSongs.value = fresh
-                        _simpleSongs.value = fresh
-                        playerManager.setPlaylist(fresh)
-                        ensureTrackLoaded(autoPlay = false)
+                        _isScanning.value = false
                     }
                 }
-            }
-            withContext(Dispatchers.Main.immediate) {
-                _isScanning.value = false
+            } else {
+                withContext(Dispatchers.Main.immediate) {
+                    _isScanning.value = false
+                }
             }
         }
 
@@ -908,16 +914,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveStoragePermission(granted)
         if (granted) {
             viewModelScope.launch(Dispatchers.IO) {
-                _isScanning.value = true
+                withContext(Dispatchers.Main.immediate) {
+                    _isScanning.value = true
+                }
                 try {
-                    val fresh = songRepository.syncWithMediaStore(forceRescan = true)
-                    if (fresh.isNotEmpty()) {
-                        withContext(Dispatchers.Main.immediate) {
-                            _allSongs.value = fresh
-                            _rawScannedSongs.value = fresh
-                            _simpleSongs.value = fresh
-                            playerManager.setPlaylist(fresh)
-                            ensureTrackLoaded(autoPlay = false)
+                    kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                        val fresh = songRepository.syncWithMediaStore(forceRescan = true)
+                        if (fresh.isNotEmpty()) {
+                            withContext(Dispatchers.Main.immediate) {
+                                _allSongs.value = fresh
+                                _rawScannedSongs.value = fresh
+                                _simpleSongs.value = fresh
+                                playerManager.setPlaylist(fresh)
+                                ensureTrackLoaded(autoPlay = false)
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -928,28 +938,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+        } else {
+            _isScanning.value = false
         }
     }
 
     fun scanDeviceAudio(forceRescan: Boolean = true) {
         viewModelScope.launch(Dispatchers.IO) {
             if (forceRescan) {
-                _isScanning.value = true
+                withContext(Dispatchers.Main.immediate) {
+                    _isScanning.value = true
+                }
             }
             try {
-                // Sync user's device audio strictly on Dispatchers.IO with disk & Room caching
-                val scanned = songRepository.syncWithMediaStore(forceRescan = forceRescan)
-                withContext(Dispatchers.Main.immediate) {
-                    if (scanned.isNotEmpty()) {
-                        _allSongs.value = scanned
-                        _rawScannedSongs.value = scanned
-                        _simpleSongs.value = scanned
-                        playerManager.setPlaylist(scanned)
-                        ensureTrackLoaded(autoPlay = false)
+                kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                    val scanned = songRepository.syncWithMediaStore(forceRescan = forceRescan)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (scanned.isNotEmpty()) {
+                            _allSongs.value = scanned
+                            _rawScannedSongs.value = scanned
+                            _simpleSongs.value = scanned
+                            playerManager.setPlaylist(scanned)
+                            ensureTrackLoaded(autoPlay = false)
+                        }
                     }
                 }
             } catch (e: Exception) {
-                // Keep existing songs on error
+                Log.e("MusicViewModel", "Error in scanDeviceAudio: ${e.message}")
             } finally {
                 if (forceRescan) {
                     withContext(Dispatchers.Main.immediate) {
@@ -987,16 +1002,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun rescanLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
-            _isScanning.value = true
+            withContext(Dispatchers.Main.immediate) {
+                _isScanning.value = true
+            }
             try {
-                val fresh = songRepository.rescanLibrary()
-                withContext(Dispatchers.Main.immediate) {
-                    if (fresh.isNotEmpty()) {
-                        _allSongs.value = fresh
-                        _rawScannedSongs.value = fresh
-                        _simpleSongs.value = fresh
-                        playerManager.setPlaylist(fresh)
-                        ensureTrackLoaded(autoPlay = false)
+                kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                    val fresh = songRepository.rescanLibrary()
+                    withContext(Dispatchers.Main.immediate) {
+                        if (fresh.isNotEmpty()) {
+                            _allSongs.value = fresh
+                            _rawScannedSongs.value = fresh
+                            _simpleSongs.value = fresh
+                            playerManager.setPlaylist(fresh)
+                            ensureTrackLoaded(autoPlay = false)
+                        }
                     }
                 }
             } catch (e: Exception) {

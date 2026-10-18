@@ -691,8 +691,19 @@ fun LibraryScreen(
                 }
             }
 
-            if (effectiveDisplaySongs.isEmpty()) {
+            var scanLoadingTimeout by remember { mutableStateOf(false) }
+            LaunchedEffect(isScanning) {
                 if (isScanning) {
+                    scanLoadingTimeout = false
+                    kotlinx.coroutines.delay(1200L)
+                    scanLoadingTimeout = true
+                } else {
+                    scanLoadingTimeout = false
+                }
+            }
+
+            if (effectiveDisplaySongs.isEmpty()) {
+                if (isScanning && !scanLoadingTimeout) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
