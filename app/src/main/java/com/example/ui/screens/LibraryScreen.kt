@@ -661,36 +661,6 @@ fun LibraryScreen(
                 displaySongs
             }
 
-            // High-Performance Smooth Pagination (Gradual loading for optimal speed & memory)
-            // Loads top 20 tracks initially; auto-appends 20 tracks smoothly as the user scrolls.
-            val totalTrackCount = effectiveDisplaySongs.size
-            val pageSize = 20
-            var loadedChunkCount by remember(effectiveDisplaySongs, currentCat, searchQuery) {
-                mutableIntStateOf(if (totalTrackCount <= 25) totalTrackCount else pageSize)
-            }
-
-            val pagedSongs = remember(effectiveDisplaySongs, loadedChunkCount) {
-                if (effectiveDisplaySongs.size <= loadedChunkCount) {
-                    effectiveDisplaySongs
-                } else {
-                    effectiveDisplaySongs.take(loadedChunkCount)
-                }
-            }
-
-            // Pre-fetch next page smoothly when user scrolls within 5 items of the current end
-            val shouldLoadMore by remember {
-                derivedStateOf {
-                    val lastVisible = songListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    lastVisible >= loadedChunkCount - 5 && loadedChunkCount < totalTrackCount
-                }
-            }
-
-            LaunchedEffect(shouldLoadMore) {
-                if (shouldLoadMore && loadedChunkCount < totalTrackCount) {
-                    loadedChunkCount = (loadedChunkCount + pageSize).coerceAtMost(totalTrackCount)
-                }
-            }
-
             var scanLoadingTimeout by remember { mutableStateOf(false) }
             LaunchedEffect(isScanning) {
                 if (isScanning) {
@@ -832,7 +802,7 @@ fun LibraryScreen(
                         }
 
                         items(
-                            items = pagedSongs,
+                            items = effectiveDisplaySongs,
                             key = { it.id },
                             contentType = { "song_row" }
                         ) { song ->
@@ -863,34 +833,6 @@ fun LibraryScreen(
                                     songToDelete = song
                                 }
                             )
-                        }
-
-                        if (loadedChunkCount < totalTrackCount) {
-                            item(key = "pagination_loading_indicator") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Loading more songs...",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
 
