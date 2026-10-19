@@ -148,6 +148,7 @@ class AudioPlayerManager(
     private var targetRightGain: Float = 0.7071f
     private var lastAppliedLeftGain: Float = -1.0f
     private var lastAppliedRightGain: Float = -1.0f
+    private var lastVolumeAppliedTimeMs: Long = 0L
 
     // Continuous Orbit Angular Trajectory in radians: [0, 2π)
     private var orbitAngleRad: Float = 0.0f
@@ -396,9 +397,18 @@ class AudioPlayerManager(
             val player = MediaPlayer().apply {
                 setOnErrorListener { mp, what, extra ->
                     Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
-                    scope.launch(Dispatchers.Main.immediate) {
-                        _state.update { it.copy(isPlaying = false) }
-                        try { mp.reset() } catch (_: Throwable) {}
+                    if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED) {
+                        scope.launch(Dispatchers.Main.immediate) {
+                            _state.update { it.copy(isPlaying = false) }
+                            try { mp.reset() } catch (_: Throwable) {}
+                        }
+                    } else {
+                        val stillAlive = try { mp.isPlaying } catch (_: Throwable) { false }
+                        if (!stillAlive) {
+                            scope.launch(Dispatchers.Main.immediate) {
+                                _state.update { it.copy(isPlaying = false) }
+                            }
+                        }
                     }
                     true
                 }
@@ -1548,6 +1558,9 @@ class AudioPlayerManager(
             applyVolumePan(pan = 0.0f, depth = 1.0f, immediate = true)
         } else {
             _state.update { it.copy(autoRotateEnabled = true) }
+            if (autoRotateJob?.isActive != true) {
+                startAutoRotateLoop()
+            }
         }
     }
 
@@ -1860,24 +1873,12 @@ class AudioPlayerManager(
     private fun startAutoRotateLoop() {
         autoRotateJob?.cancel()
         autoRotateJob = scope.launch(Dispatchers.Default) {
+            var lastUiUpdateAngle = -1f
             while (isActive) {
                 try {
-                    if (isSwitchingTrack || mediaPlayer == null) {
-                        delay(30)
-                        continue
-                    }
-                    val player = mediaPlayer ?: run {
-                        delay(30)
-                        continue
-                    }
-                    val isPlaying = try {
-                        player.isPlaying
-                    } catch (t: Throwable) {
-                        false
-                    }
                     val currentState = _state.value
 
-                    if (currentState.autoRotateEnabled && (isPlaying || currentState.isPlaying)) {
+                    if (currentState.autoRotateEnabled) {
                         // 1. Continuous Orbit Calculations:
                         // Angular frequency omega = 2π / T (radians per second)
                         val speedMult = currentState.rotationSpeedMultiplier.coerceIn(0.1f, 5.0f)
@@ -1968,28 +1969,34 @@ class AudioPlayerManager(
                         val effectivePan = ((rawPan * currentState.stereoWidth * (currentState.binauralWidener / 1.25f) * virtualizerWidening) + pingPongOffset)
                             .coerceIn(-1.0f, 1.0f)
 
-                        // Update UI Radar telemetry
-                        _state.update {
-                            it.copy(
-                                currentAngleDegrees = angleDegrees,
-                                currentPanValue = rawPan
-                            )
+                        // Update UI Radar telemetry smoothly (when angle changed by >= 1 deg)
+                        if (abs(angleDegrees - lastUiUpdateAngle) >= 1.0f) {
+                            lastUiUpdateAngle = angleDegrees
+                            _state.update {
+                                it.copy(
+                                    currentAngleDegrees = angleDegrees,
+                                    currentPanValue = rawPan
+                                )
+                            }
                         }
 
-                        if (isPlaying) {
+                        // Apply volume pan to MediaPlayer if playing
+                        val player = mediaPlayer
+                        val isPlaying = try { player?.isPlaying == true } catch (_: Throwable) { false }
+                        if (player != null && (isPlaying || currentState.isPlaying) && !isSwitchingTrack) {
                             applyVolumePan(
                                 pan = effectivePan,
                                 depth = depthFactor * elevationFactor * envDepthFactor,
                                 immediate = false
                             )
                         }
-                    } else if (currentState.delayEnabled && (isPlaying || currentState.isPlaying)) {
-                        // When auto-rotate is off, but Stereo Delay is enabled:
-                        // Maintain alternating ping-pong earphone reflections
-                        val curPosMs = try { mediaPlayer?.currentPosition?.toLong() ?: 0L } catch (e: Throwable) { 0L }
-                        val pingPongOffset = stereoDelayProcessor.calculatePingPongPanOffset(curPosMs)
-                        val effectivePan = (currentState.manualPan + pingPongOffset).coerceIn(-1.0f, 1.0f)
-                        if (isPlaying) {
+                    } else if (currentState.delayEnabled) {
+                        val player = mediaPlayer
+                        val isPlaying = try { player?.isPlaying == true } catch (_: Throwable) { false }
+                        if (player != null && (isPlaying || currentState.isPlaying) && !isSwitchingTrack) {
+                            val curPosMs = try { player.currentPosition.toLong() } catch (e: Throwable) { 0L }
+                            val pingPongOffset = stereoDelayProcessor.calculatePingPongPanOffset(curPosMs)
+                            val effectivePan = (currentState.manualPan + pingPongOffset).coerceIn(-1.0f, 1.0f)
                             applyVolumePan(pan = effectivePan, depth = 1.0f, immediate = false)
                         }
                     }
@@ -2044,12 +2051,14 @@ class AudioPlayerManager(
             lastAppliedLeftGain = finalTargetLeft
             lastAppliedRightGain = finalTargetRight
             try {
-                mediaPlayer?.setVolume(finalTargetLeft, finalTargetRight)
+                val player = mediaPlayer
+                if (player != null && !isSwitchingTrack) {
+                    player.setVolume(finalTargetLeft, finalTargetRight)
+                    lastVolumeAppliedTimeMs = System.currentTimeMillis()
+                }
             } catch (t: Throwable) {
                 // Player may be in transition
             }
-        } else {
-            performDezipperingStep()
         }
     }
 
@@ -2074,11 +2083,25 @@ class AudioPlayerManager(
             (smoothedRightGain + deltaR * DE_ZIPPER_SMOOTHING_ALPHA).coerceIn(0f, 1f)
         }
 
-        if (abs(smoothedLeftGain - lastAppliedLeftGain) > 0.001f || abs(smoothedRightGain - lastAppliedRightGain) > 0.001f) {
+        val now = System.currentTimeMillis()
+        val timeSinceLastVolume = now - lastVolumeAppliedTimeMs
+        val diffL = abs(smoothedLeftGain - lastAppliedLeftGain)
+        val diffR = abs(smoothedRightGain - lastAppliedRightGain)
+
+        // Only issue MediaPlayer volume IPC when gain difference is noticeable (> 0.015f)
+        // or periodically (every 50ms) if difference > 0.003f
+        val shouldApply = (diffL > 0.015f || diffR > 0.015f) ||
+                (timeSinceLastVolume >= 50L && (diffL > 0.003f || diffR > 0.003f))
+
+        if (shouldApply) {
             try {
-                mediaPlayer?.setVolume(smoothedLeftGain, smoothedRightGain)
-                lastAppliedLeftGain = smoothedLeftGain
-                lastAppliedRightGain = smoothedRightGain
+                val player = mediaPlayer
+                if (player != null && !isSwitchingTrack) {
+                    player.setVolume(smoothedLeftGain, smoothedRightGain)
+                    lastAppliedLeftGain = smoothedLeftGain
+                    lastAppliedRightGain = smoothedRightGain
+                    lastVolumeAppliedTimeMs = now
+                }
             } catch (t: Throwable) {
                 // Player state transition
             }

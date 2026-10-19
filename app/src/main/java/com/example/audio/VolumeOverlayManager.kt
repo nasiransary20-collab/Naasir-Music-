@@ -174,6 +174,13 @@ class VolumeOverlayManager private constructor(context: Context) {
      * Displays or refreshes the floating Speedometer HUD on the right edge.
      */
     fun showOrUpdateOverlay(fraction: Float) {
+        // Never show floating WindowManager overlay when app is in foreground!
+        // The in-app Compose hierarchy already shows RightEdgeSpeedometerVolumeGauge cleanly.
+        if (com.example.audio.FloatingPlayerService.isAppInForeground) {
+            dismissImmediate()
+            return
+        }
+
         // Must have overlay permission and feature enabled
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appContext)) {
             return
@@ -261,7 +268,12 @@ class VolumeOverlayManager private constructor(context: Context) {
     }
 
     private fun onOverlayVolumeScrub(newFraction: Float) {
+        val oldInt = (volumeFractionState * 100f).roundToInt()
+        val newInt = (newFraction.coerceIn(0f, 1f) * 100f).roundToInt()
         volumeFractionState = newFraction.coerceIn(0f, 1f)
+        if (volumeGaugeSettingsState.hapticEnabled && newInt != oldInt) {
+            com.example.util.HapticFeedbackHelper.triggerTick(appContext)
+        }
         try {
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val targetIndex = (volumeFractionState * max).roundToInt().coerceIn(0, max)

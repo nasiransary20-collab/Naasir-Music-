@@ -210,15 +210,9 @@ fun SpatialScreen(
                     speedMultiplier = state.rotationSpeedMultiplier,
                     direction = state.autoRotateDirection,
                     currentAngleDegrees = state.currentAngleDegrees,
-                    onToggleMaster = {
-                        onSetRotationMaster(it)
-                        onToggleAutoRotate(it)
-                    },
+                    onToggleMaster = onToggleAutoRotate,
                     onSpeedMultiplierChange = onSetRotationSpeedMultiplier,
-                    onDirectionChange = {
-                        onSetRotationDirection(it)
-                        onSetDirection(it)
-                    },
+                    onDirectionChange = onSetRotationDirection,
                     onBackClick = { activeSubScreen = null }
                 )
             }

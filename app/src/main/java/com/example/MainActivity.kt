@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     com.example.audio.FloatingPlayerService.setAppInForeground(true, this)
+    com.example.audio.VolumeOverlayManager.getInstance(this).dismissImmediate()
     // Fast silent check: only checks if a new song was added while user was outside
     musicViewModel.syncNewSongsSilently()
   }
@@ -163,17 +164,37 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-    return when (keyCode) {
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val action = event.action
+    val keyCode = event.keyCode
+    when (keyCode) {
       KeyEvent.KEYCODE_VOLUME_UP -> {
-        val intercepted = musicViewModel.onVolumeKeyChanged(isUp = true)
-        if (intercepted) true else super.onKeyDown(keyCode, event)
+        if (action == KeyEvent.ACTION_DOWN) {
+          musicViewModel.onVolumeKeyChanged(isUp = true)
+        }
+        return true
       }
       KeyEvent.KEYCODE_VOLUME_DOWN -> {
-        val intercepted = musicViewModel.onVolumeKeyChanged(isUp = false)
-        if (intercepted) true else super.onKeyDown(keyCode, event)
+        if (action == KeyEvent.ACTION_DOWN) {
+          musicViewModel.onVolumeKeyChanged(isUp = false)
+        }
+        return true
       }
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    return when (keyCode) {
+      KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> true
       else -> super.onKeyDown(keyCode, event)
+    }
+  }
+
+  override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+    return when (keyCode) {
+      KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> true
+      else -> super.onKeyUp(keyCode, event)
     }
   }
 }

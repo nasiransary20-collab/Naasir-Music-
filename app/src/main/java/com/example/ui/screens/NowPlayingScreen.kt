@@ -593,31 +593,66 @@ fun NowPlayingScreen(
                 }
             }
 
-            // 5. MAIN PLAYBACK CONTROLS ROW (CLEAN 3-BUTTON LAYOUT, NO CLUTTERED 10s BUTTONS)
+            // 5. MAIN PLAYBACK CONTROLS ROW (with 10- / 10+ seek buttons for tracks > 10 min)
+            val isLongTrack = durationMs > 10 * 60 * 1000L // 10 minutes in ms
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = if (isLongTrack) 10.dp else 24.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // 10- (Skip Backward 10s) Button: visible when track duration > 10 minutes
+                if (isLongTrack) {
+                    IconButton(
+                        onClick = onSkipBackward10,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(active10sSkipColor.copy(alpha = 0.12f))
+                            .border(1.dp, active10sSkipColor.copy(alpha = 0.4f), CircleShape)
+                            .testTag("skip_backward_10_button")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Replay10,
+                                contentDescription = "Rewind 10 Seconds",
+                                tint = active10sSkipColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = "10-",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = active10sSkipColor,
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp
+                            )
+                        }
+                    }
+                }
+
                 // Previous Track Button
                 HoldableIconButton(
                     onClick = onPrevious,
                     onHoldStart = onStartRewind,
                     onHoldEnd = onStopRewind,
                     isHolding = isRewinding,
-                    size = 60.dp,
+                    size = if (isLongTrack) 52.dp else 60.dp,
                     activeGlowColor = activeSkipGlowColor,
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(if (isLongTrack) 52.dp else 60.dp)
                         .testTag("previous_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
                         contentDescription = "Previous Track",
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(if (isLongTrack) 34.dp else 40.dp)
                     )
                 }
 
@@ -625,7 +660,7 @@ fun NowPlayingScreen(
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
-                        .size(80.dp)
+                        .size(if (isLongTrack) 72.dp else 80.dp)
                         .shadow(12.dp, CircleShape, ambientColor = Color(0xFF00E5FF), spotColor = Color(0xFF00E5FF))
                         .clip(CircleShape)
                         .background(Color(0xFF00E5FF))
@@ -635,7 +670,7 @@ fun NowPlayingScreen(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color(0xFF080B14),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(if (isLongTrack) 38.dp else 44.dp)
                     )
                 }
 
@@ -645,18 +680,51 @@ fun NowPlayingScreen(
                     onHoldStart = onStartFastForward,
                     onHoldEnd = onStopFastForward,
                     isHolding = isFastForwarding,
-                    size = 60.dp,
+                    size = if (isLongTrack) 52.dp else 60.dp,
                     activeGlowColor = activeSkipGlowColor,
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(if (isLongTrack) 52.dp else 60.dp)
                         .testTag("next_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = "Next Track",
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(if (isLongTrack) 34.dp else 40.dp)
                     )
+                }
+
+                // 10+ (Skip Forward 10s) Button: visible when track duration > 10 minutes
+                if (isLongTrack) {
+                    IconButton(
+                        onClick = onSkipForward10,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(active10sSkipColor.copy(alpha = 0.12f))
+                            .border(1.dp, active10sSkipColor.copy(alpha = 0.4f), CircleShape)
+                            .testTag("skip_forward_10_button")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forward10,
+                                contentDescription = "Forward 10 Seconds",
+                                tint = active10sSkipColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = "10+",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = active10sSkipColor,
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp
+                            )
+                        }
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

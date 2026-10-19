@@ -243,7 +243,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             delay(delayMillis)
             _isSpeedometerVisible.value = false
         }
-        if (_volumeGaugeSettings.value.floatingOverlayEnabled && isMusicPlaying()) {
+        // ONLY show WindowManager floating overlay when user is OUTSIDE the app.
+        // Inside the app, MainScreen already renders RightEdgeSpeedometerVolumeGauge seamlessly,
+        // so we never show dual HUD inside the app!
+        if (_volumeGaugeSettings.value.floatingOverlayEnabled && isMusicPlaying() && !com.example.audio.FloatingPlayerService.isAppInForeground) {
             VolumeOverlayManager.getInstance(getApplication()).showOrUpdateOverlay(clamped)
         }
     }
@@ -274,21 +277,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Intercepts hardware volume key presses.
-     * When music is actively playing, displays the custom digital cyberpunk HUD and adjusts volume,
-     * suppressing the default Android dialog by returning true.
-     * When music is paused or stopped, returns false so standard Android system volume behavior is restored.
+     * Displays the custom digital cyberpunk HUD, provides crisp haptic feedback,
+     * and adjusts volume while suppressing the default Android dialog.
      */
     fun onVolumeKeyChanged(isUp: Boolean): Boolean {
-        // CASE 2: When music is not actively playing, immediately dismiss custom overlay
-        // and return false so Android's native system volume slider handles the key press.
-        if (!isMusicPlaying()) {
-            _isSpeedometerVisible.value = false
-            speedometerHideJob?.cancel()
-            VolumeOverlayManager.getInstance(getApplication()).dismissImmediate()
-            return false
-        }
-
-        // CASE 1: Music is playing
         val am = audioManager ?: return false
         try {
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -302,6 +294,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             val targetIndex = (targetFraction * max).roundToInt().coerceIn(0, max)
             am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+
+            // Tactile haptic feedback when hardware volume key is clicked (volume increases or decreases)
+            if (_volumeGaugeSettings.value.hapticEnabled) {
+                com.example.util.HapticFeedbackHelper.triggerVolumeClick(getApplication())
+            }
+
             triggerSpeedometerVolumeDisplay(targetFraction)
             return true
         } catch (t: Throwable) {
@@ -312,7 +310,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onVolumeGaugeScrub(targetFraction: Float) {
         val clamped = targetFraction.coerceIn(0.0f, 1.0f)
+        val oldInt = (_volumeLevel.value * 100f).roundToInt()
+        val newInt = (clamped * 100f).roundToInt()
         _volumeLevel.value = clamped
+        if (_volumeGaugeSettings.value.hapticEnabled && newInt != oldInt) {
+            com.example.util.HapticFeedbackHelper.triggerTick(getApplication())
+        }
         val am = audioManager
         if (am != null) {
             try {

@@ -149,6 +149,7 @@ private fun CurvedSpeedometerVolumeHud(
     onTouchRelease: () -> Unit
 ) {
     val hapticFeedback = LocalHapticFeedback.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val isLeft = settings.position == VolumeGaugePosition.LEFT
     val density = LocalDensity.current
 
@@ -172,6 +173,7 @@ private fun CurvedSpeedometerVolumeHud(
             try {
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             } catch (_: Throwable) {}
+            com.example.util.HapticFeedbackHelper.triggerTick(context)
         }
     }
 
