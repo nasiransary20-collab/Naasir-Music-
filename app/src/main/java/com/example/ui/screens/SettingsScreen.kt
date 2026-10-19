@@ -1916,87 +1916,58 @@ private fun LookAndFeelSubScreen(
                         fontSize = 11.5.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    val themes = VolumeGaugeTheme.values()
+                    val themes = VolumeGaugeTheme.values().toList()
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            themes.take(2).forEach { theme ->
-                                val isSelected = volumeGaugeSettings.theme == theme
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            onUpdateVolumeGaugeSettings(volumeGaugeSettings.copy(theme = theme))
-                                        },
-                                    color = if (isSelected) theme.primaryColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(
-                                        1.5.dp,
-                                        if (isSelected) theme.primaryColor else MaterialTheme.colorScheme.outline
-                                    ),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                        themes.chunked(2).forEach { rowThemes ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowThemes.forEach { theme ->
+                                    val isSelected = volumeGaugeSettings.theme == theme
+                                    val previewBrush = if (theme.gradientColors.size > 1) {
+                                        Brush.sweepGradient(theme.gradientColors)
+                                    } else {
+                                        SolidColor(theme.primaryColor)
+                                    }
+
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                onUpdateVolumeGaugeSettings(volumeGaugeSettings.copy(theme = theme))
+                                            },
+                                        color = if (isSelected) theme.primaryColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(
+                                            if (isSelected) 1.8.dp else 1.dp,
+                                            if (isSelected) theme.primaryColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                        ),
+                                        shape = RoundedCornerShape(10.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(theme.primaryColor)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = theme.displayName,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .clip(CircleShape)
+                                                    .background(previewBrush)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = theme.displayName,
+                                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            themes.drop(2).forEach { theme ->
-                                val isSelected = volumeGaugeSettings.theme == theme
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            onUpdateVolumeGaugeSettings(volumeGaugeSettings.copy(theme = theme))
-                                        },
-                                    color = if (isSelected) theme.primaryColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(
-                                        1.5.dp,
-                                        if (isSelected) theme.primaryColor else MaterialTheme.colorScheme.outline
-                                    ),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(theme.primaryColor)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = theme.displayName,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
+                                if (rowThemes.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
