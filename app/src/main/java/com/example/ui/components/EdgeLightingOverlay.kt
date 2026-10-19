@@ -89,7 +89,7 @@ private fun EdgeLightingContent(
     )
 
     val colors = settings.style.colors
-    val strokeWidthPx = settings.strokeWidthDp.coerceIn(2f, 8f).dp
+    val strokeWidthPx = settings.strokeWidthDp.coerceIn(8.0f, 18.0f).dp
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width

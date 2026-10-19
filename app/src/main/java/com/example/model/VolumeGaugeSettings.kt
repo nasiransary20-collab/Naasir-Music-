@@ -103,7 +103,7 @@ enum class VolumeGaugeTheme(
 data class VolumeGaugeSettings(
     val stepSizePercent: Int = 5, // 2, 5, 10
     val position: VolumeGaugePosition = VolumeGaugePosition.RIGHT,
-    val theme: VolumeGaugeTheme = VolumeGaugeTheme.CYAN_NEON,
+    val theme: VolumeGaugeTheme = VolumeGaugeTheme.CYBERPUNK_NEON,
     val hapticEnabled: Boolean = true,
     val autoDismissDelaySec: Float = 2.0f, // 1.5, 2.0, 3.0, 5.0
     val floatingOverlayEnabled: Boolean = true

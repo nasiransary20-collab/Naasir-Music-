@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    com.example.audio.FloatingPlayerService.setAppInForeground(true, this)
     lifecycleScope.launch(Dispatchers.IO) {
       try {
         if (mediaContentObserver == null) {
@@ -118,26 +119,40 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    com.example.audio.FloatingPlayerService.setAppInForeground(true, this)
+    // Fast silent check: only checks if a new song was added while user was outside
+    musicViewModel.syncNewSongsSilently()
+  }
+
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
-    val isPlaying = musicViewModel.uiState.value.playerState.isPlaying
+    com.example.audio.FloatingPlayerService.setAppInForeground(false)
+    triggerFloatingPlayerIfEnabled()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    if (!isChangingConfigurations) {
+      com.example.audio.FloatingPlayerService.setAppInForeground(false)
+      triggerFloatingPlayerIfEnabled()
+    }
+  }
+
+  private fun triggerFloatingPlayerIfEnabled() {
+    val playerState = musicViewModel.uiState.value.playerState
+    val isPlaying = playerState.isPlaying
+    val currentSong = playerState.currentSong
     val prefs = com.example.storage.SettingsPreferencesManager(this)
     val isFloatingEnabled = prefs.loadFloatingPlayerEnabled()
     val hasOverlayPermission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
       android.provider.Settings.canDrawOverlays(this)
     } else true
 
-    if (isFloatingEnabled && hasOverlayPermission && isPlaying) {
+    if (isFloatingEnabled && hasOverlayPermission && (isPlaying || currentSong != null)) {
       com.example.audio.FloatingPlayerService.start(this)
     }
-  }
-
-  override fun onResume() {
-    super.onResume()
-    // When returning to MainActivity, dismiss floating desktop player so there is no duplicate UI
-    com.example.audio.FloatingPlayerService.stop(this)
-    // Fast silent check: only checks if a new song was added while user was outside
-    musicViewModel.syncNewSongsSilently()
   }
 
   override fun onNewIntent(intent: android.content.Intent) {

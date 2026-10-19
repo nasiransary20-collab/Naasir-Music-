@@ -341,14 +341,16 @@ fun MainScreen(
                                 isLightBackground = false,
                                 isNowPlaying = isNowPlaying,
                                 showSettingsGear = !showBottomBar,
+                                showEqualizerIcon = true,
                                 onOpenDrawer = {
                                     isDrawerOpen = true
                                     viewModel.openDrawer()
                                 },
                                 onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                onOpen3dEffects = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                 onMinimize = handleMinimizeNowPlaying
                             )
-                        } else if (isNowPlaying && !showBottomBar) {
+                        } else if (!showBottomBar) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -365,13 +367,32 @@ fun MainScreen(
                                         .size(40.dp)
                                         .testTag("now_playing_corner_menu_button")
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Menu,
+                                        contentDescription = "Open Navigation Menu",
+                                        tint = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("now_playing_corner_equalizer_button")
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Default.Menu,
-                                            contentDescription = "Open Navigation Menu",
+                                            imageVector = Icons.Default.GraphicEq,
+                                            contentDescription = "Open 3D Effects",
                                             tint = MaterialTheme.colorScheme.onBackground,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
+
+                                    Spacer(modifier = Modifier.width(4.dp))
 
                                     IconButton(
                                         onClick = { viewModel.selectTab(AppTab.SETTINGS) },
@@ -388,6 +409,7 @@ fun MainScreen(
                                     }
                                 }
                             }
+                        }
                         },
                         bottomBar = {
                             val activeSong = uiState.playerState.currentSong ?: uiState.songs.firstOrNull()
@@ -745,7 +767,13 @@ fun MainScreen(
                         AppTab.SPATIAL_3D -> {
                             SpatialScreen(
                                 playerState = uiState.playerState,
-                                onNavigateBack = { viewModel.selectTab(AppTab.ALL_SONGS) },
+                                onNavigateBack = {
+                                    if (uiState.playerState.currentSong != null) {
+                                        viewModel.selectTab(AppTab.NOW_PLAYING)
+                                    } else {
+                                        viewModel.selectTab(AppTab.ALL_SONGS)
+                                    }
+                                },
                                 onSetReverbMaster = { viewModel.setReverbMaster(it) },
                                 onSetReverbWetDryMix = { viewModel.setReverbWetDryMix(it) },
                                 onSetReverbDecayTime = { viewModel.setReverbDecayTime(it) },
@@ -959,8 +987,10 @@ fun NaasirTopBar(
     isLightBackground: Boolean = false,
     isNowPlaying: Boolean = false,
     showSettingsGear: Boolean = false,
+    showEqualizerIcon: Boolean = true,
     onOpenDrawer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpen3dEffects: () -> Unit = {},
     onMinimize: () -> Unit = {}
 ) {
     Surface(
@@ -1010,6 +1040,25 @@ fun NaasirTopBar(
                 letterSpacing = 0.5.sp,
                 modifier = Modifier.weight(1f)
             )
+
+            // Equalizer Icon: visible across screens so user can access 3D Effects from anywhere
+            if (showEqualizerIcon) {
+                IconButton(
+                    onClick = onOpen3dEffects,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("top_bar_equalizer_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = "Open 3D Effects",
+                        tint = if (isLightBackground) Color(0xFF0F172A) else MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+            }
 
             // Settings Gear Icon: shown when bottom navigation is hidden (opposite corner of hamburger)
             if (showSettingsGear) {

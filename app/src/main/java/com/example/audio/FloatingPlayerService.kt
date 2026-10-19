@@ -160,7 +160,7 @@ class FloatingPlayerService : Service() {
     private var screenHeightPx = 1920
 
     private val rainbowEdgeEnabledState = mutableStateOf(true)
-    private val rainbowBorderSizeState = mutableFloatStateOf(2.5f)
+    private val rainbowBorderSizeState = mutableFloatStateOf(5.0f)
     private val rainbowAnimSpeedState = mutableFloatStateOf(2.5f)
     private val windowOpacityState = mutableFloatStateOf(0.95f)
 
@@ -169,6 +169,8 @@ class FloatingPlayerService : Service() {
         const val EXTRA_OPEN_NOW_PLAYING = "extra_open_now_playing"
         const val ACTION_START = "com.example.audio.ACTION_START_FLOATING_PLAYER"
         const val ACTION_STOP = "com.example.audio.ACTION_STOP_FLOATING_PLAYER"
+        const val ACTION_START_PREVIEW = "com.example.audio.ACTION_START_PREVIEW"
+        const val ACTION_STOP_PREVIEW = "com.example.audio.ACTION_STOP_PREVIEW"
         const val ACTION_UPDATE_RAINBOW = "com.example.audio.ACTION_UPDATE_RAINBOW"
         const val ACTION_UPDATE_OPACITY = "com.example.audio.ACTION_UPDATE_OPACITY"
         const val EXTRA_RAINBOW_ENABLED = "extra_rainbow_enabled"
@@ -178,6 +180,19 @@ class FloatingPlayerService : Service() {
 
         var isRunning: Boolean = false
             private set
+
+        var isPreviewMode: Boolean = false
+            private set
+
+        var isAppInForeground: Boolean = false
+            private set
+
+        fun setAppInForeground(inForeground: Boolean, context: Context? = null) {
+            isAppInForeground = inForeground
+            if (inForeground && !isPreviewMode && isRunning && context != null) {
+                stop(context)
+            }
+        }
 
         fun start(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
@@ -204,7 +219,30 @@ class FloatingPlayerService : Service() {
             }
         }
 
-        fun updateRainbowEdge(context: Context, enabled: Boolean, borderSize: Float = 2.5f, animSpeed: Float = 2.5f) {
+        fun startPreview(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                return
+            }
+            try {
+                val intent = Intent(context, FloatingPlayerService::class.java).apply {
+                    action = ACTION_START_PREVIEW
+                }
+                context.startService(intent)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed starting FloatingPlayerService preview: ${t.message}")
+            }
+        }
+
+        fun stopPreview(context: Context) {
+            try {
+                val intent = Intent(context, FloatingPlayerService::class.java).apply {
+                    action = ACTION_STOP_PREVIEW
+                }
+                context.startService(intent)
+            } catch (_: Throwable) {}
+        }
+
+        fun updateRainbowEdge(context: Context, enabled: Boolean, borderSize: Float = 5.0f, animSpeed: Float = 2.5f) {
             try {
                 val intent = Intent(context, FloatingPlayerService::class.java).apply {
                     action = ACTION_UPDATE_RAINBOW
@@ -244,28 +282,55 @@ class FloatingPlayerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                isPreviewMode = false
                 removeOverlayView()
                 stopSelf()
             }
-            ACTION_UPDATE_RAINBOW -> {
-                val enabled = intent.getBooleanExtra(EXTRA_RAINBOW_ENABLED, true)
-                val border = intent.getFloatExtra(EXTRA_RAINBOW_BORDER_SIZE, 2.5f)
-                val speed = intent.getFloatExtra(EXTRA_RAINBOW_ANIM_SPEED, 2.5f)
-                rainbowEdgeEnabledState.value = enabled
-                rainbowBorderSizeState.floatValue = border
-                rainbowAnimSpeedState.floatValue = speed
-            }
-            ACTION_UPDATE_OPACITY -> {
-                val opacity = intent.getFloatExtra(EXTRA_FLOATING_OPACITY, 0.95f)
-                windowOpacityState.floatValue = opacity
-            }
-            ACTION_START, null -> {
+            ACTION_START_PREVIEW -> {
+                isPreviewMode = true
                 val prefs = SettingsPreferencesManager(applicationContext)
                 rainbowEdgeEnabledState.value = prefs.loadFloatingRainbowEdgeEnabled()
                 rainbowBorderSizeState.floatValue = prefs.loadFloatingBorderSize()
                 rainbowAnimSpeedState.floatValue = prefs.loadFloatingAnimationSpeed()
                 windowOpacityState.floatValue = prefs.loadFloatingWindowOpacity()
                 showOverlayView()
+            }
+            ACTION_STOP_PREVIEW -> {
+                isPreviewMode = false
+                removeOverlayView()
+                stopSelf()
+            }
+            ACTION_UPDATE_RAINBOW -> {
+                val enabled = intent.getBooleanExtra(EXTRA_RAINBOW_ENABLED, true)
+                val border = intent.getFloatExtra(EXTRA_RAINBOW_BORDER_SIZE, 5.0f).coerceIn(5.0f, 12.0f)
+                val speed = intent.getFloatExtra(EXTRA_RAINBOW_ANIM_SPEED, 2.5f)
+                rainbowEdgeEnabledState.value = enabled
+                rainbowBorderSizeState.floatValue = border
+                rainbowAnimSpeedState.floatValue = speed
+                if (isPreviewMode && !isViewAttached) {
+                    showOverlayView()
+                }
+            }
+            ACTION_UPDATE_OPACITY -> {
+                val opacity = intent.getFloatExtra(EXTRA_FLOATING_OPACITY, 0.95f)
+                windowOpacityState.floatValue = opacity
+                if (isPreviewMode && !isViewAttached) {
+                    showOverlayView()
+                }
+            }
+            ACTION_START, null -> {
+                // If app is currently open in foreground and not in settings preview mode, do not float
+                if (isAppInForeground && !isPreviewMode) {
+                    removeOverlayView()
+                    stopSelf()
+                } else {
+                    val prefs = SettingsPreferencesManager(applicationContext)
+                    rainbowEdgeEnabledState.value = prefs.loadFloatingRainbowEdgeEnabled()
+                    rainbowBorderSizeState.floatValue = prefs.loadFloatingBorderSize()
+                    rainbowAnimSpeedState.floatValue = prefs.loadFloatingAnimationSpeed()
+                    windowOpacityState.floatValue = prefs.loadFloatingWindowOpacity()
+                    showOverlayView()
+                }
             }
         }
         return START_NOT_STICKY
@@ -278,9 +343,15 @@ class FloatingPlayerService : Service() {
             return
         }
 
+        // Inside the app, ONLY allow overlay in FloatingPlayerSettingsScreen preview mode
+        if (isAppInForeground && !isPreviewMode) {
+            stopSelf()
+            return
+        }
+
         val player = AudioPlayerManager.instance
-        if (player == null || !player.state.value.isPlaying) {
-            // Only show overlay when music is actively playing
+        if (!isPreviewMode && (player == null || (player.state.value.currentSong == null && !player.state.value.isPlaying))) {
+            // Only show overlay when music is available or playing (unless in settings preview mode)
             stopSelf()
             return
         }
@@ -407,15 +478,16 @@ class FloatingPlayerService : Service() {
  * High-fidelity Jetpack Compose UI for the Floating Desktop Player Card.
  */
 @Composable
-private fun FloatingDesktopPlayerContent(
+fun FloatingDesktopPlayerContent(
     playerManager: AudioPlayerManager?,
     rainbowEdgeEnabled: Boolean,
-    borderSizeDp: Float = 2.5f,
+    borderSizeDp: Float = 5.0f,
     animSpeedSec: Float = 2.5f,
     windowOpacity: Float = 0.95f,
-    onDismiss: () -> Unit,
-    onOpenApp: () -> Unit,
-    onDragWindow: (Float, Float) -> Unit
+    onDismiss: () -> Unit = {},
+    onOpenApp: () -> Unit = {},
+    onDragWindow: (Float, Float) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier
 ) {
     val playerState = playerManager?.state?.collectAsState()?.value
     val currentSong = playerState?.currentSong
@@ -467,8 +539,7 @@ private fun FloatingDesktopPlayerContent(
 
     // Outer Card Container with drag detection and configurable window opacity
     Box(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = modifier
             .alpha(windowOpacity)
             .clip(RoundedCornerShape(20.dp))
             .pointerInput(Unit) {
@@ -597,7 +668,7 @@ private fun FloatingDesktopPlayerContent(
                             .clickable { onOpenApp() }
                     ) {
                         AutoScrollText(
-                            text = currentSong?.title ?: "No track playing",
+                            text = currentSong?.title ?: "Demo High-Fidelity Audio",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
@@ -607,7 +678,7 @@ private fun FloatingDesktopPlayerContent(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = currentSong?.artist ?: "Tap to select song",
+                            text = currentSong?.artist ?: "Naasir Music • Live Preview",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF94A3B8),
                             fontSize = 10.sp,

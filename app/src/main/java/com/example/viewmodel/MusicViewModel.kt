@@ -1035,7 +1035,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveFloatingPlayerEnabled(enabled)
         val context = getApplication<android.app.Application>()
         if (enabled) {
-            com.example.audio.FloatingPlayerService.start(context)
+            if (!com.example.audio.FloatingPlayerService.isAppInForeground || com.example.audio.FloatingPlayerService.isPreviewMode) {
+                com.example.audio.FloatingPlayerService.start(context)
+            }
         } else {
             com.example.audio.FloatingPlayerService.stop(context)
         }
@@ -1350,7 +1352,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setEdgeLightingStrokeWidth(widthDp: Float) {
-        _edgeLightingSettings.update { it.copy(strokeWidthDp = widthDp.coerceIn(2f, 12f)) }
+        _edgeLightingSettings.update { it.copy(strokeWidthDp = widthDp.coerceIn(8.0f, 18.0f)) }
         prefsManager.saveEdgeLighting(_edgeLightingSettings.value)
     }
 

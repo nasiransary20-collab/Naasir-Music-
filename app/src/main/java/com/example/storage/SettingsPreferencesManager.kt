@@ -465,11 +465,11 @@ class SettingsPreferencesManager(context: Context) {
     fun loadEdgeLighting(): EdgeLightingSettings {
         val enabled = prefs.getBoolean(KEY_EDGE_ENABLED, false)
         val notifBorder = prefs.getBoolean(KEY_EDGE_NOTIFICATION_BORDER, true)
-        val styleName = prefs.getString(KEY_EDGE_STYLE, EdgeLightingStyle.CYBER_PULSE.name)
+        val styleName = prefs.getString(KEY_EDGE_STYLE, EdgeLightingStyle.RAINBOW_SPECTRUM.name)
         val style = try {
-            EdgeLightingStyle.valueOf(styleName ?: EdgeLightingStyle.CYBER_PULSE.name)
+            EdgeLightingStyle.valueOf(styleName ?: EdgeLightingStyle.RAINBOW_SPECTRUM.name)
         } catch (t: Throwable) {
-            EdgeLightingStyle.CYBER_PULSE
+            EdgeLightingStyle.RAINBOW_SPECTRUM
         }
         val shapeName = prefs.getString(KEY_EDGE_SHAPE, com.example.model.EdgeLightingShape.SOLID_LINE.name)
         val shape = try {
@@ -477,7 +477,7 @@ class SettingsPreferencesManager(context: Context) {
         } catch (t: Throwable) {
             com.example.model.EdgeLightingShape.SOLID_LINE
         }
-        val stroke = prefs.getFloat(KEY_EDGE_STROKE, 4.0f)
+        val stroke = prefs.getFloat(KEY_EDGE_STROKE, 8.0f).coerceIn(8.0f, 18.0f)
         val speed = prefs.getFloat(KEY_EDGE_SPEED, 3.5f)
         val reactive = prefs.getBoolean(KEY_EDGE_REACTIVE, true)
         val corner = prefs.getFloat(KEY_EDGE_CORNER, 36.0f)
@@ -783,8 +783,8 @@ class SettingsPreferencesManager(context: Context) {
         val step = prefs.getInt(KEY_VOL_GAUGE_STEP, 5)
         val posStr = prefs.getString(KEY_VOL_GAUGE_POSITION, VolumeGaugePosition.RIGHT.name) ?: VolumeGaugePosition.RIGHT.name
         val pos = try { VolumeGaugePosition.valueOf(posStr) } catch (_: Throwable) { VolumeGaugePosition.RIGHT }
-        val themeStr = prefs.getString(KEY_VOL_GAUGE_THEME, VolumeGaugeTheme.CYAN_NEON.name) ?: VolumeGaugeTheme.CYAN_NEON.name
-        val theme = try { VolumeGaugeTheme.valueOf(themeStr) } catch (_: Throwable) { VolumeGaugeTheme.CYAN_NEON }
+        val themeStr = prefs.getString(KEY_VOL_GAUGE_THEME, VolumeGaugeTheme.CYBERPUNK_NEON.name) ?: VolumeGaugeTheme.CYBERPUNK_NEON.name
+        val theme = try { VolumeGaugeTheme.valueOf(themeStr) } catch (_: Throwable) { VolumeGaugeTheme.CYBERPUNK_NEON }
         val haptic = prefs.getBoolean(KEY_VOL_GAUGE_HAPTIC, true)
         val delay = prefs.getFloat(KEY_VOL_GAUGE_DELAY, 2.0f)
         val overlay = prefs.getBoolean(KEY_VOL_GAUGE_OVERLAY, true)
@@ -815,11 +815,11 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun saveFloatingBorderSize(sizeDp: Float) {
-        prefs.edit().putFloat("key_floating_border_size", sizeDp).apply()
+        prefs.edit().putFloat("key_floating_border_size", sizeDp.coerceIn(5.0f, 12.0f)).apply()
     }
 
     fun loadFloatingBorderSize(): Float {
-        return prefs.getFloat("key_floating_border_size", 2.5f)
+        return prefs.getFloat("key_floating_border_size", 5.0f).coerceIn(5.0f, 12.0f)
     }
 
     fun saveFloatingAnimationSpeed(speedSec: Float) {

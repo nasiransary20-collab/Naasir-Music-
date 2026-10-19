@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,6 +73,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import com.example.audio.FloatingPlayerService
 import com.example.storage.SettingsPreferencesManager
 
@@ -168,13 +173,27 @@ fun FloatingPlayerSettingsContent(
         mutableStateOf(prefsManager?.loadFloatingRainbowEdgeEnabled() ?: true)
     }
     var floatingBorderSize by remember {
-        mutableFloatStateOf(prefsManager?.loadFloatingBorderSize() ?: 2.5f)
+        mutableFloatStateOf((prefsManager?.loadFloatingBorderSize() ?: 5.0f).coerceIn(5.0f, 12.0f))
     }
     var floatingAnimSpeed by remember {
         mutableFloatStateOf(prefsManager?.loadFloatingAnimationSpeed() ?: 2.5f)
     }
     var floatingWindowOpacity by remember {
         mutableFloatStateOf(prefsManager?.loadFloatingWindowOpacity() ?: 0.95f)
+    }
+
+    BackHandler {
+        onBack()
+    }
+
+    // Automatically launch preview overlay if floating player is enabled and permission is granted
+    LaunchedEffect(isFloatingPlayerEnabled) {
+        val hasPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else true
+        if (isFloatingPlayerEnabled && hasPermission) {
+            FloatingPlayerService.startPreview(context)
+        }
     }
 
     // Automatically detect when user returns from Settings.ACTION_MANAGE_OVERLAY_PERMISSION
@@ -188,19 +207,23 @@ fun FloatingPlayerSettingsContent(
                 if (isAwaitingOverlayPermission) {
                     isAwaitingOverlayPermission = false
                     if (hasPermission) {
-                        // Automatically enable without extra user click
                         isFloatingPlayerEnabled = true
                         prefsManager?.saveFloatingPlayerEnabled(true)
-                        FloatingPlayerService.start(context)
+                        FloatingPlayerService.startPreview(context)
                     }
                 } else {
                     isFloatingPlayerEnabled = (prefsManager?.loadFloatingPlayerEnabled() ?: true) && hasPermission
+                    if (isFloatingPlayerEnabled && hasPermission) {
+                        FloatingPlayerService.startPreview(context)
+                    }
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            FloatingPlayerService.stopPreview(context)
+            FloatingPlayerService.stop(context)
         }
     }
 
@@ -280,12 +303,13 @@ fun FloatingPlayerSettingsContent(
                             } else {
                                 isFloatingPlayerEnabled = true
                                 prefsManager?.saveFloatingPlayerEnabled(true)
-                                FloatingPlayerService.start(context)
+                                FloatingPlayerService.startPreview(context)
                             }
                         } else {
                             isAwaitingOverlayPermission = false
                             isFloatingPlayerEnabled = false
                             prefsManager?.saveFloatingPlayerEnabled(false)
+                            FloatingPlayerService.stopPreview(context)
                             FloatingPlayerService.stop(context)
                         }
                     },
@@ -479,20 +503,20 @@ fun FloatingPlayerSettingsContent(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${(floatingBorderSize * 10).roundToInt() / 10f} dp",
+                            text = "${(floatingBorderSize.coerceIn(5.0f, 12.0f) * 10).roundToInt() / 10f} dp",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Slider(
-                        value = floatingBorderSize,
+                        value = floatingBorderSize.coerceIn(5.0f, 12.0f),
                         onValueChange = {
                             floatingBorderSize = it
                             prefsManager?.saveFloatingBorderSize(it)
                             FloatingPlayerService.updateRainbowEdge(context, isFloatingRainbowEdgeEnabled, it, floatingAnimSpeed)
                         },
-                        valueRange = 1.0f..8.0f,
+                        valueRange = 5.0f..12.0f,
                         steps = 13,
                         modifier = Modifier.fillMaxWidth().testTag("slider_floating_border_size")
                     )

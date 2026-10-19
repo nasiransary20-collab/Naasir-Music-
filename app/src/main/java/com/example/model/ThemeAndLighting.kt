@@ -129,8 +129,8 @@ enum class EdgeLightingStyle(
 data class EdgeLightingSettings(
     val isEnabled: Boolean = false,
     val isNotificationBorderEnabled: Boolean = true,
-    val style: EdgeLightingStyle = EdgeLightingStyle.NEON_CYAN,
-    val strokeWidthDp: Float = 3.5f,
+    val style: EdgeLightingStyle = EdgeLightingStyle.RAINBOW_SPECTRUM,
+    val strokeWidthDp: Float = 8.0f,
     val animationSpeedSec: Float = 3.5f,
     val musicReactive: Boolean = true,
     val cornerRadiusDp: Float = 24.0f,
