@@ -405,4 +405,26 @@ object AudioScanner {
             0
         }
     }
+
+    fun getMediaStoreAudioIds(context: Context): Set<Long> {
+        val ids = HashSet<Long>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media._ID),
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+                if (idCol != -1) {
+                    while (cursor.moveToNext()) {
+                        ids.add(cursor.getLong(idCol))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return ids
+    }
 }

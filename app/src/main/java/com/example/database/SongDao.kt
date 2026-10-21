@@ -62,8 +62,11 @@ interface SongDao {
     @Query("UPDATE songs SET isDeleted = 1 WHERE id = :songId")
     suspend fun markDeleted(songId: Long): Int
 
-    @Query("DELETE FROM songs WHERE id NOT IN (:validIds)")
+    @Query("DELETE FROM songs WHERE isDemoTrack = 0 AND id NOT IN (:validIds)")
     suspend fun deleteRemovedSongs(validIds: List<Long>)
+
+    @Query("DELETE FROM songs WHERE id = :songId")
+    suspend fun deleteSongPermanently(songId: Long): Int
 
     @Query("DELETE FROM songs")
     suspend fun clearAll()

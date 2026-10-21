@@ -121,6 +121,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _isScanning = MutableStateFlow(false)
     private val _activeCategory = MutableStateFlow(LibraryCategory.SONGS)
     private val _categoryEventId = MutableStateFlow(0L)
+    private val _scrollToCurrentSongTrigger = MutableStateFlow(0L)
+    val scrollToCurrentSongTrigger: StateFlow<Long> = _scrollToCurrentSongTrigger.asStateFlow()
+
+    fun requestScrollToCurrentSong() {
+        if (_searchQuery.value.isNotEmpty()) {
+            _searchQuery.value = ""
+        }
+        _scrollToCurrentSongTrigger.value = System.currentTimeMillis()
+    }
 
     // Default to All Songs (Library) screen on launch and first install
     private val _selectedTab = MutableStateFlow(AppTab.ALL_SONGS)
@@ -730,13 +739,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // Observe reactive Room DB songs flow: automatically updates UI when DB changes
         viewModelScope.launch {
             songRepository.allSongsFlow.collect { dbSongs ->
-                if (dbSongs.isNotEmpty()) {
-                    withContext(Dispatchers.Main.immediate) {
-                        _rawScannedSongs.value = dbSongs
-                        _allSongs.value = dbSongs
-                        _simpleSongs.value = dbSongs
-                        playerManager.setPlaylist(dbSongs)
-                    }
+                withContext(Dispatchers.Main.immediate) {
+                    _rawScannedSongs.value = dbSongs
+                    _allSongs.value = dbSongs
+                    _simpleSongs.value = dbSongs
+                    playerManager.setPlaylist(dbSongs)
                 }
             }
         }
@@ -991,6 +998,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         _allSongs.value = updated
                         _rawScannedSongs.value = updated
                         _simpleSongs.value = updated
+                        playerManager.setPlaylist(updated)
                         ensureTrackLoaded(autoPlay = false)
                     }
                 }
@@ -1053,24 +1061,34 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteSong(songId: Long) {
+        val target = _allSongs.value.find { it.id == songId }
+        // 1. Remove cleanly and safely from AudioPlayerManager (stops/switches track without native MediaPlayer crash)
+        playerManager.removeSong(songId)
+
+        // 2. Instantly update UI lists (0ms) so the deleted item vanishes from view immediately
+        _allSongs.update { list -> list.filter { it.id != songId } }
+        _rawScannedSongs.update { list -> list.filter { it.id != songId } }
+        _simpleSongs.update { list -> list.filter { it.id != songId } }
+
+        // 3. Delete from Room DB, disk JSON cache, and device storage asynchronously on IO thread
         viewModelScope.launch(Dispatchers.IO) {
-            val current = playerManager.state.value.currentSong
-            if (current?.id == songId) {
-                withContext(Dispatchers.Main) {
-                    playerManager.skipToNext()
-                }
-            }
-            songRepository.deleteSong(songId)
             try {
-                val song = _allSongs.value.find { it.id == songId }
-                if (song != null) {
-                    if (song.path.isNotBlank()) {
-                        val file = java.io.File(song.path)
-                        if (file.exists()) file.delete()
+                songRepository.deleteSong(songId)
+                if (target != null) {
+                    if (target.path.isNotBlank()) {
+                        try {
+                            val file = java.io.File(target.path)
+                            if (file.exists()) file.delete()
+                        } catch (_: Throwable) {}
                     }
-                    getApplication<Application>().contentResolver.delete(song.uri, null, null)
+                    try {
+                        if (target.uri != android.net.Uri.EMPTY) {
+                            getApplication<Application>().contentResolver.delete(target.uri, null, null)
+                        }
+                    } catch (_: Throwable) {}
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.e("MusicViewModel", "Error deleting song: ${t.message}")
             }
         }
     }
@@ -1102,6 +1120,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: AppTab) {
+        if (_selectedTab.value == AppTab.NOW_PLAYING && tab == AppTab.ALL_SONGS) {
+            requestScrollToCurrentSong()
+        }
         _selectedTab.value = tab
         prefsManager.saveLastTab(tab.name)
     }

@@ -177,6 +177,24 @@ class SongRepository(
             return@withContext syncWithMediaStore(forceRescan = true)
         }
 
+        // 1. Detect any songs deleted on device storage in real-time
+        val validMediaIds = AudioScanner.getMediaStoreAudioIds(ctx)
+        val existingDeviceSongs = cached.filter { !it.isDemoTrack }
+        val hasDeletedSongs = existingDeviceSongs.any { !validMediaIds.contains(it.id) }
+
+        if (hasDeletedSongs) {
+            songDao?.deleteRemovedSongs(validMediaIds.toList())
+            val remainingInDb = songDao?.getAllSongsSync()?.map { it.toSong() } ?: emptyList()
+            val effective = if (remainingInDb.isNotEmpty()) {
+                remainingInDb
+            } else {
+                com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
+            }
+            songCacheManager?.saveSongs(effective)
+            return@withContext effective
+        }
+
+        // 2. Detect any newly added songs
         val latestTimestamp = songDao?.getLatestDateAdded() ?: 0L
         if (latestTimestamp <= 0L) {
             return@withContext syncWithMediaStore(forceRescan = true)
@@ -290,6 +308,7 @@ class SongRepository(
 
     suspend fun deleteSong(songId: Long) = withContext(Dispatchers.IO) {
         songDao?.markDeleted(songId)
+        songDao?.deleteSongPermanently(songId)
         val rows = dao.markDeleted(songId)
         if (rows == 0) {
             dao.insertOrUpdate(
@@ -299,6 +318,9 @@ class SongRepository(
                 )
             )
         }
+        val currentCached = getCachedSongs() ?: emptyList()
+        val remaining = currentCached.filter { it.id != songId }
+        songCacheManager?.saveSongs(remaining)
     }
 
     suspend fun setCustomAlbumArt(songId: Long, artUri: String) = withContext(Dispatchers.IO) {

@@ -273,7 +273,137 @@ class AudioPlayerManager(
                         durationMs = _state.value.durationMs
                     )
                 }
+            } else if (updated == null && songs.isNotEmpty()) {
+                val wasPlaying = _state.value.isPlaying
+                try {
+                    val p = mediaPlayer
+                    mediaPlayer = null
+                    if (p != null) {
+                        try { p.setOnErrorListener(null) } catch (_: Throwable) {}
+                        try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
+                        try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
+                        try { p.reset() } catch (_: Throwable) {}
+                        try { p.release() } catch (_: Throwable) {}
+                    }
+                    releaseEffects()
+                } catch (_: Throwable) {}
+                stopProgressTracker()
+                val nextSong = songs.first()
+                _state.update {
+                    it.copy(
+                        currentSong = nextSong,
+                        isPlaying = false,
+                        durationMs = nextSong.durationMs,
+                        currentPositionMs = 0L
+                    )
+                }
+                if (wasPlaying && isUserInitiatedPlay) {
+                    playSong(nextSong, autoPlay = true)
+                } else {
+                    loadSongSilently(nextSong, 0L)
+                }
+            } else if (updated == null && songs.isEmpty()) {
+                try {
+                    val p = mediaPlayer
+                    mediaPlayer = null
+                    if (p != null) {
+                        try { p.setOnErrorListener(null) } catch (_: Throwable) {}
+                        try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
+                        try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
+                        try { p.reset() } catch (_: Throwable) {}
+                        try { p.release() } catch (_: Throwable) {}
+                    }
+                    releaseEffects()
+                } catch (_: Throwable) {}
+                stopProgressTracker()
+                _state.update {
+                    it.copy(
+                        currentSong = null,
+                        isPlaying = false,
+                        durationMs = 0L,
+                        currentPositionMs = 0L
+                    )
+                }
+                VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                MediaPlaybackService.stop(context)
             }
+        }
+    }
+
+    fun removeSong(songId: Long) {
+        scope.launch(Dispatchers.Main.immediate) {
+            val wasPlaying = _state.value.isPlaying
+            val current = _state.value.currentSong
+            val isCurrentBeingDeleted = current?.id == songId
+
+            playlist = playlist.filter { it.id != songId }
+            updateShuffleList()
+
+            if (isCurrentBeingDeleted) {
+                try {
+                    val p = mediaPlayer
+                    mediaPlayer = null
+                    if (p != null) {
+                        try { p.setOnErrorListener(null) } catch (_: Throwable) {}
+                        try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
+                        try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
+                        try { p.reset() } catch (_: Throwable) {}
+                        try { p.release() } catch (_: Throwable) {}
+                    }
+                    releaseEffects()
+                } catch (_: Throwable) {}
+
+                stopProgressTracker()
+
+                if (playlist.isNotEmpty()) {
+                    val nextSong = playlist.first()
+                    _state.update {
+                        it.copy(
+                            currentSong = nextSong,
+                            isPlaying = false,
+                            durationMs = nextSong.durationMs,
+                            currentPositionMs = 0L
+                        )
+                    }
+                    if (wasPlaying && isUserInitiatedPlay) {
+                        playSong(nextSong, autoPlay = true)
+                    } else {
+                        loadSongSilently(nextSong, 0L)
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            currentSong = null,
+                            isPlaying = false,
+                            durationMs = 0L,
+                            currentPositionMs = 0L
+                        )
+                    }
+                    VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                    MediaPlaybackService.stop(context)
+                }
+            }
+        }
+    }
+
+    fun stopPlayback() {
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                val p = mediaPlayer
+                mediaPlayer = null
+                if (p != null) {
+                    try { p.setOnErrorListener(null) } catch (_: Throwable) {}
+                    try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
+                    try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
+                    try { p.reset() } catch (_: Throwable) {}
+                    try { p.release() } catch (_: Throwable) {}
+                }
+                releaseEffects()
+            } catch (_: Throwable) {}
+            stopProgressTracker()
+            _state.update { it.copy(isPlaying = false) }
+            VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+            MediaPlaybackService.stop(context)
         }
     }
 
@@ -397,10 +527,19 @@ class AudioPlayerManager(
             val player = MediaPlayer().apply {
                 setOnErrorListener { mp, what, extra ->
                     Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
-                    if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED) {
+                    val curSong = _state.value.currentSong
+                    val fileMissing = curSong != null && curSong.path.isNotEmpty() && !java.io.File(curSong.path).exists()
+                    if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED || fileMissing) {
                         scope.launch(Dispatchers.Main.immediate) {
                             _state.update { it.copy(isPlaying = false) }
                             try { mp.reset() } catch (_: Throwable) {}
+                            if (fileMissing && curSong != null) {
+                                playlist = playlist.filter { it.id != curSong.id }
+                                updateShuffleList()
+                                if (playlist.isNotEmpty() && isUserInitiatedPlay) {
+                                    playNext(forceAutoPlay = true)
+                                }
+                            }
                         }
                     } else {
                         val stillAlive = try { mp.isPlaying } catch (_: Throwable) { false }
@@ -430,6 +569,29 @@ class AudioPlayerManager(
                 if (song.isDemoTrack && song.path.isNotEmpty() && !java.io.File(song.path).exists()) {
                     SampleAudioGenerator.ensureSampleTracksExist(context)
                 }
+                if (song.path.isNotEmpty() && !song.isDemoTrack && !java.io.File(song.path).exists()) {
+                    Log.w(TAG, "Device file does not exist: ${song.path}, skipping to next track")
+                    isSwitchingTrack = false
+                    try { player.release() } catch (_: Throwable) {}
+                    playlist = playlist.filter { it.id != song.id }
+                    updateShuffleList()
+                    if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                        scope.launch(Dispatchers.Main.immediate) {
+                            playNext(forceAutoPlay = true)
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(
+                                currentSong = playlist.firstOrNull(),
+                                isPlaying = false,
+                                durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                currentPositionMs = 0L
+                            )
+                        }
+                    }
+                    return@withContext
+                }
+
                 if (song.path.isNotEmpty() && java.io.File(song.path).exists()) {
                     player.setDataSource(song.path)
                 } else if (song.uri != Uri.EMPTY) {
@@ -437,16 +599,24 @@ class AudioPlayerManager(
                         val filePath = song.uri.path
                         if (filePath != null && !java.io.File(filePath).exists()) {
                             Log.w(TAG, "File does not exist: $filePath, skipping MediaPlayer data source")
-                            _state.update {
-                                it.copy(
-                                    currentSong = song,
-                                    isPlaying = false,
-                                    durationMs = song.durationMs,
-                                    currentPositionMs = 0L
-                                )
-                            }
                             isSwitchingTrack = false
                             try { player.release() } catch (_: Throwable) {}
+                            playlist = playlist.filter { it.id != song.id }
+                            updateShuffleList()
+                            if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                                scope.launch(Dispatchers.Main.immediate) {
+                                    playNext(forceAutoPlay = true)
+                                }
+                            } else {
+                                _state.update {
+                                    it.copy(
+                                        currentSong = playlist.firstOrNull(),
+                                        isPlaying = false,
+                                        durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                        currentPositionMs = 0L
+                                    )
+                                }
+                            }
                             return@withContext
                         }
                     }
@@ -466,16 +636,24 @@ class AudioPlayerManager(
                 player.prepare()
             } catch (t: Throwable) {
                 Log.w(TAG, "MediaPlayer setDataSource/prepare error: ${t.message}")
-                _state.update {
-                    it.copy(
-                        currentSong = song,
-                        isPlaying = false,
-                        durationMs = song.durationMs,
-                        currentPositionMs = 0L
-                    )
-                }
                 isSwitchingTrack = false
                 try { player.release() } catch (_: Throwable) {}
+                playlist = playlist.filter { it.id != song.id }
+                updateShuffleList()
+                if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        playNext(forceAutoPlay = true)
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            currentSong = playlist.firstOrNull(),
+                            isPlaying = false,
+                            durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                            currentPositionMs = 0L
+                        )
+                    }
+                }
                 return@withContext
             }
 

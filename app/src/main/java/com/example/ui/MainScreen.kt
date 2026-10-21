@@ -124,6 +124,7 @@ fun MainScreen(
     val volumeGaugeSettings by viewModel.volumeGaugeSettings.collectAsStateWithLifecycle()
     val showTopBar by viewModel.showTopBar.collectAsStateWithLifecycle()
     val showBottomBar by viewModel.showBottomBar.collectAsStateWithLifecycle()
+    val scrollToCurrentSongTrigger by viewModel.scrollToCurrentSongTrigger.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Permission setup for reading device audio and displaying playback notifications
@@ -299,6 +300,10 @@ fun MainScreen(
 
     // Intercept back press when on another tab to return to library smoothly
     BackHandler(enabled = !isDrawerOpen && !uiState.isDrawerOpen && uiState.selectedTab != AppTab.ALL_SONGS) {
+        if (uiState.selectedTab == AppTab.NOW_PLAYING) {
+            viewModel.setActiveCategory(LibraryCategory.SONGS)
+            viewModel.requestScrollToCurrentSong()
+        }
         viewModel.selectTab(AppTab.ALL_SONGS)
     }
 
@@ -316,6 +321,8 @@ fun MainScreen(
             FloatingPlayerService.start(context)
             activity?.moveTaskToBack(true)
         } else {
+            viewModel.setActiveCategory(LibraryCategory.SONGS)
+            viewModel.requestScrollToCurrentSong()
             viewModel.selectTab(AppTab.ALL_SONGS)
         }
     }
@@ -690,6 +697,7 @@ fun MainScreen(
                                     favoriteIds = uiState.playerState.favoriteIds,
                                     activeCategory = uiState.activeCategory,
                                     categoryEventId = uiState.categoryEventId,
+                                    scrollToCurrentSongTrigger = scrollToCurrentSongTrigger,
                                     sortOption = songSortOption,
                                     onSortOptionSelected = { viewModel.setSongSortOption(it) },
                                     onSelectCategory = { viewModel.setActiveCategory(it) },
@@ -746,6 +754,7 @@ fun MainScreen(
                                     onStopRewind = { viewModel.stopRewind() },
                                     onBack = {
                                         viewModel.setActiveCategory(LibraryCategory.SONGS)
+                                        viewModel.requestScrollToCurrentSong()
                                         viewModel.selectTab(AppTab.ALL_SONGS)
                                     },
                                     onMinimize = handleMinimizeNowPlaying

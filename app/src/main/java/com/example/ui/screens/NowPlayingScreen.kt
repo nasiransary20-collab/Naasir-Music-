@@ -55,7 +55,6 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
@@ -63,7 +62,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -593,47 +591,30 @@ fun NowPlayingScreen(
                 }
             }
 
-            // 5. MAIN PLAYBACK CONTROLS ROW (with 10- / 10+ seek buttons for tracks > 10 min)
-            val isLongTrack = durationMs > 10 * 60 * 1000L // 10 minutes in ms
-
+            // 5. MAIN PLAYBACK CONTROLS ROW (Round outline Seek buttons on flanks)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (isLongTrack) 10.dp else 24.dp),
+                    .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 10- (Skip Backward 10s) Button: visible when track duration > 10 minutes
-                if (isLongTrack) {
-                    IconButton(
-                        onClick = onSkipBackward10,
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(active10sSkipColor.copy(alpha = 0.12f))
-                            .border(1.dp, active10sSkipColor.copy(alpha = 0.4f), CircleShape)
-                            .testTag("skip_backward_10_button")
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Replay10,
-                                contentDescription = "Rewind 10 Seconds",
-                                tint = active10sSkipColor,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Text(
-                                text = "10-",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = active10sSkipColor,
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp
-                            )
-                        }
-                    }
+                // Seek Backward Button: Round with outline, NO "10"
+                IconButton(
+                    onClick = onSkipBackward10,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(active10sSkipColor.copy(alpha = 0.08f))
+                        .border(1.5.dp, active10sSkipColor.copy(alpha = 0.55f), CircleShape)
+                        .testTag("skip_backward_10_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastRewind,
+                        contentDescription = "Seek Backward",
+                        tint = active10sSkipColor,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
 
                 // Previous Track Button
@@ -642,17 +623,17 @@ fun NowPlayingScreen(
                     onHoldStart = onStartRewind,
                     onHoldEnd = onStopRewind,
                     isHolding = isRewinding,
-                    size = if (isLongTrack) 52.dp else 60.dp,
+                    size = 50.dp,
                     activeGlowColor = activeSkipGlowColor,
                     modifier = Modifier
-                        .size(if (isLongTrack) 52.dp else 60.dp)
+                        .size(50.dp)
                         .testTag("previous_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
                         contentDescription = "Previous Track",
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(if (isLongTrack) 34.dp else 40.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
 
@@ -660,7 +641,7 @@ fun NowPlayingScreen(
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
-                        .size(if (isLongTrack) 72.dp else 80.dp)
+                        .size(72.dp)
                         .shadow(12.dp, CircleShape, ambientColor = Color(0xFF00E5FF), spotColor = Color(0xFF00E5FF))
                         .clip(CircleShape)
                         .background(Color(0xFF00E5FF))
@@ -670,7 +651,7 @@ fun NowPlayingScreen(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color(0xFF080B14),
-                        modifier = Modifier.size(if (isLongTrack) 38.dp else 44.dp)
+                        modifier = Modifier.size(38.dp)
                     )
                 }
 
@@ -680,51 +661,36 @@ fun NowPlayingScreen(
                     onHoldStart = onStartFastForward,
                     onHoldEnd = onStopFastForward,
                     isHolding = isFastForwarding,
-                    size = if (isLongTrack) 52.dp else 60.dp,
+                    size = 50.dp,
                     activeGlowColor = activeSkipGlowColor,
                     modifier = Modifier
-                        .size(if (isLongTrack) 52.dp else 60.dp)
+                        .size(50.dp)
                         .testTag("next_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = "Next Track",
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(if (isLongTrack) 34.dp else 40.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
 
-                // 10+ (Skip Forward 10s) Button: visible when track duration > 10 minutes
-                if (isLongTrack) {
-                    IconButton(
-                        onClick = onSkipForward10,
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(active10sSkipColor.copy(alpha = 0.12f))
-                            .border(1.dp, active10sSkipColor.copy(alpha = 0.4f), CircleShape)
-                            .testTag("skip_forward_10_button")
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Forward10,
-                                contentDescription = "Forward 10 Seconds",
-                                tint = active10sSkipColor,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Text(
-                                text = "10+",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = active10sSkipColor,
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp
-                            )
-                        }
-                    }
+                // Seek Forward Button: Round with outline, NO "10"
+                IconButton(
+                    onClick = onSkipForward10,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(active10sSkipColor.copy(alpha = 0.08f))
+                        .border(1.5.dp, active10sSkipColor.copy(alpha = 0.55f), CircleShape)
+                        .testTag("skip_forward_10_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = "Seek Forward",
+                        tint = active10sSkipColor,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
