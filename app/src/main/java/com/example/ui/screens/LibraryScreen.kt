@@ -111,8 +111,10 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
-import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -852,59 +854,14 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Re-added Floating Scroll Arrow (Ultra-smooth, zero-lag derived state)
-                    // Fast Scroll Controls (visible when list has multiple songs)
-                    val totalSongCount = effectiveDisplaySongs.size
-                    if (totalSongCount > 5) {
-                        val firstVisibleIndex by remember { derivedStateOf { songListState.firstVisibleItemIndex } }
-                        val currentSongLetter by remember {
-                            derivedStateOf {
-                                val idx = firstVisibleIndex.coerceIn(0, (totalSongCount - 1).coerceAtLeast(0))
-                                effectiveDisplaySongs.getOrNull(idx)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
-                            }
-                        }
-
-                        // 1. Right-Edge Fast-Scroll Scrubber Track (drag to scrub through songs instantly)
-                        if (totalSongCount > 10) {
-                            FastScrollScrubber(
-                                listState = songListState,
-                                songs = effectiveDisplaySongs,
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = 2.dp, top = 20.dp, bottom = 130.dp)
-                            )
-                        }
-
-                        // 2. Dedicated Fast-Scroll Floating Action Button Widget (Jump Up / Jump Down / Alphabet Indicator)
-                        FastScrollButtonsWidget(
-                            currentIndex = firstVisibleIndex,
-                            totalCount = totalSongCount,
-                            currentLetter = currentSongLetter,
-                            onScrollUpFast = {
-                                coroutineScope.launch {
-                                    val target = (firstVisibleIndex - 15).coerceAtLeast(0)
-                                    songListState.animateScrollToItem(target)
-                                }
-                            },
-                            onScrollToTop = {
-                                coroutineScope.launch {
-                                    songListState.animateScrollToItem(0)
-                                }
-                            },
-                            onScrollDownFast = {
-                                coroutineScope.launch {
-                                    val target = (firstVisibleIndex + 15).coerceAtMost(totalSongCount - 1)
-                                    songListState.animateScrollToItem(target)
-                                }
-                            },
-                            onScrollToBottom = {
-                                coroutineScope.launch {
-                                    songListState.animateScrollToItem(totalSongCount - 1)
-                                }
-                            },
+                    // Speed Scroll circular handle on the right edge (only this button, nothing else)
+                    if (effectiveDisplaySongs.size > 5) {
+                        SpeedScrollHandle(
+                            listState = songListState,
+                            songs = effectiveDisplaySongs,
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 126.dp)
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 2.dp, top = 20.dp, bottom = 126.dp)
                         )
                     }
                 }
@@ -1405,97 +1362,8 @@ fun SongSortDropdownMenu(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FastScrollButtonsWidget(
-    currentIndex: Int,
-    totalCount: Int,
-    currentLetter: String,
-    onScrollUpFast: () -> Unit,
-    onScrollToTop: () -> Unit,
-    onScrollDownFast: () -> Unit,
-    onScrollToBottom: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f),
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.5.dp, CyanNeon.copy(alpha = 0.65f)),
-        modifier = modifier
-            .testTag("fast_scroll_buttons_widget")
-            .width(52.dp)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(vertical = 4.dp)
-        ) {
-            // Fast Scroll Up Button
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .combinedClickable(
-                        onClick = onScrollUpFast,
-                        onLongClick = onScrollToTop
-                    )
-                    .testTag("fast_scroll_up_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.KeyboardDoubleArrowUp,
-                    contentDescription = "Fast scroll up (long press for top)",
-                    tint = CyanNeon,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-
-            // Current Letter / Fast Scroll Indicator
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(CyanNeon.copy(alpha = 0.15f))
-                    .border(1.dp, CyanNeon.copy(alpha = 0.45f), CircleShape)
-                    .testTag("fast_scroll_indicator")
-            ) {
-                Text(
-                    text = currentLetter,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = CyanNeon,
-                    fontSize = 13.sp
-                )
-            }
-
-            // Fast Scroll Down Button
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .combinedClickable(
-                        onClick = onScrollDownFast,
-                        onLongClick = onScrollToBottom
-                    )
-                    .testTag("fast_scroll_down_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.KeyboardDoubleArrowDown,
-                    contentDescription = "Fast scroll down (long press for bottom)",
-                    tint = PurpleNeon,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FastScrollScrubber(
+private fun SpeedScrollHandle(
     listState: androidx.compose.foundation.lazy.LazyListState,
     songs: List<Song>,
     modifier: Modifier = Modifier
@@ -1503,7 +1371,7 @@ private fun FastScrollScrubber(
     val coroutineScope = rememberCoroutineScope()
     var isDragging by remember { mutableStateOf(false) }
     var letterPreview by remember { mutableStateOf("") }
-    var trackHeightPx by remember { mutableStateOf(1f) }
+    var trackHeightPx by remember { mutableFloatStateOf(1f) }
 
     val totalItems = songs.size
     val firstVisible = listState.firstVisibleItemIndex
@@ -1511,10 +1379,14 @@ private fun FastScrollScrubber(
         (firstVisible.toFloat() / (totalItems - 1).toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    val density = LocalDensity.current
+    val buttonSizeDp = 42.dp
+    val buttonSizePx = with(density) { buttonSizeDp.toPx() }
+
     Box(
         modifier = modifier
-            .width(24.dp)
-            .fillMaxHeight(0.65f)
+            .width(48.dp)
+            .fillMaxHeight(0.70f)
             .onGloballyPositioned { coordinates ->
                 trackHeightPx = coordinates.size.height.toFloat().coerceAtLeast(1f)
             }
@@ -1542,54 +1414,104 @@ private fun FastScrollScrubber(
                     }
                 )
             }
-            .testTag("fast_scroll_scrubber")
+            .testTag("speed_scroll_handle")
     ) {
-        // Vertical track line
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .width(3.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color.White.copy(alpha = 0.12f))
-        )
+        val maxOffset = (trackHeightPx - buttonSizePx).coerceAtLeast(0f)
+        val thumbTopOffsetPx = (progress * maxOffset).coerceIn(0f, maxOffset)
 
-        // Draggable thumb pill
-        val density = LocalDensity.current
-        val thumbTopOffsetPx = (progress * (trackHeightPx - with(density) { 36.dp.toPx() })).coerceAtLeast(0f)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = with(density) { thumbTopOffsetPx.toDp() })
-                .size(width = 10.dp, height = 32.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(if (isDragging) CyanNeon else CyanNeon.copy(alpha = 0.65f))
-                .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
-        )
-
-        // Floating letter preview badge while dragging
+        // Floating letter bubble tooltip while dragging
         if (isDragging && letterPreview.isNotBlank()) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(
-                        top = with(density) { (thumbTopOffsetPx - 10f).coerceAtLeast(0f).toDp() },
-                        end = 28.dp
+                        top = with(density) { (thumbTopOffsetPx - 6f).coerceAtLeast(0f).toDp() },
+                        end = 52.dp
                     )
                     .size(44.dp)
+                    .shadow(6.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(Color(0xFF0F172A))
-                    .border(2.dp, CyanNeon, CircleShape)
+                    .background(Color(0xFF1E293B))
+                    .border(1.5.dp, CyanNeon, CircleShape)
             ) {
                 Text(
                     text = letterPreview,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = CyanNeon,
+                    color = Color.White,
                     fontSize = 18.sp
                 )
             }
+        }
+
+        // Circular Speed-Scroll Button (matching user's reference image)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = with(density) { thumbTopOffsetPx.toDp() })
+                .size(buttonSizeDp)
+                .shadow(elevation = 4.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.45f))
+                .clip(CircleShape)
+                .background(Color(0xFFF6F7F9))
+                .border(BorderStroke(1.dp, Color(0xFFD1D5DB)), CircleShape)
+                .testTag("speed_scroll_button")
+        ) {
+            // Visual elements: Up chevron, Dot, Down chevron
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Scroll up",
+                    tint = Color(0xFF262626),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Box(
+                    modifier = Modifier
+                        .size(3.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF262626))
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Scroll down",
+                    tint = Color(0xFF262626),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // Interactive top half (tap to scroll up)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.5f)
+                    .align(Alignment.TopCenter)
+                    .clickable {
+                        coroutineScope.launch {
+                            val target = (listState.firstVisibleItemIndex - 15).coerceAtLeast(0)
+                            listState.animateScrollToItem(target)
+                        }
+                    }
+            )
+
+            // Interactive bottom half (tap to scroll down)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.5f)
+                    .align(Alignment.BottomCenter)
+                    .clickable {
+                        coroutineScope.launch {
+                            val target = (listState.firstVisibleItemIndex + 15).coerceAtMost(totalItems - 1)
+                            listState.animateScrollToItem(target)
+                        }
+                    }
+            )
         }
     }
 }
