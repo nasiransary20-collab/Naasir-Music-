@@ -599,22 +599,27 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Seek Backward Button: Round with outline, NO "10"
-                IconButton(
-                    onClick = onSkipBackward10,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(active10sSkipColor.copy(alpha = 0.08f))
-                        .border(1.5.dp, active10sSkipColor.copy(alpha = 0.55f), CircleShape)
-                        .testTag("skip_backward_10_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FastRewind,
-                        contentDescription = "Seek Backward",
-                        tint = active10sSkipColor,
-                        modifier = Modifier.size(22.dp)
-                    )
+                val effectiveDuration = if (durationMs > 0L) durationMs else (currentSong?.durationMs ?: 0L)
+                val canSeek10 = effectiveDuration >= 10 * 60 * 1000L // 10 minutes (600,000 ms)
+
+                if (canSeek10) {
+                    // Seek Backward Button: Round with outline, NO "10"
+                    IconButton(
+                        onClick = onSkipBackward10,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(active10sSkipColor.copy(alpha = 0.08f))
+                            .border(1.5.dp, active10sSkipColor.copy(alpha = 0.55f), CircleShape)
+                            .testTag("skip_backward_10_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FastRewind,
+                            contentDescription = "Seek Backward",
+                            tint = active10sSkipColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
                 // Previous Track Button
@@ -675,22 +680,24 @@ fun NowPlayingScreen(
                     )
                 }
 
-                // Seek Forward Button: Round with outline, NO "10"
-                IconButton(
-                    onClick = onSkipForward10,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(active10sSkipColor.copy(alpha = 0.08f))
-                        .border(1.5.dp, active10sSkipColor.copy(alpha = 0.55f), CircleShape)
-                        .testTag("skip_forward_10_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FastForward,
-                        contentDescription = "Seek Forward",
-                        tint = active10sSkipColor,
-                        modifier = Modifier.size(22.dp)
-                    )
+                if (canSeek10) {
+                    // Seek Forward Button: Round with outline, NO "10"
+                    IconButton(
+                        onClick = onSkipForward10,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(active10sSkipColor.copy(alpha = 0.08f))
+                            .border(1.5.dp, active10sSkipColor.copy(alpha = 0.55f), CircleShape)
+                            .testTag("skip_forward_10_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FastForward,
+                            contentDescription = "Seek Forward",
+                            tint = active10sSkipColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
