@@ -1,0 +1,8 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-android-naasirmu-15d5bd84-94fa-4df2-8253-4d610a0e7dfe",
+      "rules": "firestore.rules"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "partyRoom": {
+      "title": "Party Room",
+      "description": "Real-time cloud music listening room for sync between friends across the internet",
+      "type": "object",
+      "properties": {
+        "roomPin": {
+          "type": "string",
+          "description": "4-digit unique room PIN",
+          "minLength": 4,
+          "maxLength": 10
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the host"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of host"
+        },
+        "songTitle": {
+          "type": "string",
+          "description": "Title of currently playing song"
+        },
+        "artist": {
+          "type": "string",
+          "description": "Artist of song"
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total duration in milliseconds"
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Current playback position in milliseconds"
+        },
+        "isPlaying": {
+          "type": "boolean",
+          "description": "Whether playback is active"
+        },
+        "activeListeners": {
+          "type": "integer",
+          "description": "Number of active connected listeners"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomPin", "hostUid", "songTitle", "isPlaying", "positionMs", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "rulesVersion": 2
+  }
+}

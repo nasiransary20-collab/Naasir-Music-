@@ -179,10 +179,18 @@ class AudioPlayerManager(
         prefs.saveRepeatMode(_state.value.repeatMode.name)
     }
 
+    fun getPlaylist(): List<Song> = playlist
+
     companion object {
         @Volatile
         var instance: AudioPlayerManager? = null
             private set
+
+        fun getInstance(context: Context): AudioPlayerManager {
+            return instance ?: synchronized(this) {
+                instance ?: AudioPlayerManager(context.applicationContext).also { instance = it }
+            }
+        }
 
         private const val TWO_PI = (2.0 * Math.PI).toFloat()
         private const val HALF_PI = (Math.PI * 0.5).toFloat()
@@ -712,6 +720,12 @@ class AudioPlayerManager(
                 }
                 startProgressTracker()
                 notifyServiceState(song = song, isPlaying = true, pos = 0L, dur = dur)
+                try {
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, 0L)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, 0L)
+                } catch (_: Throwable) {}
             } else {
                 // HARD LOCK IDLE STATE
                 val targetPos = initialSeekPos.coerceAtLeast(0L).toInt()
@@ -762,6 +776,10 @@ class AudioPlayerManager(
                 _state.update { it.copy(currentPositionMs = target) }
                 notifyServiceState(pos = target)
                 saveCurrentPlaybackState()
+                try {
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySeek(target)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(_state.value.isPlaying, target)
+                } catch (_: Throwable) {}
             } catch (t: Throwable) {
                 Log.e(TAG, "Seek error: ${t.message}")
             }
@@ -915,6 +933,10 @@ class AudioPlayerManager(
                 startProgressTracker()
                 VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(true)
                 notifyServiceState(song = _state.value.currentSong ?: current, isPlaying = true)
+                try {
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, _state.value.currentPositionMs)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, _state.value.currentPositionMs)
+                } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start player", e)
             }
@@ -933,6 +955,10 @@ class AudioPlayerManager(
                 saveCurrentPlaybackState()
                 VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
                 notifyServiceState(song = _state.value.currentSong, isPlaying = false)
+                try {
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(false, _state.value.currentPositionMs)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, _state.value.currentPositionMs)
+                } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to pause player", e)
             }

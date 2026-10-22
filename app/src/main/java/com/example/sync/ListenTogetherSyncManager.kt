@@ -1,0 +1,790 @@
+package com.example.sync
+
+import android.content.Context
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.util.Log
+import com.example.audio.AudioPlayerManager
+import com.example.model.Song
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.io.PrintWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.abs
+
+enum class SyncRole {
+    NONE,
+    HOST,
+    CLIENT
+}
+
+data class DiscoveredHost(
+    val pin: String,
+    val ip: String,
+    val port: Int,
+    val songTitle: String,
+    val artist: String,
+    val lastSeenTimestamp: Long
+)
+
+data class SyncSessionState(
+    val role: SyncRole = SyncRole.NONE,
+    val roomPin: String = "",
+    val localIp: String = "",
+    val port: Int = 8989,
+    val isHosting: Boolean = false,
+    val isConnectedToHost: Boolean = false,
+    val connectedHostIp: String = "",
+    val connectedPeerCount: Int = 0,
+    val syncedSongTitle: String = "",
+    val syncedArtist: String = "",
+    val isHostPlaying: Boolean = false,
+    val latencyMs: Long = 0L,
+    val statusMessage: String = "Ready"
+)
+
+/**
+ * Production-grade P2P Audio Sharing & Real-Time Sync Engine for "Listen Together".
+ * Works entirely local/offline over Wi-Fi, Portable Hotspot, or Local LAN:
+ * 1. Host runs a zero-lag HTTP/Socket server to stream music and sync playback commands (play, pause, seek, track change).
+ * 2. Host broadcasts UDP beacons on port 8990 so nearby phones can auto-discover the party with zero manual setup.
+ * 3. Client connects directly via 4-digit PIN, Auto-Scan, or manual IP.
+ * 4. Client's player plays audio in lockstep with millisecond synchronization.
+ */
+class ListenTogetherSyncManager private constructor(private val context: Context) {
+
+    companion object {
+        private const val TAG = "ListenTogetherSync"
+        const val DEFAULT_HTTP_PORT = 8989
+        const val UDP_DISCOVERY_PORT = 8990
+
+        @Volatile
+        private var INSTANCE: ListenTogetherSyncManager? = null
+
+        fun getInstance(context: Context): ListenTogetherSyncManager {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: ListenTogetherSyncManager(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+    }
+
+    private val scope = CoroutineScope(Dispatchers.IO + Job())
+
+    private val _sessionState = MutableStateFlow(SyncSessionState())
+    val sessionState: StateFlow<SyncSessionState> = _sessionState.asStateFlow()
+
+    private val _discoveredHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
+    val discoveredHosts: StateFlow<List<DiscoveredHost>> = _discoveredHosts.asStateFlow()
+
+    // Host variables
+    private var hostServerJob: Job? = null
+    private var hostBeaconJob: Job? = null
+    private var hostServerSocket: ServerSocket? = null
+    private val clientWriterList = CopyOnWriteArrayList<PrintWriter>()
+
+    // Client variables
+    private var clientSyncJob: Job? = null
+    private var clientDiscoveryJob: Job? = null
+    private var clientSocket: Socket? = null
+
+    // Reference to current song being shared
+    @Volatile
+    private var currentHostedSong: Song? = null
+
+    init {
+        startDiscoveryListener()
+    }
+
+    /**
+     * Start hosting a Listen Together session.
+     * Generates a 4-digit PIN, starts HTTP audio server & sync socket, and emits discovery beacons.
+     */
+    fun startHosting(song: Song?, forcedPin: String? = null) {
+        if (_sessionState.value.isHosting) return
+
+        stopAllSessions()
+        currentHostedSong = song
+
+        val ip = getDeviceLocalIp()
+        val pin = forcedPin ?: generatePinFromIp(ip)
+
+        _sessionState.update {
+            it.copy(
+                role = SyncRole.HOST,
+                roomPin = pin,
+                localIp = ip,
+                port = DEFAULT_HTTP_PORT,
+                isHosting = true,
+                isConnectedToHost = false,
+                connectedPeerCount = 0,
+                syncedSongTitle = song?.title ?: "No Song Selected",
+                syncedArtist = song?.artist ?: "",
+                statusMessage = "Hosting party at $ip:$DEFAULT_HTTP_PORT"
+            )
+        }
+
+        // Start Host Server (HTTP audio stream + Sync JSON socket)
+        hostServerJob = scope.launch {
+            runHostServer(DEFAULT_HTTP_PORT)
+        }
+
+        // Start UDP Announcer Beacon (every 2 seconds)
+        hostBeaconJob = scope.launch {
+            runHostBeacon(pin, ip, DEFAULT_HTTP_PORT)
+        }
+
+        Log.i(TAG, "Started Hosting Listen Together Party with PIN $pin at $ip:$DEFAULT_HTTP_PORT")
+    }
+
+    /**
+     * Stop hosting session and close all active listener connections.
+     */
+    fun stopHosting() {
+        if (!_sessionState.value.isHosting) return
+
+        hostBeaconJob?.cancel()
+        hostServerJob?.cancel()
+
+        try {
+            clientWriterList.forEach {
+                try {
+                    it.println(JSONObject().apply {
+                        put("action", "HOST_DISCONNECTED")
+                    }.toString())
+                    it.flush()
+                } catch (_: Throwable) {}
+            }
+            clientWriterList.clear()
+            hostServerSocket?.close()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error closing host server socket: ${t.message}")
+        } finally {
+            hostServerSocket = null
+        }
+
+        _sessionState.update {
+            it.copy(
+                role = SyncRole.NONE,
+                isHosting = false,
+                connectedPeerCount = 0,
+                statusMessage = "Hosting stopped"
+            )
+        }
+        Log.i(TAG, "Stopped hosting")
+    }
+
+    /**
+     * Join an existing party using a 4-digit PIN or direct Host IP.
+     */
+    fun joinParty(pinOrIp: String, onComplete: (Boolean, String) -> Unit) {
+        scope.launch {
+            val target = pinOrIp.trim()
+            if (target.isEmpty()) {
+                withContext(Dispatchers.Main) { onComplete(false, "Please enter a PIN or IP") }
+                return@launch
+            }
+
+            // Check if this matches a discovered host PIN
+            val discovered = _discoveredHosts.value.find { it.pin.equals(target, ignoreCase = true) }
+            val hostIp = when {
+                discovered != null -> discovered.ip
+                target.contains(".") -> target // Direct IP
+                target.length == 4 -> {
+                    // Try to resolve 4-digit PIN against local subnet or standard hotspot IP
+                    resolveIpFromPin(target)
+                }
+                else -> "192.168.43.1" // Fallback Android Hotspot default gateway
+            }
+
+            connectToHostInternal(hostIp, DEFAULT_HTTP_PORT, target, onComplete)
+        }
+    }
+
+    /**
+     * Leave the currently joined party and restore local playback controls.
+     */
+    fun leaveParty() {
+        if (!_sessionState.value.isConnectedToHost) return
+
+        clientSyncJob?.cancel()
+        try {
+            clientSocket?.close()
+        } catch (_: Throwable) {}
+        clientSocket = null
+
+        _sessionState.update {
+            it.copy(
+                role = SyncRole.NONE,
+                isConnectedToHost = false,
+                connectedHostIp = "",
+                statusMessage = "Disconnected from party"
+            )
+        }
+        Log.i(TAG, "Left party")
+    }
+
+    fun stopAllSessions() {
+        stopHosting()
+        leaveParty()
+    }
+
+    /**
+     * Update the current playing song from Host side.
+     */
+    fun notifySongChanged(song: Song?) {
+        currentHostedSong = song
+        if (!_sessionState.value.isHosting) return
+
+        _sessionState.update {
+            it.copy(
+                syncedSongTitle = song?.title ?: "",
+                syncedArtist = song?.artist ?: ""
+            )
+        }
+
+        broadcastJson(JSONObject().apply {
+            put("action", "TRACK_CHANGED")
+            put("title", song?.title ?: "")
+            put("artist", song?.artist ?: "")
+            put("durationMs", song?.durationMs ?: 0L)
+            put("timestamp", System.currentTimeMillis())
+        })
+    }
+
+    /**
+     * Notify peers when playback state changes (Play / Pause / Seek).
+     */
+    fun notifyPlaybackStateChanged(isPlaying: Boolean, positionMs: Long) {
+        if (!_sessionState.value.isHosting) return
+
+        _sessionState.update { it.copy(isHostPlaying = isPlaying) }
+
+        broadcastJson(JSONObject().apply {
+            put("action", if (isPlaying) "PLAY" else "PAUSE")
+            put("positionMs", positionMs)
+            put("timestamp", System.currentTimeMillis())
+        })
+    }
+
+    fun notifySeek(positionMs: Long) {
+        if (!_sessionState.value.isHosting) return
+
+        broadcastJson(JSONObject().apply {
+            put("action", "SEEK")
+            put("positionMs", positionMs)
+            put("timestamp", System.currentTimeMillis())
+        })
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // HOST IMPLEMENTATION
+    // ---------------------------------------------------------------------------------------------
+
+    private suspend fun runHostServer(port: Int) = withContext(Dispatchers.IO) {
+        try {
+            hostServerSocket = ServerSocket(port).apply {
+                reuseAddress = true
+            }
+            Log.i(TAG, "Host Server listening on port $port")
+
+            while (isActive && hostServerSocket != null && !hostServerSocket!!.isClosed) {
+                val socket = try {
+                    hostServerSocket!!.accept()
+                } catch (t: Throwable) {
+                    break
+                }
+
+                // Handle incoming connection
+                scope.launch(Dispatchers.IO) {
+                    handleIncomingClient(socket)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Host Server error: ${t.message}", t)
+        }
+    }
+
+    private fun handleIncomingClient(socket: Socket) {
+        try {
+            socket.tcpNoDelay = true
+            val inputStream = socket.getInputStream()
+            val outputStream = socket.getOutputStream()
+            val reader = BufferedReader(InputStreamReader(inputStream))
+
+            // Read the first line of the request
+            val firstLine = reader.readLine() ?: return
+            Log.d(TAG, "Host received request: $firstLine from ${socket.remoteSocketAddress}")
+
+            // If it's an HTTP GET request for audio streaming (/audio or /stream)
+            if (firstLine.startsWith("GET /audio") || firstLine.startsWith("GET /stream")) {
+                handleAudioStreamHttp(firstLine, reader, outputStream)
+                return
+            }
+
+            // Otherwise, it's a real-time TCP sync socket!
+            val writer = PrintWriter(outputStream, true)
+            clientWriterList.add(writer)
+            updatePeerCount()
+
+            // Send initial state to the newly connected peer
+            val curSong = currentHostedSong
+            val playerMgr = AudioPlayerManager.getInstance(context)
+            val isPlaying = playerMgr.state.value.isPlaying
+            val pos = playerMgr.state.value.currentPositionMs
+
+            writer.println(JSONObject().apply {
+                put("action", "INIT_STATE")
+                put("title", curSong?.title ?: "")
+                put("artist", curSong?.artist ?: "")
+                put("durationMs", curSong?.durationMs ?: 0L)
+                put("isPlaying", isPlaying)
+                put("positionMs", pos)
+                put("timestamp", System.currentTimeMillis())
+                put("streamUrl", "http://${_sessionState.value.localIp}:${_sessionState.value.port}/audio")
+            }.toString())
+            writer.flush()
+
+            // Keep reading ping/pong or client requests
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                if (line == "PING") {
+                    writer.println("PONG")
+                    writer.flush()
+                }
+            }
+        } catch (t: Throwable) {
+            Log.d(TAG, "Client disconnected: ${t.message}")
+        } finally {
+            try { socket.close() } catch (_: Throwable) {}
+            // Clean up disconnected writers
+            clientWriterList.removeAll { it.checkError() }
+            updatePeerCount()
+        }
+    }
+
+    private fun handleAudioStreamHttp(firstLine: String, reader: BufferedReader, outputStream: OutputStream) {
+        var rangeHeader: String? = null
+        var line: String? = reader.readLine()
+        while (!line.isNullOrEmpty()) {
+            if (line.startsWith("Range:", ignoreCase = true)) {
+                rangeHeader = line.substringAfter(":").trim()
+            }
+            line = reader.readLine()
+        }
+
+        val song = currentHostedSong ?: return
+        var fileStream: InputStream? = null
+        var totalLength = 0L
+
+        try {
+            if (song.path.isNotEmpty() && File(song.path).exists()) {
+                val f = File(song.path)
+                totalLength = f.length()
+                fileStream = FileInputStream(f)
+            } else if (song.uri != Uri.EMPTY) {
+                context.contentResolver.openFileDescriptor(song.uri, "r")?.use { pfd ->
+                    totalLength = pfd.statSize
+                }
+                fileStream = context.contentResolver.openInputStream(song.uri)
+            }
+
+            if (fileStream == null || totalLength <= 0L) {
+                val notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                outputStream.write(notFound.toByteArray())
+                outputStream.flush()
+                return
+            }
+
+            // Handle range request or full content
+            var startByte = 0L
+            var endByte = totalLength - 1L
+
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                val ranges = rangeHeader.removePrefix("bytes=").split("-")
+                startByte = ranges.getOrNull(0)?.toLongOrNull() ?: 0L
+                endByte = ranges.getOrNull(1)?.toLongOrNull() ?: (totalLength - 1L)
+            }
+
+            val contentLength = endByte - startByte + 1L
+
+            if (startByte > 0) {
+                fileStream.skip(startByte)
+                val responseHeaders = "HTTP/1.1 206 Partial Content\r\n" +
+                        "Content-Type: audio/mpeg\r\n" +
+                        "Accept-Ranges: bytes\r\n" +
+                        "Content-Range: bytes $startByte-$endByte/$totalLength\r\n" +
+                        "Content-Length: $contentLength\r\n" +
+                        "Connection: close\r\n\r\n"
+                outputStream.write(responseHeaders.toByteArray())
+            } else {
+                val responseHeaders = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: audio/mpeg\r\n" +
+                        "Accept-Ranges: bytes\r\n" +
+                        "Content-Length: $totalLength\r\n" +
+                        "Connection: close\r\n\r\n"
+                outputStream.write(responseHeaders.toByteArray())
+            }
+            outputStream.flush()
+
+            val buffer = ByteArray(16384)
+            var bytesRemaining = contentLength
+            var bytesRead = 0
+            while (bytesRemaining > 0 && fileStream.read(buffer, 0, minOf(buffer.size.toLong(), bytesRemaining).toInt()).also { bytesRead = it } != -1) {
+                outputStream.write(buffer, 0, bytesRead)
+                bytesRemaining -= bytesRead
+            }
+            outputStream.flush()
+        } catch (t: Throwable) {
+            Log.d(TAG, "Audio streaming interrupted: ${t.message}")
+        } finally {
+            try { fileStream?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun broadcastJson(json: JSONObject) {
+        val payload = json.toString()
+        val deadWriters = mutableListOf<PrintWriter>()
+        for (writer in clientWriterList) {
+            try {
+                writer.println(payload)
+                writer.flush()
+                if (writer.checkError()) {
+                    deadWriters.add(writer)
+                }
+            } catch (_: Throwable) {
+                deadWriters.add(writer)
+            }
+        }
+        if (deadWriters.isNotEmpty()) {
+            clientWriterList.removeAll(deadWriters)
+            updatePeerCount()
+        }
+    }
+
+    private fun updatePeerCount() {
+        val count = clientWriterList.size
+        _sessionState.update { it.copy(connectedPeerCount = count) }
+    }
+
+    private suspend fun runHostBeacon(pin: String, ip: String, port: Int) = withContext(Dispatchers.IO) {
+        var socket: DatagramSocket? = null
+        try {
+            socket = DatagramSocket().apply { broadcast = true }
+            while (isActive) {
+                val song = currentHostedSong
+                val message = "LISTEN_PARTY|PIN:$pin|IP:$ip|PORT:$port|TITLE:${song?.title ?: ""}|ARTIST:${song?.artist ?: ""}"
+                val data = message.toByteArray()
+                val packet = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), UDP_DISCOVERY_PORT)
+                try {
+                    socket.send(packet)
+                } catch (_: Throwable) {}
+                delay(2000L)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "UDP Beacon ended: ${t.message}")
+        } finally {
+            try { socket?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // CLIENT IMPLEMENTATION
+    // ---------------------------------------------------------------------------------------------
+
+    private fun startDiscoveryListener() {
+        clientDiscoveryJob = scope.launch(Dispatchers.IO) {
+            var socket: DatagramSocket? = null
+            try {
+                socket = DatagramSocket(UDP_DISCOVERY_PORT).apply {
+                    reuseAddress = true
+                    broadcast = true
+                }
+                val buffer = ByteArray(1024)
+
+                while (isActive) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    try {
+                        socket.receive(packet)
+                        val text = String(packet.data, 0, packet.length)
+                        if (text.startsWith("LISTEN_PARTY|")) {
+                            parseDiscoveredBeacon(text, packet.address.hostAddress ?: "")
+                        }
+                    } catch (t: Throwable) {
+                        if (!isActive) break
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.d(TAG, "Discovery listener info: ${t.message}")
+            } finally {
+                try { socket?.close() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun parseDiscoveredBeacon(beaconText: String, senderIp: String) {
+        try {
+            val parts = beaconText.split("|")
+            var pin = ""
+            var ip = senderIp
+            var port = DEFAULT_HTTP_PORT
+            var title = ""
+            var artist = ""
+
+            for (part in parts) {
+                when {
+                    part.startsWith("PIN:") -> pin = part.removePrefix("PIN:")
+                    part.startsWith("IP:") -> {
+                        val host = part.removePrefix("IP:")
+                        if (host.isNotEmpty() && host != "0.0.0.0") ip = host
+                    }
+                    part.startsWith("PORT:") -> port = part.removePrefix("PORT:").toIntOrNull() ?: DEFAULT_HTTP_PORT
+                    part.startsWith("TITLE:") -> title = part.removePrefix("TITLE:")
+                    part.startsWith("ARTIST:") -> artist = part.removePrefix("ARTIST:")
+                }
+            }
+
+            if (pin.isNotEmpty()) {
+                val host = DiscoveredHost(
+                    pin = pin,
+                    ip = ip,
+                    port = port,
+                    songTitle = title,
+                    artist = artist,
+                    lastSeenTimestamp = System.currentTimeMillis()
+                )
+
+                _discoveredHosts.update { current ->
+                    val filtered = current.filter {
+                        it.pin != pin && System.currentTimeMillis() - it.lastSeenTimestamp < 10000L
+                    }
+                    filtered + host
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private suspend fun connectToHostInternal(
+        hostIp: String,
+        port: Int,
+        pinOrCode: String,
+        onComplete: (Boolean, String) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        stopAllSessions()
+
+        try {
+            Log.i(TAG, "Attempting connection to host at $hostIp:$port...")
+            val socket = Socket(hostIp, port).apply {
+                tcpNoDelay = true
+                soTimeout = 0 // Keep alive
+            }
+            clientSocket = socket
+
+            _sessionState.update {
+                it.copy(
+                    role = SyncRole.CLIENT,
+                    isConnectedToHost = true,
+                    connectedHostIp = hostIp,
+                    roomPin = pinOrCode,
+                    statusMessage = "Connected to Host ($hostIp)"
+                )
+            }
+
+            withContext(Dispatchers.Main) {
+                onComplete(true, "Connected to Party!")
+            }
+
+            clientSyncJob = scope.launch(Dispatchers.IO) {
+                runClientSyncLoop(socket, hostIp, port)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to connect to host: ${t.message}", t)
+            withContext(Dispatchers.Main) {
+                onComplete(false, "Could not connect to $hostIp. Ensure both devices are on same Wi-Fi/Hotspot.")
+            }
+        }
+    }
+
+    private suspend fun runClientSyncLoop(socket: Socket, hostIp: String, port: Int) = withContext(Dispatchers.IO) {
+        val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+        val playerMgr = AudioPlayerManager.getInstance(context)
+
+        try {
+            var line: String? = null
+            while (isActive && reader.readLine().also { line = it } != null) {
+                val data = line ?: continue
+                try {
+                    val json = JSONObject(data)
+                    val action = json.optString("action")
+                    val timestamp = json.optLong("timestamp", System.currentTimeMillis())
+                    val networkDelay = abs(System.currentTimeMillis() - timestamp)
+
+                    _sessionState.update { it.copy(latencyMs = networkDelay) }
+
+                    when (action) {
+                        "INIT_STATE", "TRACK_CHANGED" -> {
+                            val title = json.optString("title")
+                            val artist = json.optString("artist")
+                            val isPlaying = json.optBoolean("isPlaying", false)
+                            val positionMs = json.optLong("positionMs", 0L)
+                            val streamUrl = json.optString("streamUrl", "http://$hostIp:$port/audio")
+
+                            _sessionState.update {
+                                it.copy(
+                                    syncedSongTitle = title,
+                                    syncedArtist = artist,
+                                    isHostPlaying = isPlaying
+                                )
+                            }
+
+                            // Match local song with same title or stream directly from host's HTTP stream
+                            val matchedLocal = playerMgr.getPlaylist().find { s -> s.title.equals(title, ignoreCase = true) }
+                            val targetSong = matchedLocal ?: Song(
+                                id = 999999L,
+                                title = title.ifEmpty { "Host Stream" },
+                                artist = artist.ifEmpty { "Listen Together" },
+                                album = "Live Sync",
+                                durationMs = json.optLong("durationMs", 0L),
+                                uri = Uri.parse(streamUrl),
+                                path = "",
+                                isDemoTrack = false
+                            )
+
+                            withContext(Dispatchers.Main) {
+                                playerMgr.playSong(targetSong, autoPlay = isPlaying)
+                                if (positionMs > 0L) {
+                                    playerMgr.seekTo(positionMs + networkDelay)
+                                }
+                            }
+                        }
+
+                        "PLAY" -> {
+                            val pos = json.optLong("positionMs", 0L)
+                            _sessionState.update { it.copy(isHostPlaying = true) }
+                            withContext(Dispatchers.Main) {
+                                playerMgr.seekTo(pos + networkDelay)
+                                playerMgr.play()
+                            }
+                        }
+
+                        "PAUSE" -> {
+                            val pos = json.optLong("positionMs", 0L)
+                            _sessionState.update { it.copy(isHostPlaying = false) }
+                            withContext(Dispatchers.Main) {
+                                playerMgr.pause()
+                                if (pos > 0L) {
+                                    playerMgr.seekTo(pos)
+                                }
+                            }
+                        }
+
+                        "SEEK" -> {
+                            val pos = json.optLong("positionMs", 0L)
+                            withContext(Dispatchers.Main) {
+                                playerMgr.seekTo(pos + networkDelay)
+                            }
+                        }
+
+                        "HOST_DISCONNECTED" -> {
+                            withContext(Dispatchers.Main) {
+                                leaveParty()
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Error handling sync message: ${t.message}")
+                }
+            }
+        } catch (t: Throwable) {
+            Log.d(TAG, "Client loop ended: ${t.message}")
+        } finally {
+            _sessionState.update {
+                it.copy(
+                    isConnectedToHost = false,
+                    statusMessage = "Connection lost"
+                )
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // HELPERS & NETWORK UTILS
+    // ---------------------------------------------------------------------------------------------
+
+    private fun getDeviceLocalIp(): String {
+        try {
+            // First check Wi-Fi manager ip
+            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val wifiIp = wifiManager?.connectionInfo?.ipAddress ?: 0
+            if (wifiIp != 0) {
+                return String.format(
+                    "%d.%d.%d.%d",
+                    wifiIp and 0xff,
+                    wifiIp shr 8 and 0xff,
+                    wifiIp shr 16 and 0xff,
+                    wifiIp shr 24 and 0xff
+                )
+            }
+
+            // Fallback to scanning network interfaces (wlan0, ap0, etc.)
+            val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
+            for (intf in interfaces) {
+                if (intf.isLoopback || !intf.isUp) continue
+                val addrs = Collections.list(intf.inetAddresses)
+                for (addr in addrs) {
+                    if (!addr.isLoopbackAddress && addr.hostAddress != null && addr.hostAddress.indexOf(':') < 0) {
+                        return addr.hostAddress
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return "192.168.43.1" // Standard Android mobile hotspot default gateway
+    }
+
+    private fun generatePinFromIp(ip: String): String {
+        val parts = ip.split(".")
+        return if (parts.size == 4) {
+            val octet3 = parts[2].toIntOrNull() ?: 43
+            val octet4 = parts[3].toIntOrNull() ?: 1
+            String.format("%02d%02d", octet3 % 100, octet4 % 100)
+        } else {
+            (1000..9999).random().toString()
+        }
+    }
+
+    private fun resolveIpFromPin(pin: String): String {
+        // If pin format is e.g. "4301", maps to 192.168.43.1
+        val localIp = getDeviceLocalIp()
+        val parts = localIp.split(".")
+        if (parts.size == 4 && pin.length == 4) {
+            val octet3 = pin.substring(0, 2).toIntOrNull()
+            val octet4 = pin.substring(2, 4).toIntOrNull()
+            if (octet3 != null && octet4 != null) {
+                return "${parts[0]}.${parts[1]}.$octet3.$octet4"
+            }
+        }
+        return "192.168.43.1"
+    }
+}

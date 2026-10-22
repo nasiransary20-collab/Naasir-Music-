@@ -1,0 +1,42 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPartyRoom(data) {
+      return data.roomPin is string && data.roomPin.size() >= 4 && data.roomPin.size() <= 10 &&
+             data.hostUid is string && data.hostUid.size() >= 1 &&
+             data.songTitle is string && data.songTitle.size() <= 200 &&
+             (!('artist' in data) || (data.artist is string && data.artist.size() <= 200)) &&
+             (!('hostName' in data) || (data.hostName is string && data.hostName.size() <= 100)) &&
+             data.isPlaying is bool &&
+             data.positionMs is int && data.positionMs >= 0 &&
+             (!('durationMs' in data) || data.durationMs is int) &&
+             (!('activeListeners' in data) || (data.activeListeners is int && data.activeListeners >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /party_rooms/{roomId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       request.resource.data.hostUid == request.auth.uid &&
+                       isValidPartyRoom(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       (resource.data.hostUid == request.auth.uid ||
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeListeners'])) &&
+                       isValidPartyRoom(request.resource.data);
+
+      allow delete: if isSignedIn() && resource.data.hostUid == request.auth.uid;
+    }
+  }
+}

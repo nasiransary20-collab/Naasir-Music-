@@ -46,6 +46,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
+import com.example.R
+import com.example.ui.components.ListenTogetherDialog
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -277,6 +282,12 @@ fun MainScreen(
     val coroutineScope = rememberCoroutineScope()
     // Explicit local and ViewModel drawer state strictly initialized to false / closed on launch
     var isDrawerOpen by remember { mutableStateOf(false) }
+    var isListenTogetherOpen by remember { mutableStateOf(false) }
+    val syncManager = remember { com.example.sync.ListenTogetherSyncManager.getInstance(context) }
+    val syncSessionState by syncManager.sessionState.collectAsStateWithLifecycle()
+    val cloudManager = remember { com.example.sync.CloudPartySyncManager.getInstance(context) }
+    val cloudState by cloudManager.cloudState.collectAsStateWithLifecycle()
+    val isListenTogetherActive = syncSessionState.isHosting || syncSessionState.isConnectedToHost || cloudState.isHostingCloud || cloudState.isJoinedCloud
 
     // Enforce initial Closed state on app launch and screen creation
     LaunchedEffect(Unit) {
@@ -349,6 +360,9 @@ fun MainScreen(
                                 isNowPlaying = isNowPlaying,
                                 showSettingsGear = !showBottomBar,
                                 showEqualizerIcon = true,
+                                showListenTogetherIcon = true,
+                                isListenTogetherActive = isListenTogetherActive,
+                                onOpenListenTogether = { isListenTogetherOpen = true },
                                 onOpenDrawer = {
                                     isDrawerOpen = true
                                     viewModel.openDrawer()
@@ -385,6 +399,40 @@ fun MainScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    IconButton(
+                                        onClick = { isListenTogetherOpen = true },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("now_playing_corner_listen_together_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_listen_together),
+                                                contentDescription = "Listen Together",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(21.dp)
+                                                    .clip(CircleShape)
+                                                    .then(
+                                                        if (isListenTogetherActive) {
+                                                            Modifier.border(1.dp, Color(0xFF10B981), CircleShape)
+                                                        } else Modifier
+                                                    )
+                                            )
+                                            if (isListenTogetherActive) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .align(Alignment.TopEnd)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF10B981))
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(4.dp))
+
                                     IconButton(
                                         onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                         modifier = Modifier
@@ -979,6 +1027,15 @@ fun MainScreen(
                         )
                     }
                 }
+
+                // Listen Together Dialog (rendered at top root layer so it opens on icon click)
+                if (isListenTogetherOpen) {
+                    ListenTogetherDialog(
+                        currentSong = uiState.playerState.currentSong,
+                        isPlaying = uiState.playerState.isPlaying,
+                        onDismissRequest = { isListenTogetherOpen = false }
+                    )
+                }
             }
         }
     }
@@ -997,6 +1054,9 @@ fun NaasirTopBar(
     isNowPlaying: Boolean = false,
     showSettingsGear: Boolean = false,
     showEqualizerIcon: Boolean = true,
+    showListenTogetherIcon: Boolean = true,
+    isListenTogetherActive: Boolean = false,
+    onOpenListenTogether: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpen3dEffects: () -> Unit = {},
@@ -1049,6 +1109,43 @@ fun NaasirTopBar(
                 letterSpacing = 0.5.sp,
                 modifier = Modifier.weight(1f)
             )
+
+            // Listen Together Icon (P2P music sharing) right next to Equalizer icon
+            if (showListenTogetherIcon) {
+                IconButton(
+                    onClick = onOpenListenTogether,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("top_bar_listen_together_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_listen_together),
+                            contentDescription = "Listen Together",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(21.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isListenTogetherActive) {
+                                        Modifier.border(1.dp, Color(0xFF10B981), CircleShape)
+                                    } else Modifier
+                                )
+                        )
+                        if (isListenTogetherActive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF10B981))
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+            }
 
             // Equalizer Icon: visible across screens so user can access 3D Effects from anywhere
             if (showEqualizerIcon) {
