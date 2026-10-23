@@ -110,9 +110,10 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     fun signInWithGoogle(activity: Activity, onComplete: (Boolean, String?) -> Unit) {
         scope.launch {
             try {
-                val serverClientId = try {
-                    activity.getString(R.string.default_web_client_id)
-                } catch (t: Throwable) {
+                val resId = activity.resources.getIdentifier("default_web_client_id", "string", activity.packageName)
+                val serverClientId = if (resId != 0) {
+                    try { activity.getString(resId) } catch (t: Throwable) { "616018747202-4qddud4uvrd14qb7ja23br47rpgt7fuj.apps.googleusercontent.com" }
+                } else {
                     "616018747202-4qddud4uvrd14qb7ja23br47rpgt7fuj.apps.googleusercontent.com"
                 }
 

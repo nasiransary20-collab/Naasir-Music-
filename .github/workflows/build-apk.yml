@@ -38,7 +38,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept all Android SDK licenses
+      - name: Accept all Android SDK licenses & install platforms
         run: |
           echo "=== Accepting Android SDK Licenses ==="
           SDK_DIRS=("$ANDROID_HOME" "$ANDROID_SDK_ROOT" "/usr/local/lib/android/sdk")
@@ -56,12 +56,15 @@ jobs:
 
           if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+            "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || true
           elif [ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+            "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || true
           elif command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses || true
+            sdkmanager "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || true
           fi
-          echo "All Android SDK licenses accepted successfully."
+          echo "All Android SDK licenses accepted and platforms ready."
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -106,11 +109,11 @@ jobs:
 
       - name: Build debug APK
         run: |
+          chmod +x ./gradlew || true
           if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --stacktrace --no-daemon
+            ./gradlew :app:assembleDebug --stacktrace
           else
-            gradle :app:assembleDebug --stacktrace --no-daemon
+            gradle :app:assembleDebug --stacktrace
           fi
 
       - name: Verify the APK
