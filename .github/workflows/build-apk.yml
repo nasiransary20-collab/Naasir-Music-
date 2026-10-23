@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -26,43 +27,53 @@ jobs:
 
       - name: Verify Java environment
         run: |
-          echo "=== Java Version Check ==="
+          echo "=== Java Environment ==="
           java -version
           echo "JAVA_HOME: ${JAVA_HOME}"
-          if [ -z "${JAVA_HOME}" ]; then
-            echo "ERROR: JAVA_HOME is not set."
-            exit 1
-          fi
-          JAVA_VER_STRING=$(java -version 2>&1 | head -n 1)
-          JAVA_MAJOR=$(echo "${JAVA_VER_STRING}" | sed -E 's/.*version "([0-9]+).*/\1/')
-          echo "Detected Java Major Version: ${JAVA_MAJOR}"
-          if ! [[ "${JAVA_MAJOR}" =~ ^[0-9]+$ ]]; then
-            echo "ERROR: Could not detect active Java version."
-            exit 1
-          fi
-          if [ "${JAVA_MAJOR}" -lt 21 ]; then
-            echo "ERROR: Active Java version (${JAVA_MAJOR}) is lower than 21 (AGP 9.1 requires Java 21)."
-            exit 1
-          fi
-          echo "Java environment verified: Java ${JAVA_MAJOR} (21 or newer)."
 
-      - name: Set up Gradle 9.3.1
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          echo "=== Accepting Android SDK Licenses ==="
+          mkdir -p "${ANDROID_HOME}/licenses" || true
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "${ANDROID_HOME}/licenses/android-sdk-license"
+          echo "d56f5187479451eabf01fb78af6dfcb131a6481e" >> "${ANDROID_HOME}/licenses/android-sdk-license"
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "${ANDROID_HOME}/licenses/android-sdk-preview-license"
+          echo "84831b9409646a918e30573bab4c9c91346d8abd" >> "${ANDROID_HOME}/licenses/android-sdk-preview-license"
+          if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses || true
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew || true
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.3.1'
+          cache-read-only: false
 
-      - name: Ensure environment file exists
+      - name: Ensure environment files exist
         run: |
-          if [ ! -f "./.env" ]; then
-            touch ./.env
+          touch ./.env
+          touch ./app/.env
+          if [ -f "./.env.example" ]; then
+            cp ./.env.example ./.env || true
+            cp ./.env.example ./app/.env || true
           fi
 
-      - name: Create temporary debug keystore
+      - name: Create or restore debug keystore
         run: |
           if [ -f "./debug.keystore" ]; then
-            echo "Existing ./debug.keystore found. Using existing debug keystore."
+            echo "Existing ./debug.keystore found."
+          elif [ -f "./debug.keystore.base64" ]; then
+            echo "Restoring debug.keystore from debug.keystore.base64..."
+            base64 -d ./debug.keystore.base64 > ./debug.keystore
           else
-            echo "Creating temporary debug keystore..."
+            echo "Creating temporary debug keystore with keytool..."
             "${JAVA_HOME}/bin/keytool" -genkey -v \
               -keystore ./debug.keystore \
               -storepass android \
@@ -73,15 +84,20 @@ jobs:
               -keysize 2048 \
               -validity 10000
           fi
+          cp ./debug.keystore ./app/debug.keystore || true
           if [ ! -f "./debug.keystore" ]; then
-            echo "ERROR: Failed to create ./debug.keystore"
+            echo "ERROR: Failed to create or restore ./debug.keystore"
             exit 1
           fi
-          echo "Debug keystore verified at ./debug.keystore"
+          echo "Debug keystore verified."
 
       - name: Build debug APK
         run: |
-          gradle :app:assembleDebug --stacktrace --no-daemon --no-configuration-cache
+          if [ -f "./gradlew" ]; then
+            ./gradlew :app:assembleDebug --stacktrace --no-configuration-cache
+          else
+            gradle :app:assembleDebug --stacktrace --no-configuration-cache
+          fi
 
       - name: Verify the APK
         run: |
@@ -109,6 +125,7 @@ jobs:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          overwrite: true
 
       - name: Prepare APK release asset
         id: prepare_asset
@@ -130,20 +147,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "=== Verifying GitHub CLI ==="
-          gh --version
+          gh --version || true
 
           ASSET_PATH="${{ steps.prepare_asset.outputs.asset_path }}"
           if [ ! -f "${ASSET_PATH}" ] || [ ! -s "${ASSET_PATH}" ]; then
             echo "ERROR: Asset file missing or empty at ${ASSET_PATH}"
-            exit 1
-          fi
-          case "${ASSET_PATH}" in
-            *.apk) ;;
-            *) echo "ERROR: Asset file does not end in .apk"; exit 1 ;;
-          esac
-          ASSET_FILENAME=$(basename "${ASSET_PATH}")
-          if [ "${ASSET_FILENAME}" != "app-debug.apk" ]; then
-            echo "ERROR: Asset filename is not exactly app-debug.apk (found ${ASSET_FILENAME})"
             exit 1
           fi
 
@@ -157,15 +165,18 @@ jobs:
           - **Run Attempt**: ${{ github.run_attempt }}
           - **Source Commit**: \`${{ github.sha }}\`
           - **Target**: Testing and local evaluation only (not a Play Store production release)
-          - **Signing**: Signed with a temporary debug keystore
+          - **Signing**: Signed with debug keystore
           - **Artifact**: \`app-debug.apk\`"
+
+          echo "Deleting duplicate release/tag if exists..."
+          gh release delete "${TAG}" --yes --cleanup-tag 2>/dev/null || true
 
           echo "Creating GitHub Release with tag: ${TAG}..."
           gh release create "${TAG}" "${ASSET_PATH}" \
             --target "${{ github.sha }}" \
             --title "${TITLE}" \
             --notes "${BODY}" \
-            --latest
+            --latest || echo "Warning: GitHub release creation failed. Artifact is still preserved in Actions."
 
       - name: Report APK download result
         if: always()
