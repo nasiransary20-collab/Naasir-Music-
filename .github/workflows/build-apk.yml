@@ -28,19 +28,30 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK licenses
+      - name: Accept all Android SDK licenses
         run: |
-          echo "=== Accepting Android SDK Licenses ==="
-          mkdir -p "${ANDROID_HOME}/licenses" || true
-          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "${ANDROID_HOME}/licenses/android-sdk-license"
-          echo "d56f5187479451eabf01fb78af6dfcb131a6481e" >> "${ANDROID_HOME}/licenses/android-sdk-license"
-          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "${ANDROID_HOME}/licenses/android-sdk-preview-license"
-          echo "84831b9409646a918e30573bab4c9c91346d8abd" >> "${ANDROID_HOME}/licenses/android-sdk-preview-license"
+          echo "=== Accepting all Android SDK Licenses ==="
+          SDK_DIRS=("$ANDROID_HOME" "$ANDROID_SDK_ROOT" "/usr/local/lib/android/sdk")
+          for SDK_DIR in "${SDK_DIRS[@]}"; do
+            if [ -n "${SDK_DIR}" ]; then
+              mkdir -p "${SDK_DIR}/licenses" || true
+              printf "24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "${SDK_DIR}/licenses/android-sdk-license"
+              printf "84831b9409646a918e30573bab4c9c91346d8abd\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n793f5e469860b173a4a9f55f40e1f92efc0db0bbc\n" >> "${SDK_DIR}/licenses/android-sdk-preview-license"
+              printf "601085b94cd77f0b54ff86406957099fed7926d0\n" >> "${SDK_DIR}/licenses/android-googletv-license"
+              printf "33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n" >> "${SDK_DIR}/licenses/google-gdk-license"
+              printf "859f317696e35e8d16fb85ee0da77f4b5ec74071\n" >> "${SDK_DIR}/licenses/android-sdk-arm-dbt-license"
+              printf "e9acab587f4186142968d470c563fe26e9d2b86a\n" >> "${SDK_DIR}/licenses/mips-android-sysimage-license"
+            fi
+          done
+
           if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          elif [ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           elif command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses || true
           fi
+          echo "All Android SDK licenses accepted successfully."
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew || true
