@@ -113,6 +113,7 @@ fun ListenTogetherDialog(
     }
     var otpInput by remember { mutableStateOf("") }
     var isConnecting by remember { mutableStateOf(false) }
+    var isCreatingRoom by remember { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
@@ -508,33 +509,51 @@ fun ListenTogetherDialog(
 
                                 Button(
                                     onClick = {
+                                        isCreatingRoom = true
                                         cloudManager.startCloudHosting(currentSong = currentSong) { success, msg ->
+                                            isCreatingRoom = false
                                             if (success) {
-                                                Toast.makeText(context, "Room created! Share your OTP code.", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Room created! Share your OTP code: $msg", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                             }
                                         }
                                     },
+                                    enabled = !isCreatingRoom,
                                     colors = ButtonDefaults.buttonColors(containerColor = CyanNeon),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(46.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Public,
-                                        contentDescription = null,
-                                        tint = Color.Black,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        "Create Room (Get OTP)",
-                                        color = Color.Black,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
+                                    if (isCreatingRoom) {
+                                        CircularProgressIndicator(
+                                            color = Color.Black,
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            "Creating Room...",
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Default.Public,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            "Create Room (Get OTP)",
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(8.dp))

@@ -61,4 +61,13 @@ class ExampleRobolectricTest {
     viewModel.closeDrawer()
     assertFalse(viewModel.isDrawerOpen.value)
   }
+
+  @Test
+  fun `verify CloudPartySyncManager initialization`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manager = com.example.sync.CloudPartySyncManager.getInstance(context)
+    org.junit.Assert.assertNotNull(manager)
+    org.junit.Assert.assertFalse(manager.cloudState.value.isHostingCloud)
+    org.junit.Assert.assertFalse(manager.cloudState.value.isJoinedCloud)
+  }
 }

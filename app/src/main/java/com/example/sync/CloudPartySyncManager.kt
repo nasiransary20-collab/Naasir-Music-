@@ -13,6 +13,7 @@ import com.example.model.Song
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import kotlin.math.abs
 
@@ -70,20 +72,40 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.IO + Job())
 
-    private fun ensureFirebase(context: Context) {
-        try {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
+    private fun ensureFirebase(context: Context): FirebaseApp? {
+        return try {
+            val apps = FirebaseApp.getApps(context)
+            if (apps.isNotEmpty()) {
+                apps[0]
+            } else {
+                val options = try {
+                    FirebaseOptions.fromResource(context)
+                } catch (_: Throwable) {
+                    null
+                } ?: FirebaseOptions.Builder()
+                    .setApplicationId("1:616018747202:android:f9345d57af2eb303deb2db")
+                    .setApiKey("AIzaSyBTDHf_T9ia5y22U5ClVSoHtDh_5kQN2nY")
+                    .setProjectId("gen-lang-client-0227299629")
+                    .setGcmSenderId("616018747202")
+                    .setStorageBucket("gen-lang-client-0227299629.firebasestorage.app")
+                    .build()
+
+                FirebaseApp.initializeApp(context, options)
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "Firebase initialization error: ${t.message}")
+            Log.w(TAG, "Firebase initialization fallback check: ${t.message}")
+            try {
+                FirebaseApp.getInstance()
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 
     private fun getSafeAuth(): FirebaseAuth? {
         return try {
-            ensureFirebase(context)
-            FirebaseAuth.getInstance()
+            val app = ensureFirebase(context)
+            if (app != null) FirebaseAuth.getInstance(app) else FirebaseAuth.getInstance()
         } catch (t: Throwable) {
             Log.w(TAG, "FirebaseAuth unavailable: ${t.message}")
             null
@@ -91,23 +113,44 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     }
 
     private fun getSafeFirestore(): FirebaseFirestore? {
-        return try {
-            ensureFirebase(context)
-            val databaseId = try {
-                context.getString(R.string.firestore_database_id)
-            } catch (_: Throwable) {
-                ""
-            }
-            if (databaseId.isNotEmpty()) {
-                val app = FirebaseApp.getInstance()
-                FirebaseFirestore.getInstance(app, databaseId)
-            } else {
-                FirebaseFirestore.getInstance()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "FirebaseFirestore unavailable: ${t.message}")
+        val app = ensureFirebase(context) ?: try {
+            FirebaseApp.getInstance()
+        } catch (_: Throwable) {
             null
         }
+
+        val databaseId = try {
+            context.getString(R.string.firestore_database_id).trim()
+        } catch (_: Throwable) {
+            ""
+        }
+
+        // 1. Try named database if configured and app is available
+        if (app != null && databaseId.isNotEmpty()) {
+            try {
+                return FirebaseFirestore.getInstance(app, databaseId)
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseFirestore with custom dbId $databaseId failed: ${t.message}")
+            }
+        }
+
+        // 2. Try default database with app
+        if (app != null) {
+            try {
+                return FirebaseFirestore.getInstance(app)
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseFirestore.getInstance(app) failed: ${t.message}")
+            }
+        }
+
+        // 3. Try parameterless getInstance
+        try {
+            return FirebaseFirestore.getInstance()
+        } catch (t: Throwable) {
+            Log.e(TAG, "All FirebaseFirestore instances failed: ${t.message}", t)
+        }
+
+        return null
     }
 
     private fun getOrCreateDeviceId(): String {
@@ -183,7 +226,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             "songTitle" to (currentSong?.title ?: "No Song"),
             "artist" to (currentSong?.artist ?: ""),
             "durationMs" to (currentSong?.durationMs ?: 0L).toInt(),
-            "positionMs" to positionMs.toInt(),
+            "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
             "isPlaying" to isPlaying,
             "activeListeners" to 1,
             "createdAt" to FieldValue.serverTimestamp(),
@@ -195,12 +238,25 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val firestore = getSafeFirestore()
                 if (firestore == null) {
                     withContext(Dispatchers.Main) {
-                        onComplete?.invoke(false, "Cloud service unavailable")
+                        _cloudState.update { it.copy(isHostingCloud = false, activeRoomPin = "") }
+                        onComplete?.invoke(false, "Cloud connection failed. Please check internet connection.")
                     }
                     return@launch
                 }
 
-                firestore.collection(COLLECTION_ROOMS).document(generatedPin).set(roomData).await()
+                // Write with 10 second network timeout
+                val writeSuccess = withTimeoutOrNull(10000L) {
+                    firestore.collection(COLLECTION_ROOMS).document(generatedPin).set(roomData).await()
+                    true
+                }
+
+                if (writeSuccess != true) {
+                    withContext(Dispatchers.Main) {
+                        _cloudState.update { it.copy(isHostingCloud = false, activeRoomPin = "") }
+                        onComplete?.invoke(false, "Connection timed out. Please check your internet.")
+                    }
+                    return@launch
+                }
 
                 withContext(Dispatchers.Main) {
                     _cloudState.update {
@@ -225,7 +281,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 Log.e(TAG, "Failed to create cloud party: ${t.message}", t)
                 withContext(Dispatchers.Main) {
                     _cloudState.update { it.copy(isHostingCloud = false, activeRoomPin = "") }
-                    onComplete?.invoke(false, t.localizedMessage ?: "Failed to create room")
+                    onComplete?.invoke(false, t.localizedMessage ?: "Failed to create room. Please try again.")
                 }
             }
         }
@@ -268,12 +324,21 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val firestore = getSafeFirestore()
                 if (firestore == null) {
                     withContext(Dispatchers.Main) {
-                        onComplete(false, "Cloud party service unavailable")
+                        onComplete(false, "Cloud connection failed. Please check internet connection.")
                     }
                     return@launch
                 }
                 val docRef = firestore.collection(COLLECTION_ROOMS).document(cleanPin)
-                val snapshot = docRef.get().await()
+                val snapshot = withTimeoutOrNull(10000L) {
+                    docRef.get().await()
+                }
+
+                if (snapshot == null) {
+                    withContext(Dispatchers.Main) {
+                        onComplete(false, "Connection timed out. Please check your internet.")
+                    }
+                    return@launch
+                }
 
                 if (!snapshot.exists()) {
                     withContext(Dispatchers.Main) {
@@ -313,7 +378,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             } catch (t: Throwable) {
                 Log.e(TAG, "Error joining cloud party: ${t.message}", t)
                 withContext(Dispatchers.Main) {
-                    onComplete(false, "Failed to join: ${t.localizedMessage ?: "Network error"}")
+                    onComplete(false, t.localizedMessage ?: "Failed to join room. Please try again.")
                 }
             }
         }
