@@ -35,10 +35,7 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept all Android SDK licenses & install platforms
+      - name: Accept all Android SDK licenses
         run: |
           echo "=== Accepting Android SDK Licenses ==="
           SDK_DIRS=("$ANDROID_HOME" "$ANDROID_SDK_ROOT" "/usr/local/lib/android/sdk")
