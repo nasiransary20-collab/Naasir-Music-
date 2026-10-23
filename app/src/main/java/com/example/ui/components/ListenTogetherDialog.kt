@@ -96,7 +96,8 @@ import com.example.ui.theme.PurpleNeon
 fun ListenTogetherDialog(
     currentSong: Song?,
     isPlaying: Boolean,
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    onNavigateToNowPlaying: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val cloudManager = remember { CloudPartySyncManager.getInstance(context) }
@@ -421,6 +422,24 @@ fun ListenTogetherDialog(
                                 }
 
                                 Spacer(modifier = Modifier.height(14.dp))
+
+                                Button(
+                                    onClick = {
+                                        onDismissRequest()
+                                        onNavigateToNowPlaying?.invoke()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CyanNeon),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                ) {
+                                    Icon(Icons.Default.Headphones, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Open Now Playing", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -748,6 +767,10 @@ fun ListenTogetherDialog(
                                             cloudManager.joinCloudParty(otpInput.trim()) { success, msg ->
                                                 isConnecting = false
                                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                if (success) {
+                                                    onDismissRequest()
+                                                    onNavigateToNowPlaying?.invoke()
+                                                }
                                             }
                                         } else {
                                             Toast.makeText(context, "Enter a valid 6-digit OTP", Toast.LENGTH_SHORT).show()
@@ -882,6 +905,10 @@ fun ListenTogetherDialog(
                                             if (otpInput.isNotEmpty()) {
                                                 localSyncManager.joinParty(otpInput) { ok, msg ->
                                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    if (ok) {
+                                                        onDismissRequest()
+                                                        onNavigateToNowPlaying?.invoke()
+                                                    }
                                                 }
                                             } else {
                                                 Toast.makeText(context, "Enter PIN in input box above", Toast.LENGTH_SHORT).show()

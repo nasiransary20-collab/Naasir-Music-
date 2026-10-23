@@ -296,6 +296,37 @@ fun MainScreen(
         viewModel.selectTab(AppTab.ALL_SONGS)
     }
 
+    // Auto-navigate to Now Playing screen when successfully joined as a listener
+    LaunchedEffect(cloudState.isJoinedCloud) {
+        if (cloudState.isJoinedCloud) {
+            isListenTogetherOpen = false
+            viewModel.selectTab(AppTab.NOW_PLAYING)
+        }
+    }
+
+    // Auto-navigate to Now Playing screen on Host device when a friend connects
+    LaunchedEffect(cloudState.isHostingCloud, cloudState.activeListeners) {
+        if (cloudState.isHostingCloud && cloudState.activeListeners > 1) {
+            isListenTogetherOpen = false
+            viewModel.selectTab(AppTab.NOW_PLAYING)
+        }
+    }
+
+    // Local Wi-Fi sync fallback: auto-navigate to Now Playing on connect
+    LaunchedEffect(syncSessionState.isConnectedToHost) {
+        if (syncSessionState.isConnectedToHost) {
+            isListenTogetherOpen = false
+            viewModel.selectTab(AppTab.NOW_PLAYING)
+        }
+    }
+
+    LaunchedEffect(syncSessionState.isHosting, syncSessionState.connectedPeerCount) {
+        if (syncSessionState.isHosting && syncSessionState.connectedPeerCount > 0) {
+            isListenTogetherOpen = false
+            viewModel.selectTab(AppTab.NOW_PLAYING)
+        }
+    }
+
     // Reactively dismiss drawer whenever ViewModel signals closed state
     LaunchedEffect(uiState.isDrawerOpen) {
         if (!uiState.isDrawerOpen && isDrawerOpen) {
@@ -1033,7 +1064,11 @@ fun MainScreen(
                     ListenTogetherDialog(
                         currentSong = uiState.playerState.currentSong,
                         isPlaying = uiState.playerState.isPlaying,
-                        onDismissRequest = { isListenTogetherOpen = false }
+                        onDismissRequest = { isListenTogetherOpen = false },
+                        onNavigateToNowPlaying = {
+                            isListenTogetherOpen = false
+                            viewModel.selectTab(AppTab.NOW_PLAYING)
+                        }
                     )
                 }
             }
