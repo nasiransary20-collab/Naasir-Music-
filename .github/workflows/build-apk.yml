@@ -25,12 +25,6 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Verify Java environment
-        run: |
-          echo "=== Java Environment ==="
-          java -version
-          echo "JAVA_HOME: ${JAVA_HOME}"
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
