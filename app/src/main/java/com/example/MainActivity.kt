@@ -68,8 +68,12 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // 1. Android Core SplashScreen API: Installs immediately before super.onCreate
-    val splashScreen = installSplashScreen()
+    // 1. Android Core SplashScreen API: Installs safely before super.onCreate
+    try {
+      installSplashScreen()
+    } catch (e: Throwable) {
+      android.util.Log.w("MainActivity", "SplashScreen install skipped: ${e.message}")
+    }
     super.onCreate(savedInstanceState)
 
     // 2. Offload channel creation to background coroutine thread so main thread is not blocked

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+
+    <!-- Solid Outer Arc (Cyan) -->
+    <path
+        android:pathData="M78,208 C100,239 135,247 166,239 C197,230 216,208 224,177 C229,149 222,121 208,98 L194,107 C207,128 211,152 207,174 C200,199 182,218 157,224 C132,230 106,220 86,196 Z"
+        android:fillColor="#FF0284C7" />
+
+    <!-- Solid Inner Arc (Sky Blue) -->
+    <path
+        android:pathData="M59,143 C59,104 84,73 121,65 C143,59 164,65 180,76 L169,93 C157,83 139,78 122,81 C94,89 76,112 76,143 C76,168 89,191 107,204 L94,219 C72,202 59,177 59,143 Z"
+        android:fillColor="#FF00E5FF" />
+
+    <!-- Musical Note Head (Cobalt) -->
+    <path
+        android:pathData="M85,194 C70,194 60,181 63,167 C65,154 78,146 93,146 C107,146 116,160 114,173 C111,187 98,194 85,194 Z"
+        android:fillColor="#FF1D4ED8" />
+
+    <!-- Central 'N' Left Stem -->
+    <path
+        android:pathData="M93,169 L95,104 C96,90 108,83 121,93 C129,100 155,149 155,149 L155,163 L124,110 C121,106 117,107 117,111 L112,175 Z"
+        android:fillColor="#FF00E5FF" />
+
+    <!-- Central 'N' Right Stem & Arch -->
+    <path
+        android:pathData="M118,104 C130,121 155,160 160,167 C168,175 179,171 179,162 L181,90 C184,70 204,59 220,72 C232,80 233,93 224,102 C215,110 202,107 200,121 L195,184 C192,198 179,205 168,194 L136,145 L145,132 L168,171 C173,179 181,175 181,168 L182,111 C186,93 197,83 211,81 C217,80 218,76 214,73 C203,66 190,73 188,90 L181,159 C179,165 174,166 167,156 L132,100 C125,89 115,91 115,102 Z"
+        android:fillColor="#FF1E40AF" />
+
+    <!-- Soundwave 1 -->
+    <path
+        android:pathData="M230,65 C240,79 240,94 230,108"
+        android:strokeColor="#FF00E5FF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Soundwave 2 -->
+    <path
+        android:pathData="M250,51 C267,70 267,102 250,121"
+        android:strokeColor="#FF1D4ED8"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

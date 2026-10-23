@@ -66,17 +66,44 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + Job())
-    private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
-    private val firestore: FirebaseFirestore by lazy {
-        val databaseId = try {
-            context.getString(R.string.firestore_database_id)
-        } catch (_: Throwable) {
-            ""
+
+    private fun ensureFirebase(context: Context) {
+        try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Firebase initialization error: ${t.message}")
         }
-        if (databaseId.isNotEmpty()) {
-            FirebaseFirestore.getInstance(FirebaseApp.getInstance(), databaseId)
-        } else {
-            FirebaseFirestore.getInstance()
+    }
+
+    private fun getSafeAuth(): FirebaseAuth? {
+        return try {
+            ensureFirebase(context)
+            FirebaseAuth.getInstance()
+        } catch (t: Throwable) {
+            Log.w(TAG, "FirebaseAuth unavailable: ${t.message}")
+            null
+        }
+    }
+
+    private fun getSafeFirestore(): FirebaseFirestore? {
+        return try {
+            ensureFirebase(context)
+            val databaseId = try {
+                context.getString(R.string.firestore_database_id)
+            } catch (_: Throwable) {
+                ""
+            }
+            if (databaseId.isNotEmpty()) {
+                val app = FirebaseApp.getInstance()
+                FirebaseFirestore.getInstance(app, databaseId)
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "FirebaseFirestore unavailable: ${t.message}")
+            null
         }
     }
 
@@ -90,19 +117,23 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     private var isHostMode: Boolean = false
 
     init {
-        auth.addAuthStateListener { firebaseAuth ->
-            val user = firebaseAuth.currentUser
-            _cloudState.update {
-                it.copy(
-                    isSignedIn = user != null,
-                    userEmail = user?.email,
-                    userName = user?.displayName
-                )
+        try {
+            getSafeAuth()?.addAuthStateListener { firebaseAuth ->
+                val user = firebaseAuth.currentUser
+                _cloudState.update {
+                    it.copy(
+                        isSignedIn = user != null,
+                        userEmail = user?.email,
+                        userName = user?.displayName
+                    )
+                }
             }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed auth state listener init: ${t.message}")
         }
     }
 
-    fun getCurrentUser(): FirebaseUser? = auth.currentUser
+    fun getCurrentUser(): FirebaseUser? = try { getSafeAuth()?.currentUser } catch (_: Throwable) { null }
 
     /**
      * Interactive Google Sign-In using Credential Manager
@@ -134,19 +165,25 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
                     val authCredential = GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
-                    val authResult = auth.signInWithCredential(authCredential).await()
-
-                    val user = authResult.user
-                    withContext(Dispatchers.Main) {
-                        _cloudState.update {
-                            it.copy(
-                                isSignedIn = user != null,
-                                userEmail = user?.email,
-                                userName = user?.displayName,
-                                statusMessage = "Signed in as ${user?.displayName ?: user?.email}"
-                            )
+                    val safeAuth = getSafeAuth()
+                    if (safeAuth != null) {
+                        val authResult = safeAuth.signInWithCredential(authCredential).await()
+                        val user = authResult.user
+                        withContext(Dispatchers.Main) {
+                            _cloudState.update {
+                                it.copy(
+                                    isSignedIn = user != null,
+                                    userEmail = user?.email,
+                                    userName = user?.displayName,
+                                    statusMessage = "Signed in as ${user?.displayName ?: user?.email}"
+                                )
+                            }
+                            onComplete(true, "Signed in successfully!")
                         }
-                        onComplete(true, "Signed in successfully!")
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            onComplete(false, "Authentication service is currently unavailable.")
+                        }
                     }
                 } else {
                     withContext(Dispatchers.Main) {
@@ -171,7 +208,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
      * Start hosting a Cloud Party over the Internet using Firestore
      */
     fun startCloudHosting(roomPin: String, currentSong: Song?) {
-        val user = auth.currentUser ?: return
+        val user = getSafeAuth()?.currentUser ?: return
         leaveOrStopSession()
 
         isHostMode = true
@@ -197,7 +234,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
         scope.launch {
             try {
-                firestore.collection(COLLECTION_ROOMS).document(roomPin).set(roomData).await()
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(roomPin)?.set(roomData)?.await()
                 _cloudState.update {
                     it.copy(
                         isHostingCloud = true,
@@ -219,7 +256,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
      * Join an existing Cloud Party over the Internet using 4-digit PIN
      */
     fun joinCloudParty(roomPin: String, onComplete: (Boolean, String) -> Unit) {
-        val user = auth.currentUser
+        val user = getSafeAuth()?.currentUser
         if (user == null) {
             onComplete(false, "Please sign in with Google to use Internet Sync")
             return
@@ -231,6 +268,13 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
         scope.launch {
             try {
+                val firestore = getSafeFirestore()
+                if (firestore == null) {
+                    withContext(Dispatchers.Main) {
+                        onComplete(false, "Cloud party service unavailable")
+                    }
+                    return@launch
+                }
                 val docRef = firestore.collection(COLLECTION_ROOMS).document(roomPin)
                 val snapshot = docRef.get().await()
 
@@ -271,6 +315,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
     private fun attachCloudListener(roomPin: String) {
         roomListenerRegistration?.remove()
+        val firestore = getSafeFirestore() ?: return
         val playerMgr = AudioPlayerManager.getInstance(context)
 
         roomListenerRegistration = firestore.collection(COLLECTION_ROOMS).document(roomPin)
@@ -329,7 +374,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
         scope.launch {
             try {
-                firestore.collection(COLLECTION_ROOMS).document(pin).update(
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
                     mapOf(
                         "isPlaying" to isPlaying,
                         "positionMs" to positionMs.toInt(),
@@ -348,7 +393,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
         scope.launch {
             try {
-                firestore.collection(COLLECTION_ROOMS).document(pin).update(
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
                     mapOf(
                         "songTitle" to song.title,
                         "artist" to song.artist,
@@ -375,7 +420,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         if (pin != null && wasHost) {
             scope.launch {
                 try {
-                    firestore.collection(COLLECTION_ROOMS).document(pin).delete().await()
+                    getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.delete()?.await()
                 } catch (_: Throwable) {}
             }
         }
