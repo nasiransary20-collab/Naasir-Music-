@@ -138,6 +138,8 @@ class AudioPlayerManager(
 
     private var playlist: List<Song> = emptyList()
     private var progressJob: Job? = null
+    private var virtualProgressJob: Job? = null
+    private var lastPartyBroadcastTime: Long = 0L
     private var autoRotateJob: Job? = null
     private var rewindJob: Job? = null
 
@@ -935,7 +937,7 @@ class AudioPlayerManager(
                 notifyServiceState(song = _state.value.currentSong ?: current, isPlaying = true)
                 try {
                     com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, _state.value.currentPositionMs)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, _state.value.currentPositionMs)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, _state.value.currentPositionMs, _state.value.durationMs)
                 } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start player", e)
@@ -957,7 +959,7 @@ class AudioPlayerManager(
                 notifyServiceState(song = _state.value.currentSong, isPlaying = false)
                 try {
                     com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(false, _state.value.currentPositionMs)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, _state.value.currentPositionMs)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, _state.value.currentPositionMs, _state.value.durationMs)
                 } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to pause player", e)
@@ -2331,6 +2333,15 @@ class AudioPlayerManager(
                         _state.update {
                             it.copy(currentPositionMs = pos, durationMs = dur)
                         }
+
+                        // Broadcast periodic playback progress to Listen Together party (every 1.5 seconds)
+                        val now = System.currentTimeMillis()
+                        if (now - lastPartyBroadcastTime >= 1500L) {
+                            lastPartyBroadcastTime = now
+                            try {
+                                com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(realIsPlaying, pos, dur)
+                            } catch (_: Throwable) {}
+                        }
                     }
                 } catch (t: Throwable) {
                     // Ignore transition states
@@ -2343,6 +2354,55 @@ class AudioPlayerManager(
     private fun stopProgressTracker() {
         progressJob?.cancel()
         progressJob = null
+        stopVirtualProgressTracker()
+    }
+
+    fun setVirtualSyncedSong(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        positionMs: Long,
+        isPlaying: Boolean
+    ) {
+        val virtualSong = Song(
+            id = -999L,
+            title = title,
+            artist = artist.ifEmpty { "Host" },
+            album = "Listen Together",
+            durationMs = if (durationMs > 0L) durationMs else 180000L,
+            uri = android.net.Uri.EMPTY
+        )
+        _state.update {
+            it.copy(
+                currentSong = virtualSong,
+                durationMs = virtualSong.durationMs,
+                currentPositionMs = positionMs.coerceAtLeast(0L),
+                isPlaying = isPlaying
+            )
+        }
+        if (isPlaying) {
+            startVirtualProgressTracker()
+        } else {
+            stopVirtualProgressTracker()
+        }
+    }
+
+    private fun startVirtualProgressTracker() {
+        if (virtualProgressJob?.isActive == true) return
+        virtualProgressJob = scope.launch(Dispatchers.Main.immediate) {
+            while (isActive) {
+                delay(100L)
+                if (_state.value.currentSong?.id == -999L && _state.value.isPlaying) {
+                    val nextPos = (_state.value.currentPositionMs + 100L).coerceAtMost(_state.value.durationMs)
+                    _state.update { it.copy(currentPositionMs = nextPos) }
+                }
+            }
+        }
+    }
+
+    private fun stopVirtualProgressTracker() {
+        virtualProgressJob?.cancel()
+        virtualProgressJob = null
     }
 
     private fun releaseEffects() {

@@ -41,6 +41,8 @@ data class CloudPartyState(
     val activeListeners: Int = 1,
     val syncedTitle: String = "",
     val syncedArtist: String = "",
+    val syncedDurationMs: Long = 0L,
+    val syncedPositionMs: Long = 0L,
     val isHostPlaying: Boolean = false,
     val statusMessage: String = "Ready",
     val isSignedIn: Boolean = false,
@@ -258,6 +260,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     return@launch
                 }
 
+                val durationMs = currentSong?.durationMs ?: playerMgr.state.value.durationMs
+
                 withContext(Dispatchers.Main) {
                     _cloudState.update {
                         it.copy(
@@ -267,6 +271,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                             activeListeners = 1,
                             syncedTitle = currentSong?.title ?: "",
                             syncedArtist = currentSong?.artist ?: "",
+                            syncedDurationMs = durationMs,
+                            syncedPositionMs = positionMs,
                             isHostPlaying = isPlaying,
                             statusMessage = "Room Active: $generatedPin"
                         )
@@ -355,6 +361,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val initialTitle = snapshot.getString("songTitle") ?: ""
                 val initialArtist = snapshot.getString("artist") ?: ""
                 val initialIsPlaying = snapshot.getBoolean("isPlaying") ?: false
+                val initialDurationMs = snapshot.getLong("durationMs") ?: 0L
+                val initialPositionMs = snapshot.getLong("positionMs") ?: 0L
                 val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 2
 
                 withContext(Dispatchers.Main) {
@@ -366,6 +374,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                             activeListeners = listeners,
                             syncedTitle = initialTitle,
                             syncedArtist = initialArtist,
+                            syncedDurationMs = initialDurationMs,
+                            syncedPositionMs = initialPositionMs,
                             isHostPlaying = initialIsPlaying,
                             statusMessage = "Connected to Room $cleanPin"
                         )
@@ -407,12 +417,15 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val artist = snapshot.getString("artist") ?: ""
                 val isPlaying = snapshot.getBoolean("isPlaying") ?: false
                 val positionMs = snapshot.getLong("positionMs") ?: 0L
+                val durationMs = snapshot.getLong("durationMs") ?: 0L
                 val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
 
                 _cloudState.update {
                     it.copy(
                         syncedTitle = title,
                         syncedArtist = artist,
+                        syncedDurationMs = durationMs,
+                        syncedPositionMs = positionMs,
                         isHostPlaying = isPlaying,
                         activeListeners = listeners
                     )
@@ -429,22 +442,33 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         normLocal.isNotEmpty() && (normLocal.contains(normHost) || normHost.contains(normLocal))
                     }
 
-                if (matchedSong != null && playerMgr.state.value.currentSong?.id != matchedSong.id) {
-                    playerMgr.playSong(matchedSong, autoPlay = isPlaying)
-                    if (positionMs > 0L) {
-                        playerMgr.seekTo(positionMs)
+                if (matchedSong != null) {
+                    if (playerMgr.state.value.currentSong?.id != matchedSong.id) {
+                        playerMgr.playSong(matchedSong, autoPlay = isPlaying)
+                        if (positionMs > 0L) {
+                            playerMgr.seekTo(positionMs)
+                        }
+                    } else {
+                        if (isPlaying && !playerMgr.state.value.isPlaying) {
+                            playerMgr.play()
+                        } else if (!isPlaying && playerMgr.state.value.isPlaying) {
+                            playerMgr.pause()
+                        }
+
+                        val curPos = playerMgr.state.value.currentPositionMs
+                        if (abs(curPos - positionMs) > 1200L && positionMs >= 0L) {
+                            playerMgr.seekTo(positionMs)
+                        }
                     }
                 } else {
-                    if (isPlaying && !playerMgr.state.value.isPlaying) {
-                        playerMgr.play()
-                    } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                        playerMgr.pause()
-                    }
-
-                    val curPos = playerMgr.state.value.currentPositionMs
-                    if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
-                        playerMgr.seekTo(positionMs)
-                    }
+                    // Listener does not have the audio file locally: update virtual player state so UI syncs identically
+                    playerMgr.setVirtualSyncedSong(
+                        title = title,
+                        artist = artist,
+                        durationMs = durationMs,
+                        positionMs = positionMs,
+                        isPlaying = isPlaying
+                    )
                 }
             }
     }
@@ -452,19 +476,21 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     /**
      * Broadcast host playback changes to Firestore room
      */
-    fun notifyHostPlaybackChanged(isPlaying: Boolean, positionMs: Long) {
+    fun notifyHostPlaybackChanged(isPlaying: Boolean, positionMs: Long, durationMs: Long? = null) {
         if (!isHostMode || activeRoomPin == null) return
         val pin = activeRoomPin ?: return
 
         scope.launch {
             try {
-                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
-                    mapOf(
-                        "isPlaying" to isPlaying,
-                        "positionMs" to positionMs.toInt(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val updateMap = mutableMapOf<String, Any>(
+                    "isPlaying" to isPlaying,
+                    "positionMs" to positionMs.toInt(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (durationMs != null && durationMs > 0L) {
+                    updateMap["durationMs"] = durationMs.toInt()
+                }
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(updateMap)
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to update cloud playback: ${t.message}")
             }
@@ -521,6 +547,10 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 isJoinedCloud = false,
                 activeRoomPin = "",
                 activeListeners = 1,
+                syncedTitle = "",
+                syncedArtist = "",
+                syncedDurationMs = 0L,
+                syncedPositionMs = 0L,
                 statusMessage = "Ready"
             )
         }

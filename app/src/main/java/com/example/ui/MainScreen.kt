@@ -800,11 +800,41 @@ fun MainScreen(
                             }
 
                             AppTab.NOW_PLAYING -> {
+                                val isCloudJoined = cloudState.isJoinedCloud && cloudState.syncedTitle.isNotEmpty()
+                                val effectiveSong = if (isCloudJoined && (uiState.playerState.currentSong == null || uiState.playerState.currentSong?.id == -999L)) {
+                                    uiState.playerState.currentSong ?: com.example.model.Song(
+                                        id = -999L,
+                                        title = cloudState.syncedTitle,
+                                        artist = cloudState.syncedArtist.ifEmpty { "Party Host" },
+                                        album = "Listen Together",
+                                        durationMs = if (cloudState.syncedDurationMs > 0L) cloudState.syncedDurationMs else 180000L,
+                                        uri = android.net.Uri.EMPTY
+                                    )
+                                } else uiState.playerState.currentSong
+
+                                val effectiveDuration = if (isCloudJoined && (uiState.playerState.durationMs <= 0L || uiState.playerState.currentSong?.id == -999L)) {
+                                    if (cloudState.syncedDurationMs > 0L) cloudState.syncedDurationMs else if (uiState.playerState.durationMs > 0L) uiState.playerState.durationMs else 180000L
+                                } else {
+                                    uiState.playerState.durationMs
+                                }
+
+                                val effectivePosition = if (isCloudJoined && uiState.playerState.currentSong?.id == -999L) {
+                                    if (uiState.playerState.currentPositionMs > 0L) uiState.playerState.currentPositionMs else cloudState.syncedPositionMs
+                                } else {
+                                    uiState.playerState.currentPositionMs
+                                }
+
+                                val effectiveIsPlaying = if (isCloudJoined && uiState.playerState.currentSong?.id == -999L) {
+                                    cloudState.isHostPlaying || uiState.playerState.isPlaying
+                                } else {
+                                    uiState.playerState.isPlaying
+                                }
+
                                 NowPlayingScreen(
-                                    currentSong = uiState.playerState.currentSong,
-                                    isPlaying = uiState.playerState.isPlaying,
-                                    currentPositionMs = uiState.playerState.currentPositionMs,
-                                    durationMs = uiState.playerState.durationMs,
+                                    currentSong = effectiveSong,
+                                    isPlaying = effectiveIsPlaying,
+                                    currentPositionMs = effectivePosition,
+                                    durationMs = effectiveDuration,
                                     shuffleEnabled = uiState.playerState.shuffleEnabled,
                                     repeatMode = uiState.playerState.repeatMode,
                                     autoRotateActive = uiState.playerState.autoRotateEnabled,
