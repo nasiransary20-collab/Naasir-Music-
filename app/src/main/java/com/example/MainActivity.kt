@@ -102,6 +102,11 @@ class MainActivity : ComponentActivity() {
       ) {
         var isSplashActive by rememberSaveable { mutableStateOf(true) }
 
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+          kotlinx.coroutines.delay(1400L)
+          isSplashActive = false
+        }
+
         Surface(
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background

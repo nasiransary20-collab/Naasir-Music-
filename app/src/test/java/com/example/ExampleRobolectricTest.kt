@@ -70,4 +70,10 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertFalse(manager.cloudState.value.isHostingCloud)
     org.junit.Assert.assertFalse(manager.cloudState.value.isJoinedCloud)
   }
+
+  @Test
+  fun `verify MainActivity onCreate and launch`() {
+    val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+    org.junit.Assert.assertNotNull(controller.get())
+  }
 }
