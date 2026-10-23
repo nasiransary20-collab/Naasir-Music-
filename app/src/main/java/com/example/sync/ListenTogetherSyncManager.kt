@@ -28,6 +28,7 @@ import java.io.PrintWriter
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -113,6 +114,33 @@ class ListenTogetherSyncManager private constructor(private val context: Context
     // Reference to current song being shared
     @Volatile
     private var currentHostedSong: Song? = null
+
+    // Wi-Fi Multicast Lock to allow receiving UDP discovery packets
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    private fun acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                multicastLock = wifiManager?.createMulticastLock("ListenTogetherMulticast")?.apply {
+                    setReferenceCounted(true)
+                }
+            }
+            multicastLock?.let {
+                if (!it.isHeld) it.acquire()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "MulticastLock error: ${t.message}")
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+        } catch (_: Throwable) {}
+    }
 
     init {
         startDiscoveryListener()
@@ -490,6 +518,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
     }
 
     private suspend fun runHostBeacon(pin: String, ip: String, port: Int) = withContext(Dispatchers.IO) {
+        acquireMulticastLock()
         var socket: DatagramSocket? = null
         try {
             socket = DatagramSocket().apply { broadcast = true }
@@ -497,11 +526,15 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                 val song = currentHostedSong
                 val message = "LISTEN_PARTY|PIN:$pin|IP:$ip|PORT:$port|TITLE:${song?.title ?: ""}|ARTIST:${song?.artist ?: ""}"
                 val data = message.toByteArray()
-                val packet = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), UDP_DISCOVERY_PORT)
-                try {
-                    socket.send(packet)
-                } catch (_: Throwable) {}
-                delay(2000L)
+                
+                val targets = getBroadcastAddresses()
+                for (bcast in targets) {
+                    try {
+                        val packet = DatagramPacket(data, data.size, bcast, UDP_DISCOVERY_PORT)
+                        socket.send(packet)
+                    } catch (_: Throwable) {}
+                }
+                delay(1800L)
             }
         } catch (t: Throwable) {
             Log.w(TAG, "UDP Beacon ended: ${t.message}")
@@ -515,6 +548,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
     // ---------------------------------------------------------------------------------------------
 
     private fun startDiscoveryListener() {
+        acquireMulticastLock()
         clientDiscoveryJob = scope.launch(Dispatchers.IO) {
             var socket: DatagramSocket? = null
             try {
@@ -522,7 +556,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                     reuseAddress = true
                     broadcast = true
                 }
-                val buffer = ByteArray(1024)
+                val buffer = ByteArray(2048)
 
                 while (isActive) {
                     val packet = DatagramPacket(buffer, buffer.size)
@@ -594,21 +628,40 @@ class ListenTogetherSyncManager private constructor(private val context: Context
     ) = withContext(Dispatchers.IO) {
         stopAllSessions()
 
-        try {
-            Log.i(TAG, "Attempting connection to host at $hostIp:$port...")
-            val socket = Socket(hostIp, port).apply {
-                tcpNoDelay = true
-                soTimeout = 0 // Keep alive
+        // Build list of candidate IPs to try connecting to
+        val candidates = linkedSetOf<String>()
+        if (hostIp.isNotEmpty()) candidates.add(hostIp)
+        getGatewayIp()?.let { if (it.isNotEmpty()) candidates.add(it) }
+        candidates.add("192.168.43.1") // Standard Android Mobile Hotspot IP
+
+        var connectedSocket: Socket? = null
+        var connectedIp = hostIp
+
+        for (candidate in candidates) {
+            try {
+                Log.i(TAG, "Attempting connection to host candidate at $candidate:$port...")
+                val socket = Socket()
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(candidate, port), 2500)
+                connectedSocket = socket
+                connectedIp = candidate
+                Log.i(TAG, "Connected successfully to $candidate:$port")
+                break
+            } catch (t: Throwable) {
+                Log.d(TAG, "Candidate $candidate:$port failed: ${t.message}")
             }
-            clientSocket = socket
+        }
+
+        if (connectedSocket != null) {
+            clientSocket = connectedSocket
 
             _sessionState.update {
                 it.copy(
                     role = SyncRole.CLIENT,
                     isConnectedToHost = true,
-                    connectedHostIp = hostIp,
+                    connectedHostIp = connectedIp,
                     roomPin = pinOrCode,
-                    statusMessage = "Connected to Host ($hostIp)"
+                    statusMessage = "Connected to Host ($connectedIp)"
                 )
             }
 
@@ -617,12 +670,15 @@ class ListenTogetherSyncManager private constructor(private val context: Context
             }
 
             clientSyncJob = scope.launch(Dispatchers.IO) {
-                runClientSyncLoop(socket, hostIp, port)
+                runClientSyncLoop(connectedSocket, connectedIp, port)
             }
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to connect to host: ${t.message}", t)
+        } else {
+            Log.e(TAG, "All host connection attempts failed for candidates: $candidates")
             withContext(Dispatchers.Main) {
-                onComplete(false, "Could not connect to $hostIp. Ensure both devices are on same Wi-Fi/Hotspot.")
+                onComplete(
+                    false,
+                    "Connection failed. Please ensure both phones are on the same Wi-Fi, or turn on Mobile Hotspot on the host phone."
+                )
             }
         }
     }
@@ -733,7 +789,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
     // HELPERS & NETWORK UTILS
     // ---------------------------------------------------------------------------------------------
 
-    private fun getDeviceLocalIp(): String {
+    fun getDeviceLocalIp(): String {
         try {
             // First check Wi-Fi manager ip
             val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -748,19 +804,69 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                 )
             }
 
-            // Fallback to scanning network interfaces (wlan0, ap0, etc.)
+            // Check interfaces: prioritize hotspot (ap0, wlan1, softap, p2p) and wlan0
             val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
+            for (intf in interfaces) {
+                if (intf.isLoopback || !intf.isUp) continue
+                val name = intf.name.lowercase()
+                if (name.contains("wlan") || name.contains("ap") || name.contains("swlan") || name.contains("p2p")) {
+                    val addrs = Collections.list(intf.inetAddresses)
+                    for (addr in addrs) {
+                        if (!addr.isLoopbackAddress && addr.hostAddress != null && !addr.hostAddress.contains(':')) {
+                            return addr.hostAddress
+                        }
+                    }
+                }
+            }
+
+            // Fallback: any IPv4
             for (intf in interfaces) {
                 if (intf.isLoopback || !intf.isUp) continue
                 val addrs = Collections.list(intf.inetAddresses)
                 for (addr in addrs) {
-                    if (!addr.isLoopbackAddress && addr.hostAddress != null && addr.hostAddress.indexOf(':') < 0) {
+                    if (!addr.isLoopbackAddress && addr.hostAddress != null && !addr.hostAddress.contains(':')) {
                         return addr.hostAddress
                     }
                 }
             }
         } catch (_: Throwable) {}
         return "192.168.43.1" // Standard Android mobile hotspot default gateway
+    }
+
+    private fun getGatewayIp(): String? {
+        try {
+            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val dhcp = wifiManager?.dhcpInfo
+            val gateway = dhcp?.gateway ?: 0
+            if (gateway != 0) {
+                return String.format(
+                    "%d.%d.%d.%d",
+                    gateway and 0xff,
+                    gateway shr 8 and 0xff,
+                    gateway shr 16 and 0xff,
+                    gateway shr 24 and 0xff
+                )
+            }
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    private fun getBroadcastAddresses(): List<InetAddress> {
+        val list = mutableListOf<InetAddress>()
+        try {
+            list.add(InetAddress.getByName("255.255.255.255"))
+            val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
+            for (intf in interfaces) {
+                if (intf.isLoopback || !intf.isUp) continue
+                for (ifaceAddr in intf.interfaceAddresses) {
+                    val bcast = ifaceAddr.broadcast
+                    if (bcast != null && !list.contains(bcast)) {
+                        list.add(bcast)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return list
     }
 
     private fun generatePinFromIp(ip: String): String {
@@ -776,6 +882,12 @@ class ListenTogetherSyncManager private constructor(private val context: Context
 
     private fun resolveIpFromPin(pin: String): String {
         // If pin format is e.g. "4301", maps to 192.168.43.1
+        if (pin == "4301") return "192.168.43.1"
+        
+        // If connected to friend's hotspot, gateway is the exact host
+        val gateway = getGatewayIp()
+        if (gateway != null && gateway != "0.0.0.0") return gateway
+
         val localIp = getDeviceLocalIp()
         val parts = localIp.split(".")
         if (parts.size == 4 && pin.length == 4) {

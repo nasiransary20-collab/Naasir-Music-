@@ -29,25 +29,28 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlin.math.abs
 
 data class CloudPartyState(
-    val isSignedIn: Boolean = false,
-    val userEmail: String? = null,
-    val userName: String? = null,
     val isHostingCloud: Boolean = false,
     val isJoinedCloud: Boolean = false,
     val activeRoomPin: String = "",
+    val activeListeners: Int = 1,
     val syncedTitle: String = "",
     val syncedArtist: String = "",
     val isHostPlaying: Boolean = false,
-    val statusMessage: String = "Ready"
+    val statusMessage: String = "Ready",
+    val isSignedIn: Boolean = false,
+    val userEmail: String? = null,
+    val userName: String? = null
 )
 
 /**
  * Cloud Party Sync Manager for Listen Together across the INTERNET:
- * Uses Firebase Firestore real-time snapshot listeners to sync playback across cities / networks,
- * bypassing cellular carrier-grade NATs and firewalls completely.
+ * Works across different Wi-Fi networks, mobile data, cities, and countries.
+ * Uses a 6-digit Room OTP and Firestore real-time snapshots.
+ * Does NOT require mandatory sign-in.
  */
 class CloudPartySyncManager private constructor(private val context: Context) {
 
@@ -107,6 +110,16 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         }
     }
 
+    private fun getOrCreateDeviceId(): String {
+        val prefs = context.getSharedPreferences("cloud_party_prefs", Context.MODE_PRIVATE)
+        var id = prefs.getString("device_id", null)
+        if (id.isNullOrEmpty()) {
+            id = "device_" + UUID.randomUUID().toString().take(8)
+            prefs.edit().putString("device_id", id).apply()
+        }
+        return id
+    }
+
     private val _cloudState = MutableStateFlow(CloudPartyState())
     val cloudState: StateFlow<CloudPartyState> = _cloudState.asStateFlow()
 
@@ -136,7 +149,320 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     fun getCurrentUser(): FirebaseUser? = try { getSafeAuth()?.currentUser } catch (_: Throwable) { null }
 
     /**
-     * Interactive Google Sign-In using Credential Manager
+     * Start hosting a Cloud Party Room over the Internet (Any Wi-Fi / City / Country)
+     * Generates a 6-digit OTP code if no roomPin is passed.
+     */
+    fun startCloudHosting(
+        roomPin: String? = null,
+        currentSong: Song?,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        leaveOrStopSession()
+
+        val generatedPin = if (!roomPin.isNullOrBlank()) {
+            roomPin.trim()
+        } else {
+            String.format("%06d", (100000..999999).random())
+        }
+
+        isHostMode = true
+        activeRoomPin = generatedPin
+
+        val user = getSafeAuth()?.currentUser
+        val hostUid = user?.uid ?: getOrCreateDeviceId()
+        val hostName = user?.displayName ?: "Music Host"
+
+        val playerMgr = AudioPlayerManager.getInstance(context)
+        val isPlaying = playerMgr.state.value.isPlaying
+        val positionMs = playerMgr.state.value.currentPositionMs
+
+        val roomData = hashMapOf(
+            "roomPin" to generatedPin,
+            "hostUid" to hostUid,
+            "hostName" to hostName,
+            "songTitle" to (currentSong?.title ?: "No Song"),
+            "artist" to (currentSong?.artist ?: ""),
+            "durationMs" to (currentSong?.durationMs ?: 0L).toInt(),
+            "positionMs" to positionMs.toInt(),
+            "isPlaying" to isPlaying,
+            "activeListeners" to 1,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        scope.launch {
+            try {
+                val firestore = getSafeFirestore()
+                if (firestore == null) {
+                    withContext(Dispatchers.Main) {
+                        onComplete?.invoke(false, "Cloud service unavailable")
+                    }
+                    return@launch
+                }
+
+                firestore.collection(COLLECTION_ROOMS).document(generatedPin).set(roomData).await()
+
+                withContext(Dispatchers.Main) {
+                    _cloudState.update {
+                        it.copy(
+                            isHostingCloud = true,
+                            isJoinedCloud = false,
+                            activeRoomPin = generatedPin,
+                            activeListeners = 1,
+                            syncedTitle = currentSong?.title ?: "",
+                            syncedArtist = currentSong?.artist ?: "",
+                            isHostPlaying = isPlaying,
+                            statusMessage = "Room Active: $generatedPin"
+                        )
+                    }
+                    onComplete?.invoke(true, generatedPin)
+                }
+
+                // Listen for guest listener count updates
+                attachHostListener(generatedPin)
+                Log.i(TAG, "Created Cloud Room $generatedPin on Firestore")
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to create cloud party: ${t.message}", t)
+                withContext(Dispatchers.Main) {
+                    _cloudState.update { it.copy(isHostingCloud = false, activeRoomPin = "") }
+                    onComplete?.invoke(false, t.localizedMessage ?: "Failed to create room")
+                }
+            }
+        }
+    }
+
+    private fun attachHostListener(roomPin: String) {
+        roomListenerRegistration?.remove()
+        val firestore = getSafeFirestore() ?: return
+
+        roomListenerRegistration = firestore.collection(COLLECTION_ROOMS).document(roomPin)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Host listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null && snapshot.exists()) {
+                    val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
+                    _cloudState.update { it.copy(activeListeners = listeners.coerceAtLeast(1)) }
+                }
+            }
+    }
+
+    /**
+     * Join an existing Cloud Party Room using a 6-digit OTP code (Any Wi-Fi / City / Country)
+     * No sign-in required!
+     */
+    fun joinCloudParty(roomPin: String, onComplete: (Boolean, String) -> Unit) {
+        val cleanPin = roomPin.trim().filter { it.isDigit() }
+        if (cleanPin.length < 4) {
+            onComplete(false, "Please enter a valid 6-digit OTP code")
+            return
+        }
+
+        leaveOrStopSession()
+        isHostMode = false
+        activeRoomPin = cleanPin
+
+        scope.launch {
+            try {
+                val firestore = getSafeFirestore()
+                if (firestore == null) {
+                    withContext(Dispatchers.Main) {
+                        onComplete(false, "Cloud party service unavailable")
+                    }
+                    return@launch
+                }
+                val docRef = firestore.collection(COLLECTION_ROOMS).document(cleanPin)
+                val snapshot = docRef.get().await()
+
+                if (!snapshot.exists()) {
+                    withContext(Dispatchers.Main) {
+                        onComplete(false, "Room $cleanPin not found. Check the OTP code.")
+                    }
+                    return@launch
+                }
+
+                // Increment active listeners
+                try {
+                    docRef.update("activeListeners", FieldValue.increment(1))
+                } catch (_: Throwable) {}
+
+                val initialTitle = snapshot.getString("songTitle") ?: ""
+                val initialArtist = snapshot.getString("artist") ?: ""
+                val initialIsPlaying = snapshot.getBoolean("isPlaying") ?: false
+                val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 2
+
+                withContext(Dispatchers.Main) {
+                    _cloudState.update {
+                        it.copy(
+                            isJoinedCloud = true,
+                            isHostingCloud = false,
+                            activeRoomPin = cleanPin,
+                            activeListeners = listeners,
+                            syncedTitle = initialTitle,
+                            syncedArtist = initialArtist,
+                            isHostPlaying = initialIsPlaying,
+                            statusMessage = "Connected to Room $cleanPin"
+                        )
+                    }
+                    onComplete(true, "Connected to room $cleanPin!")
+                }
+
+                // Attach real-time snapshot listener
+                attachCloudListener(cleanPin)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error joining cloud party: ${t.message}", t)
+                withContext(Dispatchers.Main) {
+                    onComplete(false, "Failed to join: ${t.localizedMessage ?: "Network error"}")
+                }
+            }
+        }
+    }
+
+    private fun attachCloudListener(roomPin: String) {
+        roomListenerRegistration?.remove()
+        val firestore = getSafeFirestore() ?: return
+        val playerMgr = AudioPlayerManager.getInstance(context)
+
+        roomListenerRegistration = firestore.collection(COLLECTION_ROOMS).document(roomPin)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Cloud listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+
+                if (snapshot == null || !snapshot.exists()) {
+                    // Room ended by host
+                    leaveOrStopSession()
+                    _cloudState.update { it.copy(statusMessage = "Room closed by host") }
+                    return@addSnapshotListener
+                }
+
+                val title = snapshot.getString("songTitle") ?: ""
+                val artist = snapshot.getString("artist") ?: ""
+                val isPlaying = snapshot.getBoolean("isPlaying") ?: false
+                val positionMs = snapshot.getLong("positionMs") ?: 0L
+                val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
+
+                _cloudState.update {
+                    it.copy(
+                        syncedTitle = title,
+                        syncedArtist = artist,
+                        isHostPlaying = isPlaying,
+                        activeListeners = listeners
+                    )
+                }
+
+                if (title.isBlank()) return@addSnapshotListener
+
+                // Match local song with same title (exact or fuzzy)
+                val playlist = playerMgr.getPlaylist()
+                val matchedSong = playlist.find { it.title.equals(title, ignoreCase = true) }
+                    ?: playlist.find {
+                        val normLocal = it.title.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        val normHost = title.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        normLocal.isNotEmpty() && (normLocal.contains(normHost) || normHost.contains(normLocal))
+                    }
+
+                if (matchedSong != null && playerMgr.state.value.currentSong?.id != matchedSong.id) {
+                    playerMgr.playSong(matchedSong, autoPlay = isPlaying)
+                    if (positionMs > 0L) {
+                        playerMgr.seekTo(positionMs)
+                    }
+                } else {
+                    if (isPlaying && !playerMgr.state.value.isPlaying) {
+                        playerMgr.play()
+                    } else if (!isPlaying && playerMgr.state.value.isPlaying) {
+                        playerMgr.pause()
+                    }
+
+                    val curPos = playerMgr.state.value.currentPositionMs
+                    if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
+                        playerMgr.seekTo(positionMs)
+                    }
+                }
+            }
+    }
+
+    /**
+     * Broadcast host playback changes to Firestore room
+     */
+    fun notifyHostPlaybackChanged(isPlaying: Boolean, positionMs: Long) {
+        if (!isHostMode || activeRoomPin == null) return
+        val pin = activeRoomPin ?: return
+
+        scope.launch {
+            try {
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
+                    mapOf(
+                        "isPlaying" to isPlaying,
+                        "positionMs" to positionMs.toInt(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to update cloud playback: ${t.message}")
+            }
+        }
+    }
+
+    fun notifyHostSongChanged(song: Song?) {
+        if (!isHostMode || activeRoomPin == null || song == null) return
+        val pin = activeRoomPin ?: return
+
+        scope.launch {
+            try {
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
+                    mapOf(
+                        "songTitle" to song.title,
+                        "artist" to song.artist,
+                        "durationMs" to song.durationMs.toInt(),
+                        "positionMs" to 0,
+                        "isPlaying" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to update cloud song: ${t.message}")
+            }
+        }
+    }
+
+    fun leaveOrStopSession() {
+        roomListenerRegistration?.remove()
+        roomListenerRegistration = null
+
+        val pin = activeRoomPin
+        val wasHost = isHostMode
+        activeRoomPin = null
+        isHostMode = false
+
+        if (pin != null) {
+            scope.launch {
+                try {
+                    val docRef = getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)
+                    if (wasHost) {
+                        docRef?.delete()?.await()
+                    } else {
+                        docRef?.update("activeListeners", FieldValue.increment(-1))?.await()
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+
+        _cloudState.update {
+            it.copy(
+                isHostingCloud = false,
+                isJoinedCloud = false,
+                activeRoomPin = "",
+                activeListeners = 1,
+                statusMessage = "Ready"
+            )
+        }
+    }
+
+    /**
+     * Optional Google Sign-In using Credential Manager
      */
     fun signInWithGoogle(activity: Activity, onComplete: (Boolean, String?) -> Unit) {
         scope.launch {
@@ -201,237 +527,6 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     onComplete(false, t.localizedMessage ?: "Sign-In failed")
                 }
             }
-        }
-    }
-
-    /**
-     * Start hosting a Cloud Party over the Internet using Firestore
-     */
-    fun startCloudHosting(roomPin: String, currentSong: Song?) {
-        val user = getSafeAuth()?.currentUser ?: return
-        leaveOrStopSession()
-
-        isHostMode = true
-        activeRoomPin = roomPin
-
-        val playerMgr = AudioPlayerManager.getInstance(context)
-        val isPlaying = playerMgr.state.value.isPlaying
-        val positionMs = playerMgr.state.value.currentPositionMs
-
-        val roomData = hashMapOf(
-            "roomPin" to roomPin,
-            "hostUid" to user.uid,
-            "hostName" to (user.displayName ?: "Host"),
-            "songTitle" to (currentSong?.title ?: "No Song"),
-            "artist" to (currentSong?.artist ?: ""),
-            "durationMs" to (currentSong?.durationMs ?: 0L).toInt(),
-            "positionMs" to positionMs.toInt(),
-            "isPlaying" to isPlaying,
-            "activeListeners" to 1,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-
-        scope.launch {
-            try {
-                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(roomPin)?.set(roomData)?.await()
-                _cloudState.update {
-                    it.copy(
-                        isHostingCloud = true,
-                        isJoinedCloud = false,
-                        activeRoomPin = roomPin,
-                        syncedTitle = currentSong?.title ?: "",
-                        syncedArtist = currentSong?.artist ?: "",
-                        statusMessage = "Cloud Party Active (PIN: $roomPin)"
-                    )
-                }
-                Log.i(TAG, "Created Cloud Party room $roomPin on Firestore")
-            } catch (t: Throwable) {
-                Log.e(TAG, "Failed to create cloud party: ${t.message}", t)
-            }
-        }
-    }
-
-    /**
-     * Join an existing Cloud Party over the Internet using 4-digit PIN
-     */
-    fun joinCloudParty(roomPin: String, onComplete: (Boolean, String) -> Unit) {
-        val user = getSafeAuth()?.currentUser
-        if (user == null) {
-            onComplete(false, "Please sign in with Google to use Internet Sync")
-            return
-        }
-
-        leaveOrStopSession()
-        isHostMode = false
-        activeRoomPin = roomPin
-
-        scope.launch {
-            try {
-                val firestore = getSafeFirestore()
-                if (firestore == null) {
-                    withContext(Dispatchers.Main) {
-                        onComplete(false, "Cloud party service unavailable")
-                    }
-                    return@launch
-                }
-                val docRef = firestore.collection(COLLECTION_ROOMS).document(roomPin)
-                val snapshot = docRef.get().await()
-
-                if (!snapshot.exists()) {
-                    withContext(Dispatchers.Main) {
-                        onComplete(false, "Room PIN $roomPin not found on Cloud")
-                    }
-                    return@launch
-                }
-
-                // Increment active listeners
-                try {
-                    docRef.update("activeListeners", FieldValue.increment(1))
-                } catch (_: Throwable) {}
-
-                withContext(Dispatchers.Main) {
-                    _cloudState.update {
-                        it.copy(
-                            isJoinedCloud = true,
-                            isHostingCloud = false,
-                            activeRoomPin = roomPin,
-                            statusMessage = "Connected to Internet Party ($roomPin)"
-                        )
-                    }
-                    onComplete(true, "Connected to Cloud Party!")
-                }
-
-                // Attach real-time snapshot listener
-                attachCloudListener(roomPin)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error joining cloud party: ${t.message}", t)
-                withContext(Dispatchers.Main) {
-                    onComplete(false, "Failed to join: ${t.message}")
-                }
-            }
-        }
-    }
-
-    private fun attachCloudListener(roomPin: String) {
-        roomListenerRegistration?.remove()
-        val firestore = getSafeFirestore() ?: return
-        val playerMgr = AudioPlayerManager.getInstance(context)
-
-        roomListenerRegistration = firestore.collection(COLLECTION_ROOMS).document(roomPin)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    Log.w(TAG, "Cloud listener error: ${error.message}")
-                    return@addSnapshotListener
-                }
-
-                if (snapshot == null || !snapshot.exists()) {
-                    leaveOrStopSession()
-                    return@addSnapshotListener
-                }
-
-                val title = snapshot.getString("songTitle") ?: ""
-                val artist = snapshot.getString("artist") ?: ""
-                val isPlaying = snapshot.getBoolean("isPlaying") ?: false
-                val positionMs = snapshot.getLong("positionMs") ?: 0L
-
-                _cloudState.update {
-                    it.copy(
-                        syncedTitle = title,
-                        syncedArtist = artist,
-                        isHostPlaying = isPlaying
-                    )
-                }
-
-                // Match local song with same title and synchronize playback state
-                val matchedSong = playerMgr.getPlaylist().find { it.title.equals(title, ignoreCase = true) }
-                if (matchedSong != null && playerMgr.state.value.currentSong?.id != matchedSong.id) {
-                    playerMgr.playSong(matchedSong, autoPlay = isPlaying)
-                    if (positionMs > 0) {
-                        playerMgr.seekTo(positionMs)
-                    }
-                } else {
-                    if (isPlaying && !playerMgr.state.value.isPlaying) {
-                        playerMgr.play()
-                    } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                        playerMgr.pause()
-                    }
-
-                    val curPos = playerMgr.state.value.currentPositionMs
-                    if (abs(curPos - positionMs) > 1200L && positionMs > 0L) {
-                        playerMgr.seekTo(positionMs)
-                    }
-                }
-            }
-    }
-
-    /**
-     * Broadcast host playback changes to Firestore room
-     */
-    fun notifyHostPlaybackChanged(isPlaying: Boolean, positionMs: Long) {
-        if (!isHostMode || activeRoomPin == null) return
-        val pin = activeRoomPin ?: return
-
-        scope.launch {
-            try {
-                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
-                    mapOf(
-                        "isPlaying" to isPlaying,
-                        "positionMs" to positionMs.toInt(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            } catch (t: Throwable) {
-                Log.w(TAG, "Failed to update cloud playback: ${t.message}")
-            }
-        }
-    }
-
-    fun notifyHostSongChanged(song: Song?) {
-        if (!isHostMode || activeRoomPin == null || song == null) return
-        val pin = activeRoomPin ?: return
-
-        scope.launch {
-            try {
-                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(
-                    mapOf(
-                        "songTitle" to song.title,
-                        "artist" to song.artist,
-                        "durationMs" to song.durationMs.toInt(),
-                        "positionMs" to 0,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            } catch (t: Throwable) {
-                Log.w(TAG, "Failed to update cloud song: ${t.message}")
-            }
-        }
-    }
-
-    fun leaveOrStopSession() {
-        roomListenerRegistration?.remove()
-        roomListenerRegistration = null
-
-        val pin = activeRoomPin
-        val wasHost = isHostMode
-        activeRoomPin = null
-        isHostMode = false
-
-        if (pin != null && wasHost) {
-            scope.launch {
-                try {
-                    getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.delete()?.await()
-                } catch (_: Throwable) {}
-            }
-        }
-
-        _cloudState.update {
-            it.copy(
-                isHostingCloud = false,
-                isJoinedCloud = false,
-                activeRoomPin = "",
-                statusMessage = "Ready"
-            )
         }
     }
 }

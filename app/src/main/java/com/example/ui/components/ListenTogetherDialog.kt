@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +35,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -82,7 +87,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.Song
-import com.example.sync.DiscoveredHost
+import com.example.sync.CloudPartySyncManager
 import com.example.sync.ListenTogetherSyncManager
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.PurpleNeon
@@ -94,24 +99,31 @@ fun ListenTogetherDialog(
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
-    val syncManager = remember { ListenTogetherSyncManager.getInstance(context) }
+    val cloudManager = remember { CloudPartySyncManager.getInstance(context) }
+    val cloudState by cloudManager.cloudState.collectAsStateWithLifecycle()
 
-    val sessionState by syncManager.sessionState.collectAsStateWithLifecycle()
-    val discoveredHosts by syncManager.discoveredHosts.collectAsStateWithLifecycle()
+    val localSyncManager = remember { ListenTogetherSyncManager.getInstance(context) }
+    val localSessionState by localSyncManager.sessionState.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(if (sessionState.isConnectedToHost) 1 else 0) }
-    var joinPinInput by remember { mutableStateOf("") }
+    var showOfflineMode by remember { mutableStateOf(false) }
+    var selectedTab by remember {
+        mutableIntStateOf(
+            if (cloudState.isJoinedCloud || localSessionState.isConnectedToHost) 1 else 0
+        )
+    }
+    var otpInput by remember { mutableStateOf("") }
     var isConnecting by remember { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
 
-    val isSessionActive = sessionState.isHosting || sessionState.isConnectedToHost
+    val isSessionActive = cloudState.isHostingCloud || cloudState.isJoinedCloud ||
+            localSessionState.isHosting || localSessionState.isConnectedToHost
 
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 0.9f,
-        targetValue = 1.1f,
+        targetValue = 1.15f,
         animationSpec = infiniteRepeatable(
             animation = tween(800),
             repeatMode = RepeatMode.Reverse
@@ -195,9 +207,9 @@ fun ListenTogetherDialog(
                                 }
                             }
                             Text(
-                                text = if (sessionState.isHosting) "Hosting Room"
-                                else if (sessionState.isConnectedToHost) "Synced"
-                                else "Real-time music sync",
+                                text = if (cloudState.isHostingCloud) "Hosting Room (Worldwide)"
+                                else if (cloudState.isJoinedCloud) "Synced via Cloud"
+                                else "Connect from any Wi-Fi or City",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isSessionActive) Color(0xFF10B981) else CyanNeon,
                                 fontWeight = FontWeight.Medium
@@ -285,17 +297,18 @@ fun ListenTogetherDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // -------------------------------------------------------------
-                // HOST TAB
-                // -------------------------------------------------------------
+                // =============================================================
+                // TAB 0: HOST ROOM
+                // =============================================================
                 if (selectedTab == 0) {
-                    if (sessionState.isHosting) {
+                    if (cloudState.isHostingCloud) {
+                        // CURRENTLY HOSTING VIA CLOUD
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                             ),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, Color(0xFF10B981).copy(alpha = 0.6f)),
+                            border = BorderStroke(1.2.dp, Color(0xFF10B981).copy(alpha = 0.7f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -320,7 +333,7 @@ fun ListenTogetherDialog(
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
                                     Text(
-                                        "LIVE",
+                                        "LIVE ROOM",
                                         color = Color(0xFF10B981),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
@@ -330,7 +343,7 @@ fun ListenTogetherDialog(
                                 Spacer(modifier = Modifier.height(10.dp))
 
                                 Text(
-                                    text = "ROOM PIN",
+                                    text = "ROOM OTP CODE",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -340,11 +353,11 @@ fun ListenTogetherDialog(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.background,
-                                    border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.6f)),
                                     modifier = Modifier.padding(vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = sessionState.roomPin.ifEmpty { "4301" },
+                                        text = cloudState.activeRoomPin,
                                         style = MaterialTheme.typography.headlineLarge,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.ExtraBold,
@@ -354,14 +367,22 @@ fun ListenTogetherDialog(
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(6.dp))
-
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = if (sessionState.connectedPeerCount > 0)
-                                        "${sessionState.connectedPeerCount} listener(s) connected"
-                                    else "Waiting for listeners...",
+                                    text = "Share this OTP with your friend (any city / Wi-Fi)",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = if (cloudState.activeListeners > 1)
+                                        "${cloudState.activeListeners} connected listeners"
+                                    else "Waiting for friend to join...",
                                     fontSize = 12.sp,
-                                    color = if (sessionState.connectedPeerCount > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (cloudState.activeListeners > 1) Color(0xFF10B981) else CyanNeon
                                 )
 
                                 Spacer(modifier = Modifier.height(12.dp))
@@ -375,18 +396,23 @@ fun ListenTogetherDialog(
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = CyanNeon, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = CyanNeon,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = sessionState.syncedSongTitle.ifEmpty { currentSong?.title ?: "Playing Music" },
+                                            text = cloudState.syncedTitle.ifEmpty { currentSong?.title ?: "No Song Playing" },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = sessionState.syncedArtist.ifEmpty { currentSong?.artist ?: "Artist" },
+                                            text = cloudState.syncedArtist.ifEmpty { currentSong?.artist ?: "Artist" },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -402,21 +428,21 @@ fun ListenTogetherDialog(
                                     OutlinedButton(
                                         onClick = {
                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            val clip = ClipData.newPlainText("Room PIN", sessionState.roomPin)
+                                            val clip = ClipData.newPlainText("Room OTP", cloudState.activeRoomPin)
                                             clipboard?.setPrimaryClip(clip)
-                                            Toast.makeText(context, "PIN copied", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "OTP Code copied", Toast.LENGTH_SHORT).show()
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Copy PIN", fontSize = 12.sp)
+                                        Text("Copy OTP", fontSize = 12.sp)
                                     }
 
                                     Button(
                                         onClick = {
-                                            syncManager.stopHosting()
+                                            cloudManager.leaveOrStopSession()
                                             Toast.makeText(context, "Room closed", Toast.LENGTH_SHORT).show()
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)),
@@ -431,13 +457,13 @@ fun ListenTogetherDialog(
                             }
                         }
                     } else {
-                        // START ROOM CARD
+                        // CREATE ROOM CARD
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                             ),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -455,7 +481,12 @@ fun ListenTogetherDialog(
                                             .padding(10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = CyanNeon, modifier = Modifier.size(20.dp))
+                                        Icon(
+                                            Icons.Default.MusicNote,
+                                            contentDescription = null,
+                                            tint = CyanNeon,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
@@ -477,35 +508,59 @@ fun ListenTogetherDialog(
 
                                 Button(
                                     onClick = {
-                                        syncManager.startHosting(currentSong)
-                                        Toast.makeText(context, "Room created! Share your PIN.", Toast.LENGTH_SHORT).show()
+                                        cloudManager.startCloudHosting(currentSong = currentSong) { success, msg ->
+                                            if (success) {
+                                                Toast.makeText(context, "Room created! Share your OTP code.", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyanNeon),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(44.dp)
+                                        .height(46.dp)
                                 ) {
-                                    Icon(Icons.Default.Sensors, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Default.Public,
+                                        contentDescription = null,
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Create Room", color = Color.Black, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Create Room (Get OTP)",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
                                 }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Generates a 6-digit OTP. Works across different Wi-Fi and cities.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }
                 }
 
-                // -------------------------------------------------------------
-                // JOIN TAB
-                // -------------------------------------------------------------
+                // =============================================================
+                // TAB 1: JOIN ROOM
+                // =============================================================
                 if (selectedTab == 1) {
-                    if (sessionState.isConnectedToHost) {
+                    if (cloudState.isJoinedCloud) {
+                        // CURRENTLY JOINED VIA CLOUD
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                             ),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, Color(0xFF10B981).copy(alpha = 0.6f)),
+                            border = BorderStroke(1.2.dp, Color(0xFF10B981).copy(alpha = 0.7f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -531,6 +586,23 @@ fun ListenTogetherDialog(
                                     Text("CONNECTED", color = Color(0xFF10B981), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 }
 
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Text(
+                                    text = "ROOM OTP: ${cloudState.activeRoomPin}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = CyanNeon
+                                )
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "In Sync with Host (Worldwide Cloud)",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
                                 Spacer(modifier = Modifier.height(12.dp))
 
                                 Row(
@@ -541,18 +613,23 @@ fun ListenTogetherDialog(
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = CyanNeon, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = CyanNeon,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = sessionState.syncedSongTitle.ifEmpty { "Playing Music" },
+                                            text = cloudState.syncedTitle.ifEmpty { "Playing Music" },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = sessionState.syncedArtist.ifEmpty { "In Sync" },
+                                            text = cloudState.syncedArtist.ifEmpty { "Synchronized" },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -563,20 +640,21 @@ fun ListenTogetherDialog(
 
                                 Button(
                                     onClick = {
-                                        syncManager.leaveParty()
-                                        Toast.makeText(context, "Disconnected", Toast.LENGTH_SHORT).show()
+                                        cloudManager.leaveOrStopSession()
+                                        Toast.makeText(context, "Left Room", Toast.LENGTH_SHORT).show()
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth(0.65f)
+                                    modifier = Modifier.fillMaxWidth(0.7f)
                                 ) {
                                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Disconnect", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("Leave Room", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     } else {
+                        // JOIN VIA 6-DIGIT OTP
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -592,23 +670,30 @@ fun ListenTogetherDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "Enter 4-Digit Room PIN",
+                                    text = "Enter Room OTP",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
 
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Enter 6-digit code provided by the host",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
                                 Spacer(modifier = Modifier.height(12.dp))
 
                                 OutlinedTextField(
-                                    value = joinPinInput,
+                                    value = otpInput,
                                     onValueChange = { input ->
-                                        if (input.length <= 6) {
-                                            joinPinInput = input.filter { it.isDigit() || it == '.' }
+                                        if (input.length <= 8) {
+                                            otpInput = input.filter { it.isDigit() }
                                         }
                                     },
                                     placeholder = {
-                                        Text("PIN", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), fontSize = 14.sp)
+                                        Text("e.g. 581920", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), fontSize = 15.sp)
                                     },
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
@@ -616,7 +701,8 @@ fun ListenTogetherDialog(
                                         textAlign = TextAlign.Center,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 4.sp,
+                                        fontSize = 22.sp,
+                                        letterSpacing = 5.sp,
                                         color = CyanNeon
                                     ),
                                     keyboardOptions = KeyboardOptions(
@@ -630,30 +716,30 @@ fun ListenTogetherDialog(
                                         focusedContainerColor = MaterialTheme.colorScheme.background,
                                         unfocusedContainerColor = MaterialTheme.colorScheme.background
                                     ),
-                                    modifier = Modifier.fillMaxWidth(0.7f)
+                                    modifier = Modifier.fillMaxWidth(0.85f)
                                 )
 
                                 Spacer(modifier = Modifier.height(14.dp))
 
                                 Button(
                                     onClick = {
-                                        if (joinPinInput.trim().isNotEmpty()) {
+                                        if (otpInput.trim().length >= 4) {
                                             isConnecting = true
                                             focusManager.clearFocus()
-                                            syncManager.joinParty(joinPinInput.trim()) { success, msg ->
+                                            cloudManager.joinCloudParty(otpInput.trim()) { success, msg ->
                                                 isConnecting = false
                                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                             }
                                         } else {
-                                            Toast.makeText(context, "Enter a PIN", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Enter a valid 6-digit OTP", Toast.LENGTH_SHORT).show()
                                         }
                                     },
-                                    enabled = joinPinInput.trim().isNotEmpty() && !isConnecting,
+                                    enabled = otpInput.trim().length >= 4 && !isConnecting,
                                     colors = ButtonDefaults.buttonColors(containerColor = CyanNeon),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(44.dp)
+                                        .height(46.dp)
                                 ) {
                                     if (isConnecting) {
                                         CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -667,67 +753,124 @@ fun ListenTogetherDialog(
                                 }
                             }
                         }
+                    }
+                }
 
-                        // Nearby active rooms
-                        if (discoveredHosts.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(14.dp))
+                // =============================================================
+                // OFFLINE P2P BACKUP / FALLBACK SECTION
+                // =============================================================
+                Spacer(modifier = Modifier.height(14.dp))
 
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showOfflineMode = !showOfflineMode }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (showOfflineMode) Icons.Default.Wifi else Icons.Default.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (showOfflineMode) "Hide Offline Wi-Fi Mode" else "Offline Mode (Local Hotspot / No Internet)",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                AnimatedVisibility(visible = showOfflineMode) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = "Nearby Rooms",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "Local Wi-Fi / Hotspot Mode",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = CyanNeon,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Use this only when both phones are connected to the exact same Wi-Fi or Hotspot without active internet.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
 
-                            discoveredHosts.forEach { host: DiscoveredHost ->
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.3f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp)
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            if (localSessionState.isHosting) {
+                                Text(
+                                    text = "Local Host Active (PIN: ${localSessionState.roomPin})",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF10B981),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Button(
+                                    onClick = { localSyncManager.stopHosting() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Text("Stop Local Host", fontSize = 11.sp)
+                                }
+                            } else if (localSessionState.isConnectedToHost) {
+                                Text(
+                                    text = "Connected to Local Host",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF10B981),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Button(
+                                    onClick = { localSyncManager.leaveParty() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                ) {
+                                    Text("Leave Local Session", fontSize = 11.sp)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            localSyncManager.startHosting(currentSong)
+                                            Toast.makeText(context, "Local room created: ${localSessionState.roomPin}", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFF10B981))
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text("PIN: ${host.pin}", fontWeight = FontWeight.Bold, color = CyanNeon, fontSize = 13.sp)
-                                            }
-                                            Text(
-                                                text = host.songTitle.ifEmpty { "Host Room" },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        }
-                                        Button(
-                                            onClick = {
-                                                syncManager.joinParty(host.pin) { s, m ->
-                                                    Toast.makeText(context, m, Toast.LENGTH_SHORT).show()
+                                        Text("Host Local", fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (otpInput.isNotEmpty()) {
+                                                localSyncManager.joinParty(otpInput) { ok, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                 }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = CyanNeon),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Text("Join", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        }
+                                            } else {
+                                                Toast.makeText(context, "Enter PIN in input box above", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Join Local", fontSize = 11.sp)
                                     }
                                 }
                             }
