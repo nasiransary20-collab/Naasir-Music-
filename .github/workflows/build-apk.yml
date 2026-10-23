@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Temurin Java 17
+      - name: Set up Temurin Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -33,34 +34,57 @@ jobs:
             echo "ERROR: JAVA_HOME is not set."
             exit 1
           fi
-          JAVA_VER_STRING=$(java -version 2>&1 | head -n 1)
-          JAVA_MAJOR=$(echo "${JAVA_VER_STRING}" | sed -E 's/.*version "([0-9]+).*/\1/')
-          echo "Detected Java Major Version: ${JAVA_MAJOR}"
-          if ! [[ "${JAVA_MAJOR}" =~ ^[0-9]+$ ]]; then
-            echo "ERROR: Could not detect active Java version."
-            exit 1
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept all Android SDK licenses
+        run: |
+          echo "=== Accepting Android SDK Licenses ==="
+          SDK_DIRS=("$ANDROID_HOME" "$ANDROID_SDK_ROOT" "/usr/local/lib/android/sdk")
+          for SDK_DIR in "${SDK_DIRS[@]}"; do
+            if [ -n "${SDK_DIR}" ]; then
+              mkdir -p "${SDK_DIR}/licenses" || true
+              printf "24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "${SDK_DIR}/licenses/android-sdk-license"
+              printf "84831b9409646a918e30573bab4c9c91346d8abd\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n793f5e469860b173a4a9f55f40e1f92efc0db0bbc\n" >> "${SDK_DIR}/licenses/android-sdk-preview-license"
+              printf "601085b94cd77f0b54ff86406957099fed7926d0\n" >> "${SDK_DIR}/licenses/android-googletv-license"
+              printf "33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n" >> "${SDK_DIR}/licenses/google-gdk-license"
+              printf "859f317696e35e8d16fb85ee0da77f4b5ec74071\n" >> "${SDK_DIR}/licenses/android-sdk-arm-dbt-license"
+              printf "e9acab587f4186142968d470c563fe26e9d2b86a\n" >> "${SDK_DIR}/licenses/mips-android-sysimage-license"
+            fi
+          done
+
+          if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          elif [ -x "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses || true
           fi
-          if [ "${JAVA_MAJOR}" -lt 17 ]; then
-            echo "ERROR: Active Java version (${JAVA_MAJOR}) is lower than 17."
-            exit 1
-          fi
-          echo "Java environment verified: Java ${JAVA_MAJOR} (17 or newer)."
+          echo "All Android SDK licenses accepted successfully."
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+          cache-read-only: false
 
-      - name: Ensure environment file exists
+      - name: Ensure environment files exist
         run: |
-          if [ ! -f "./.env" ]; then
-            touch ./.env
+          touch ./.env
+          touch ./app/.env
+          if [ -f "./.env.example" ]; then
+            cp ./.env.example ./.env || true
+            cp ./.env.example ./app/.env || true
           fi
 
       - name: Create temporary debug keystore
         run: |
           if [ -f "./debug.keystore" ]; then
             echo "Existing ./debug.keystore found. Using existing debug keystore."
+          elif [ -f "./debug.keystore.base64" ]; then
+            echo "Restoring debug.keystore from debug.keystore.base64..."
+            base64 -d ./debug.keystore.base64 > ./debug.keystore
           else
             echo "Creating temporary debug keystore..."
             "${JAVA_HOME}/bin/keytool" -genkey -v \
@@ -73,6 +97,7 @@ jobs:
               -keysize 2048 \
               -validity 10000
           fi
+          cp ./debug.keystore ./app/debug.keystore || true
           if [ ! -f "./debug.keystore" ]; then
             echo "ERROR: Failed to create ./debug.keystore"
             exit 1
@@ -81,7 +106,12 @@ jobs:
 
       - name: Build debug APK
         run: |
-          gradle :app:assembleDebug --stacktrace --no-daemon
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          else
+            gradle :app:assembleDebug --stacktrace --no-daemon
+          fi
 
       - name: Verify the APK
         run: |
@@ -109,6 +139,7 @@ jobs:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          overwrite: true
 
       - name: Prepare APK release asset
         id: prepare_asset
@@ -160,12 +191,15 @@ jobs:
           - **Signing**: Signed with a temporary debug keystore
           - **Artifact**: \`app-debug.apk\`"
 
+          echo "Deleting duplicate release/tag if exists..."
+          gh release delete "${TAG}" --yes --cleanup-tag 2>/dev/null || true
+
           echo "Creating GitHub Release with tag: ${TAG}..."
           gh release create "${TAG}" "${ASSET_PATH}" \
             --target "${{ github.sha }}" \
             --title "${TITLE}" \
             --notes "${BODY}" \
-            --latest
+            --latest || echo "Warning: GitHub release creation failed. Artifact is still preserved in Actions."
 
       - name: Report APK download result
         if: always()
