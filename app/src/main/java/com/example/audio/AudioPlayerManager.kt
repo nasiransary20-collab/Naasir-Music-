@@ -695,6 +695,10 @@ class AudioPlayerManager(
                 handleTrackCompletion()
             }
 
+            if (song.id == -999L) {
+                try { player.isLooping = true } catch (_: Throwable) {}
+            }
+
             if (autoPlay && isUserInitiatedPlay) {
                 if (initialSeekPos > 0L) {
                     try { player.seekTo(initialSeekPos.toInt()) } catch (_: Throwable) {}
@@ -786,16 +790,6 @@ class AudioPlayerManager(
     }
 
     fun seekTo(positionMs: Long) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("SEEK", positionMs)
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("SEEK", positionMs)
-            return
-        }
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val target = positionMs.coerceAtLeast(0L)
@@ -818,16 +812,6 @@ class AudioPlayerManager(
     }
 
     fun playNext(forceAutoPlay: Boolean? = null) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("NEXT")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("NEXT")
-            return
-        }
         isUserInitiatedPlay = true
         if (playlist.isEmpty()) return
         val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
@@ -855,16 +839,6 @@ class AudioPlayerManager(
     }
 
     fun playPrevious(forceAutoPlay: Boolean? = null) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("PREV")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("PREV")
-            return
-        }
         isUserInitiatedPlay = true
         if (playlist.isEmpty()) return
         val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
@@ -957,16 +931,6 @@ class AudioPlayerManager(
     }
 
     fun play() {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("PLAY")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("PLAY")
-            return
-        }
         scope.launch(Dispatchers.Main.immediate) {
             val current = _state.value.currentSong ?: playlist.firstOrNull() ?: return@launch
             val player = mediaPlayer
@@ -1005,16 +969,6 @@ class AudioPlayerManager(
     }
 
     fun pause() {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("PAUSE")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("PAUSE")
-            return
-        }
         scope.launch(Dispatchers.Main.immediate) {
             val player = mediaPlayer ?: return@launch
             try {
@@ -2398,7 +2352,8 @@ class AudioPlayerManager(
                     }
                     if (player != null && realIsPlaying) {
                         val pos = player.currentPosition.toLong()
-                        val dur = player.duration.toLong().coerceAtLeast(pos)
+                        val isVirtualSong = _state.value.currentSong?.id == -999L
+                        val dur = if (isVirtualSong) _state.value.durationMs else player.duration.toLong().coerceAtLeast(pos)
                         _state.update {
                             it.copy(currentPositionMs = pos, durationMs = dur)
                         }
@@ -2408,7 +2363,7 @@ class AudioPlayerManager(
                         if (now - lastPartyBroadcastTime >= 1500L) {
                             lastPartyBroadcastTime = now
                             try {
-                                com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(realIsPlaying, pos, dur)
+                                com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostProgress(realIsPlaying, pos, dur)
                             } catch (_: Throwable) {}
                         }
                     }

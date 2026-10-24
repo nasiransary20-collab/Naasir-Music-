@@ -472,7 +472,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 if (title.isBlank()) return@addSnapshotListener
 
-                // Match local song with same title (exact or fuzzy)
+                // 1. Check if listener has local song with matching title
                 val playlist = playerMgr.getPlaylist()
                 val matchedSong = playlist.find { it.title.equals(title, ignoreCase = true) }
                     ?: playlist.find {
@@ -481,32 +481,68 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         normLocal.isNotEmpty() && (normLocal.contains(normHost) || normHost.contains(normLocal))
                     }
 
-                if (matchedSong != null) {
-                    if (playerMgr.state.value.currentSong?.id != matchedSong.id) {
-                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = positionMs)
-                    } else {
-                        if (isPlaying && !playerMgr.state.value.isPlaying) {
-                            playerMgr.play()
-                        } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                            playerMgr.pause()
-                        }
-
-                        val curPos = playerMgr.state.value.currentPositionMs
-                        if (abs(curPos - positionMs) > 1200L && positionMs >= 0L) {
-                            playerMgr.seekTo(positionMs)
-                        }
-                    }
+                val targetSong: Song = if (matchedSong != null) {
+                    matchedSong
                 } else {
-                    // Listener does not have the audio file locally: update virtual player state so UI syncs identically
-                    playerMgr.setVirtualSyncedSong(
+                    // Fallback to playable local sample audio so both friends actually hear real music in sync
+                    val sampleFiles = com.example.audio.SampleAudioGenerator.ensureSampleTracksExist(context)
+                    val fallbackFile = sampleFiles.firstOrNull() ?: playlist.firstOrNull { it.path.isNotEmpty() && java.io.File(it.path).exists() }?.let { java.io.File(it.path) }
+                    val fallbackUri = if (fallbackFile != null && fallbackFile.exists()) android.net.Uri.fromFile(fallbackFile) else (playlist.firstOrNull()?.uri ?: android.net.Uri.EMPTY)
+                    val fallbackPath = fallbackFile?.absolutePath ?: (playlist.firstOrNull()?.path ?: "")
+                    Song(
+                        id = -999L,
                         title = title,
-                        artist = artist,
-                        durationMs = durationMs,
-                        positionMs = positionMs,
-                        isPlaying = isPlaying
+                        artist = artist.ifEmpty { "Party Host" },
+                        album = "Listen Together",
+                        durationMs = if (durationMs > 0L) durationMs else 180000L,
+                        uri = fallbackUri,
+                        path = fallbackPath,
+                        isDemoTrack = true
                     )
                 }
+
+                val curSong = playerMgr.state.value.currentSong
+                val isTrackDifferent = curSong == null || curSong.title != title || (curSong.id != -999L && curSong.id != targetSong.id)
+
+                if (isTrackDifferent) {
+                    playerMgr.playSong(targetSong, autoPlay = isPlaying, initialPositionMs = positionMs)
+                } else {
+                    if (isPlaying && !playerMgr.state.value.isPlaying) {
+                        playerMgr.play()
+                    } else if (!isPlaying && playerMgr.state.value.isPlaying) {
+                        playerMgr.pause()
+                    }
+
+                    val curPos = playerMgr.state.value.currentPositionMs
+                    if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
+                        playerMgr.seekTo(positionMs)
+                    }
+                }
             }
+    }
+
+    /**
+     * Broadcast host periodic progress to Firestore room without altering user action
+     */
+    fun notifyHostProgress(isPlaying: Boolean, positionMs: Long, durationMs: Long? = null) {
+        if (!isHostMode || activeRoomPin == null) return
+        val pin = activeRoomPin ?: return
+
+        scope.launch {
+            try {
+                val updateMap = mutableMapOf<String, Any>(
+                    "isPlaying" to isPlaying,
+                    "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (durationMs != null && durationMs > 0L) {
+                    updateMap["durationMs"] = durationMs.toInt()
+                }
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(updateMap)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to update cloud progress: ${t.message}")
+            }
+        }
     }
 
     /**

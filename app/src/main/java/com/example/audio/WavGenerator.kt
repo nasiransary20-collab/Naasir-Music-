@@ -32,7 +32,7 @@ object SampleAudioGenerator {
             title = "Naasir 8D Spatial Anthem",
             artist = "Naasir Studio",
             album = "Spatial Horizons",
-            durationSeconds = 2,
+            durationSeconds = 60,
             melodyType = 1
         ),
         SampleTrackDef(
@@ -40,7 +40,7 @@ object SampleAudioGenerator {
             title = "Midnight Cyber Resonance",
             artist = "Acoustic Lab",
             album = "Surround Odyssey",
-            durationSeconds = 2,
+            durationSeconds = 60,
             melodyType = 2
         ),
         SampleTrackDef(
@@ -48,7 +48,7 @@ object SampleAudioGenerator {
             title = "Lo-Fi Spatial Breeze",
             artist = "Chill Horizon",
             album = "Binaural Dreams",
-            durationSeconds = 2,
+            durationSeconds = 60,
             melodyType = 3
         )
     )

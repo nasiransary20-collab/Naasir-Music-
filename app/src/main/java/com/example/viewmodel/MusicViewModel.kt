@@ -1191,31 +1191,73 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePlayPause() {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            val isPlaying = cloudSync.cloudState.value.isHostPlaying || playerManager.state.value.isPlaying
+            cloudSync.sendPartyAction(if (isPlaying) "PAUSE" else "PLAY")
+            return
+        }
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
+        if (localSync.sessionState.value.isConnectedToHost) {
+            val isPlaying = localSync.sessionState.value.isHostPlaying || playerManager.state.value.isPlaying
+            localSync.sendClientAction(if (isPlaying) "PAUSE" else "PLAY")
+            return
+        }
         playerManager.togglePlayPause()
     }
 
     fun seekTo(positionMs: Long) {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            cloudSync.sendPartyAction("SEEK", positionMs)
+            return
+        }
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
+        if (localSync.sessionState.value.isConnectedToHost) {
+            localSync.sendClientAction("SEEK", positionMs)
+            return
+        }
         playerManager.seekTo(positionMs)
     }
 
     fun skipBackward10() {
         val current = playerManager.state.value.currentPositionMs
         val target = (current - 10000L).coerceAtLeast(0L)
-        playerManager.seekTo(target)
+        seekTo(target)
     }
 
     fun skipForward10() {
         val current = playerManager.state.value.currentPositionMs
         val duration = playerManager.state.value.durationMs
         val target = if (duration > 0) (current + 10000L).coerceAtMost(duration) else current + 10000L
-        playerManager.seekTo(target)
+        seekTo(target)
     }
 
     fun playNext() {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            cloudSync.sendPartyAction("NEXT")
+            return
+        }
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
+        if (localSync.sessionState.value.isConnectedToHost) {
+            localSync.sendClientAction("NEXT")
+            return
+        }
         playerManager.playNext()
     }
 
     fun playPrevious() {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            cloudSync.sendPartyAction("PREV")
+            return
+        }
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
+        if (localSync.sessionState.value.isConnectedToHost) {
+            localSync.sendClientAction("PREV")
+            return
+        }
         playerManager.playPrevious()
     }
 
