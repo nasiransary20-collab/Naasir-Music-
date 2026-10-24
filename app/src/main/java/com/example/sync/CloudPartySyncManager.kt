@@ -173,6 +173,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     private var activeRoomPin: String? = null
     @Volatile
     private var isHostMode: Boolean = false
+    @Volatile
+    private var lastHandledActionTimestamp: Long = 0L
 
     init {
         try {
@@ -221,6 +223,9 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         val isPlaying = playerMgr.state.value.isPlaying
         val positionMs = playerMgr.state.value.currentPositionMs
 
+        val now = System.currentTimeMillis()
+        lastHandledActionTimestamp = now
+
         val roomData = hashMapOf(
             "roomPin" to generatedPin,
             "hostUid" to hostUid,
@@ -230,6 +235,10 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             "durationMs" to (currentSong?.durationMs ?: 0L).toInt(),
             "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
             "isPlaying" to isPlaying,
+            "action" to "INIT",
+            "actionSender" to hostUid,
+            "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
+            "actionTimestamp" to now,
             "activeListeners" to 1,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -280,7 +289,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     onComplete?.invoke(true, generatedPin)
                 }
 
-                // Listen for guest listener count updates
+                // Listen for guest listener count updates and live actions
                 attachHostListener(generatedPin)
                 Log.i(TAG, "Created Cloud Room $generatedPin on Firestore")
             } catch (t: Throwable) {
@@ -306,6 +315,36 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 if (snapshot != null && snapshot.exists()) {
                     val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
                     _cloudState.update { it.copy(activeListeners = listeners.coerceAtLeast(1)) }
+
+                    val action = snapshot.getString("action")
+                    val actionSender = snapshot.getString("actionSender")
+                    val actionTimestamp = snapshot.getLong("actionTimestamp") ?: 0L
+                    val actionPos = snapshot.getLong("actionPositionMs") ?: 0L
+                    val myUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
+
+                    if (!action.isNullOrEmpty() && actionSender != myUid && actionTimestamp > lastHandledActionTimestamp) {
+                        lastHandledActionTimestamp = actionTimestamp
+                        val playerMgr = AudioPlayerManager.getInstance(context)
+                        scope.launch(Dispatchers.Main) {
+                            when (action) {
+                                "NEXT" -> playerMgr.playNext(forceAutoPlay = true)
+                                "PREV" -> playerMgr.playPrevious(forceAutoPlay = true)
+                                "PLAY" -> playerMgr.play()
+                                "PAUSE" -> playerMgr.pause()
+                                "TOGGLE_PLAY_PAUSE" -> playerMgr.togglePlayPause()
+                                "SEEK" -> playerMgr.seekTo(actionPos)
+                                "SELECT_SONG" -> {
+                                    val reqTitle = snapshot.getString("actionSongTitle") ?: ""
+                                    if (reqTitle.isNotEmpty()) {
+                                        val found = playerMgr.getPlaylist().find { it.title.equals(reqTitle, ignoreCase = true) }
+                                        if (found != null) {
+                                            playerMgr.playSong(found, autoPlay = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
     }
@@ -444,10 +483,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 if (matchedSong != null) {
                     if (playerMgr.state.value.currentSong?.id != matchedSong.id) {
-                        playerMgr.playSong(matchedSong, autoPlay = isPlaying)
-                        if (positionMs > 0L) {
-                            playerMgr.seekTo(positionMs)
-                        }
+                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = positionMs)
                     } else {
                         if (isPlaying && !playerMgr.state.value.isPlaying) {
                             playerMgr.play()
@@ -479,12 +515,17 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     fun notifyHostPlaybackChanged(isPlaying: Boolean, positionMs: Long, durationMs: Long? = null) {
         if (!isHostMode || activeRoomPin == null) return
         val pin = activeRoomPin ?: return
+        val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
 
         scope.launch {
             try {
                 val updateMap = mutableMapOf<String, Any>(
                     "isPlaying" to isPlaying,
-                    "positionMs" to positionMs.toInt(),
+                    "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                    "action" to (if (isPlaying) "PLAY" else "PAUSE"),
+                    "actionSender" to senderUid,
+                    "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                    "actionTimestamp" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (durationMs != null && durationMs > 0L) {
@@ -497,9 +538,10 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         }
     }
 
-    fun notifyHostSongChanged(song: Song?) {
+    fun notifyHostSongChanged(song: Song?, isPlaying: Boolean = true, positionMs: Long = 0L) {
         if (!isHostMode || activeRoomPin == null || song == null) return
         val pin = activeRoomPin ?: return
+        val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
 
         scope.launch {
             try {
@@ -508,13 +550,51 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         "songTitle" to song.title,
                         "artist" to song.artist,
                         "durationMs" to song.durationMs.toInt(),
-                        "positionMs" to 0,
-                        "isPlaying" to true,
+                        "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                        "isPlaying" to isPlaying,
+                        "action" to "SONG_CHANGED",
+                        "actionSender" to senderUid,
+                        "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                        "actionTimestamp" to System.currentTimeMillis(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to update cloud song: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * Send party playback action across the cloud (from host or listener)
+     */
+    fun sendPartyAction(action: String, targetPositionMs: Long = 0L, songTitle: String? = null) {
+        val pin = activeRoomPin ?: return
+        val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
+
+        scope.launch {
+            try {
+                val updates = hashMapOf<String, Any>(
+                    "action" to action,
+                    "actionSender" to senderUid,
+                    "actionPositionMs" to targetPositionMs.coerceAtLeast(0L).toInt(),
+                    "actionTimestamp" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (songTitle != null) {
+                    updates["actionSongTitle"] = songTitle
+                }
+                if (action == "PLAY") {
+                    updates["isPlaying"] = true
+                } else if (action == "PAUSE") {
+                    updates["isPlaying"] = false
+                } else if (action == "SEEK") {
+                    updates["positionMs"] = targetPositionMs.coerceAtLeast(0L).toInt()
+                }
+                getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(updates)
+                Log.d(TAG, "Sent party action: $action to room $pin")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to send party action $action: ${t.message}")
             }
         }
     }

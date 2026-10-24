@@ -498,7 +498,18 @@ fun MainScreen(
                         }
                         },
                         bottomBar = {
-                            val activeSong = uiState.playerState.currentSong ?: uiState.songs.firstOrNull()
+                            val isPartyJoined = cloudState.isJoinedCloud && cloudState.syncedTitle.isNotEmpty()
+                            val partySong = if (isPartyJoined) {
+                                uiState.playerState.currentSong ?: com.example.model.Song(
+                                    id = -999L,
+                                    title = cloudState.syncedTitle,
+                                    artist = cloudState.syncedArtist.ifEmpty { "Party Host" },
+                                    album = "Listen Together",
+                                    durationMs = if (cloudState.syncedDurationMs > 0L) cloudState.syncedDurationMs else 180000L,
+                                    uri = android.net.Uri.EMPTY
+                                )
+                            } else null
+                            val activeSong = uiState.playerState.currentSong ?: partySong ?: uiState.songs.firstOrNull()
                             val shouldShowMiniPlayer = activeSong != null && uiState.selectedTab != AppTab.NOW_PLAYING
 
                             if (shouldShowMiniPlayer || showBottomBar) {
@@ -510,11 +521,24 @@ fun MainScreen(
                                     // Mini Player with Next/Prev/Play and Touchable Progress Bar
                                     // Stably docked at the bottom without flickering or scroll-jumping
                                     if (shouldShowMiniPlayer && activeSong != null) {
+                                        val effectiveMiniPlaying = if (isPartyJoined && activeSong.id == -999L) {
+                                            uiState.playerState.isPlaying || cloudState.isHostPlaying
+                                        } else {
+                                            uiState.playerState.isPlaying
+                                        }
+                                        val effectiveMiniDuration = if (isPartyJoined && activeSong.id == -999L && cloudState.syncedDurationMs > 0L) {
+                                            cloudState.syncedDurationMs
+                                        } else if (uiState.playerState.durationMs > 0) {
+                                            uiState.playerState.durationMs
+                                        } else {
+                                            activeSong.durationMs
+                                        }
+
                                         MiniPlayer(
                                                 currentSong = activeSong,
-                                                isPlaying = uiState.playerState.isPlaying,
+                                                isPlaying = effectiveMiniPlaying,
                                                 progressMs = uiState.playerState.currentPositionMs,
-                                                durationMs = if (uiState.playerState.durationMs > 0) uiState.playerState.durationMs else activeSong.durationMs,
+                                                durationMs = effectiveMiniDuration,
                                                 autoRotateActive = uiState.playerState.autoRotateEnabled,
                                                 onPlayPauseClick = { viewModel.togglePlayPause() },
                                                 onPreviousClick = { viewModel.playPrevious() },

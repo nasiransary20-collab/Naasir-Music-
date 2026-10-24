@@ -1149,6 +1149,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playSong(song: Song) {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            cloudSync.sendPartyAction("SELECT_SONG", 0L, song.title)
+            return
+        }
         playerManager.playSong(song)
     }
 
