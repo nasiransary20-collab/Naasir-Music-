@@ -226,10 +226,13 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         val now = System.currentTimeMillis()
         lastHandledActionTimestamp = now
 
+        val hostIp = ListenTogetherSyncManager.getInstance(context).getDeviceLocalIp()
         val roomData = hashMapOf(
             "roomPin" to generatedPin,
             "hostUid" to hostUid,
             "hostName" to hostName,
+            "hostIp" to hostIp,
+            "hostPort" to ListenTogetherSyncManager.DEFAULT_HTTP_PORT,
             "songTitle" to (currentSong?.title ?: "No Song"),
             "artist" to (currentSong?.artist ?: ""),
             "durationMs" to (currentSong?.durationMs ?: 0L).toInt(),
@@ -291,6 +294,9 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 // Listen for guest listener count updates and live actions
                 attachHostListener(generatedPin)
+                try {
+                    ListenTogetherSyncManager.getInstance(context).startHosting(currentSong ?: playerMgr.state.value.currentSong, generatedPin)
+                } catch (_: Throwable) {}
                 Log.i(TAG, "Created Cloud Room $generatedPin on Firestore")
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to create cloud party: ${t.message}", t)
@@ -359,6 +365,9 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             onComplete(false, "Please enter a valid 6-digit OTP code")
             return
         }
+
+        // Stop any previous playback on this phone immediately so no dual music plays
+        AudioPlayerManager.getInstance(context).stopPlayback()
 
         leaveOrStopSession()
         isHostMode = false
@@ -472,6 +481,9 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 if (title.isBlank()) return@addSnapshotListener
 
+                val hostIp = snapshot.getString("hostIp") ?: ""
+                val hostPort = snapshot.getLong("hostPort")?.toInt() ?: ListenTogetherSyncManager.DEFAULT_HTTP_PORT
+
                 // 1. Check if listener has local song with matching title
                 val playlist = playerMgr.getPlaylist()
                 val matchedSong = playlist.find { it.title.equals(title, ignoreCase = true) }
@@ -481,42 +493,64 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         normLocal.isNotEmpty() && (normLocal.contains(normHost) || normHost.contains(normLocal))
                     }
 
-                val targetSong: Song = if (matchedSong != null) {
-                    matchedSong
-                } else {
-                    // Fallback to playable local sample audio so both friends actually hear real music in sync
-                    val sampleFiles = com.example.audio.SampleAudioGenerator.ensureSampleTracksExist(context)
-                    val fallbackFile = sampleFiles.firstOrNull() ?: playlist.firstOrNull { it.path.isNotEmpty() && java.io.File(it.path).exists() }?.let { java.io.File(it.path) }
-                    val fallbackUri = if (fallbackFile != null && fallbackFile.exists()) android.net.Uri.fromFile(fallbackFile) else (playlist.firstOrNull()?.uri ?: android.net.Uri.EMPTY)
-                    val fallbackPath = fallbackFile?.absolutePath ?: (playlist.firstOrNull()?.path ?: "")
-                    Song(
-                        id = -999L,
-                        title = title,
+                if (matchedSong != null) {
+                    val curSong = playerMgr.state.value.currentSong
+                    val isTrackDifferent = curSong == null || curSong.id != matchedSong.id
+
+                    if (isTrackDifferent) {
+                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = positionMs)
+                    } else {
+                        if (isPlaying && !playerMgr.state.value.isPlaying) {
+                            playerMgr.play()
+                        } else if (!isPlaying && playerMgr.state.value.isPlaying) {
+                            playerMgr.pause()
+                        }
+
+                        val curPos = playerMgr.state.value.currentPositionMs
+                        if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
+                            playerMgr.seekTo(positionMs)
+                        }
+                    }
+                } else if (hostIp.isNotEmpty()) {
+                    // 2. Stream directly from host if on local Wi-Fi or Hotspot network
+                    val streamUrl = "http://$hostIp:$hostPort/audio"
+                    val streamedSong = Song(
+                        id = 999999L,
+                        title = title.ifEmpty { "Host Stream" },
                         artist = artist.ifEmpty { "Party Host" },
-                        album = "Listen Together",
-                        durationMs = if (durationMs > 0L) durationMs else 180000L,
-                        uri = fallbackUri,
-                        path = fallbackPath,
-                        isDemoTrack = true
+                        album = "Cloud Party",
+                        durationMs = durationMs,
+                        uri = android.net.Uri.parse(streamUrl),
+                        path = "",
+                        isDemoTrack = false
                     )
-                }
 
-                val curSong = playerMgr.state.value.currentSong
-                val isTrackDifferent = curSong == null || curSong.title != title || (curSong.id != -999L && curSong.id != targetSong.id)
+                    val curSong = playerMgr.state.value.currentSong
+                    val isTrackDifferent = curSong == null || curSong.id != 999999L || curSong.title != title
 
-                if (isTrackDifferent) {
-                    playerMgr.playSong(targetSong, autoPlay = isPlaying, initialPositionMs = positionMs)
+                    if (isTrackDifferent) {
+                        playerMgr.playSong(streamedSong, autoPlay = isPlaying, initialPositionMs = positionMs)
+                    } else {
+                        if (isPlaying && !playerMgr.state.value.isPlaying) {
+                            playerMgr.play()
+                        } else if (!isPlaying && playerMgr.state.value.isPlaying) {
+                            playerMgr.pause()
+                        }
+
+                        val curPos = playerMgr.state.value.currentPositionMs
+                        if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
+                            playerMgr.seekTo(positionMs)
+                        }
+                    }
                 } else {
-                    if (isPlaying && !playerMgr.state.value.isPlaying) {
-                        playerMgr.play()
-                    } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                        playerMgr.pause()
-                    }
-
-                    val curPos = playerMgr.state.value.currentPositionMs
-                    if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
-                        playerMgr.seekTo(positionMs)
-                    }
+                    // 3. Update synchronized virtual player (never plays an unrelated local song from friend's phone)
+                    playerMgr.setVirtualSyncedSong(
+                        title = title,
+                        artist = artist,
+                        durationMs = durationMs,
+                        positionMs = positionMs,
+                        isPlaying = isPlaying
+                    )
                 }
             }
     }
@@ -645,6 +679,11 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         isHostMode = false
 
         if (pin != null) {
+            if (wasHost) {
+                try {
+                    ListenTogetherSyncManager.getInstance(context).stopHosting()
+                } catch (_: Throwable) {}
+            }
             scope.launch {
                 try {
                     val docRef = getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)

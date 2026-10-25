@@ -397,6 +397,9 @@ class AudioPlayerManager(
     }
 
     fun stopPlayback() {
+        prepareJob?.cancel()
+        prepareJob = null
+        preparingSongId = null
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val p = mediaPlayer

@@ -1161,6 +1161,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * Prepares first or last-played song into view if currently unassigned or upgrading from demo track to real track.
      */
     fun ensureTrackLoaded(autoPlay: Boolean = false) {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isJoinedCloud || cloudSync.cloudState.value.isHostingCloud) return
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
+        if (localSync.sessionState.value.isConnectedToHost || localSync.sessionState.value.isHosting) return
+
         val songs = _allSongs.value
         if (songs.isEmpty()) return
         val lastSongId = prefsManager.loadLastPlayedSongId()

@@ -228,6 +228,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
      * Join an existing party using a 4-digit PIN or direct Host IP.
      */
     fun joinParty(pinOrIp: String, onComplete: (Boolean, String) -> Unit) {
+        AudioPlayerManager.getInstance(context).stopPlayback()
         scope.launch {
             val target = pinOrIp.trim()
             if (target.isEmpty()) {
