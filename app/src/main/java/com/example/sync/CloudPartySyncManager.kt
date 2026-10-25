@@ -242,6 +242,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             "actionSender" to hostUid,
             "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
             "actionTimestamp" to now,
+            "sentTimestamp" to now,
             "activeListeners" to 1,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -442,6 +443,16 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         }
     }
 
+    private fun isSameSubnet(ip1: String, ip2: String): Boolean {
+        if (ip1.isBlank() || ip2.isBlank() || ip1 == "127.0.0.1" || ip2 == "127.0.0.1") return false
+        val p1 = ip1.split(".")
+        val p2 = ip2.split(".")
+        if (p1.size == 4 && p2.size == 4) {
+            return p1[0] == p2[0] && p1[1] == p2[1] && p1[2] == p2[2]
+        }
+        return false
+    }
+
     private fun attachCloudListener(roomPin: String) {
         roomListenerRegistration?.remove()
         val firestore = getSafeFirestore() ?: return
@@ -468,12 +479,31 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val durationMs = snapshot.getLong("durationMs") ?: 0L
                 val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
 
+                val sentTimestamp = snapshot.getLong("sentTimestamp")
+                    ?: snapshot.getLong("actionTimestamp")
+                    ?: snapshot.getTimestamp("updatedAt")?.toDate()?.time
+                    ?: System.currentTimeMillis()
+
+                val now = System.currentTimeMillis()
+                // Transit latency compensation (how many ms elapsed while packet was in transit)
+                val transitLatency = if (sentTimestamp in (now - 5000L)..now) {
+                    (now - sentTimestamp).coerceIn(0L, 2000L)
+                } else {
+                    0L
+                }
+
+                val effectivePositionMs = if (isPlaying && positionMs > 0L) {
+                    (positionMs + transitLatency).coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+                } else {
+                    positionMs
+                }
+
                 _cloudState.update {
                     it.copy(
                         syncedTitle = title,
                         syncedArtist = artist,
                         syncedDurationMs = durationMs,
-                        syncedPositionMs = positionMs,
+                        syncedPositionMs = effectivePositionMs,
                         isHostPlaying = isPlaying,
                         activeListeners = listeners
                     )
@@ -498,7 +528,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     val isTrackDifferent = curSong == null || curSong.id != matchedSong.id
 
                     if (isTrackDifferent) {
-                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = positionMs)
+                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs)
                     } else {
                         if (isPlaying && !playerMgr.state.value.isPlaying) {
                             playerMgr.play()
@@ -507,50 +537,57 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         }
 
                         val curPos = playerMgr.state.value.currentPositionMs
-                        if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
-                            playerMgr.seekTo(positionMs)
-                        }
-                    }
-                } else if (hostIp.isNotEmpty()) {
-                    // 2. Stream directly from host if on local Wi-Fi or Hotspot network
-                    val streamUrl = "http://$hostIp:$hostPort/audio"
-                    val streamedSong = Song(
-                        id = 999999L,
-                        title = title.ifEmpty { "Host Stream" },
-                        artist = artist.ifEmpty { "Party Host" },
-                        album = "Cloud Party",
-                        durationMs = durationMs,
-                        uri = android.net.Uri.parse(streamUrl),
-                        path = "",
-                        isDemoTrack = false
-                    )
-
-                    val curSong = playerMgr.state.value.currentSong
-                    val isTrackDifferent = curSong == null || curSong.id != 999999L || curSong.title != title
-
-                    if (isTrackDifferent) {
-                        playerMgr.playSong(streamedSong, autoPlay = isPlaying, initialPositionMs = positionMs)
-                    } else {
-                        if (isPlaying && !playerMgr.state.value.isPlaying) {
-                            playerMgr.play()
-                        } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                            playerMgr.pause()
-                        }
-
-                        val curPos = playerMgr.state.value.currentPositionMs
-                        if (abs(curPos - positionMs) > 1500L && positionMs >= 0L) {
-                            playerMgr.seekTo(positionMs)
+                        val drift = abs(curPos - effectivePositionMs)
+                        if (drift > 200L && effectivePositionMs >= 0L) {
+                            playerMgr.seekTo(effectivePositionMs)
                         }
                     }
                 } else {
-                    // 3. Update synchronized virtual player (never plays an unrelated local song from friend's phone)
-                    playerMgr.setVirtualSyncedSong(
-                        title = title,
-                        artist = artist,
-                        durationMs = durationMs,
-                        positionMs = positionMs,
-                        isPlaying = isPlaying
-                    )
+                    val myLocalIp = ListenTogetherSyncManager.getInstance(context).getDeviceLocalIp()
+                    val sameSubnet = isSameSubnet(myLocalIp, hostIp)
+
+                    if (sameSubnet && hostIp.isNotEmpty()) {
+                        // 2. Stream directly from host if on local Wi-Fi or Hotspot network
+                        val streamUrl = "http://$hostIp:$hostPort/audio"
+                        val streamedSong = Song(
+                            id = 999999L,
+                            title = title.ifEmpty { "Host Stream" },
+                            artist = artist.ifEmpty { "Party Host" },
+                            album = "Cloud Party",
+                            durationMs = durationMs,
+                            uri = android.net.Uri.parse(streamUrl),
+                            path = "",
+                            isDemoTrack = false
+                        )
+
+                        val curSong = playerMgr.state.value.currentSong
+                        val isTrackDifferent = curSong == null || curSong.id != 999999L || curSong.title != title
+
+                        if (isTrackDifferent) {
+                            playerMgr.playSong(streamedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs)
+                        } else {
+                            if (isPlaying && !playerMgr.state.value.isPlaying) {
+                                playerMgr.play()
+                            } else if (!isPlaying && playerMgr.state.value.isPlaying) {
+                                playerMgr.pause()
+                            }
+
+                            val curPos = playerMgr.state.value.currentPositionMs
+                            val drift = abs(curPos - effectivePositionMs)
+                            if (drift > 200L && effectivePositionMs >= 0L) {
+                                playerMgr.seekTo(effectivePositionMs)
+                            }
+                        }
+                    } else {
+                        // 3. Update synchronized virtual player (never plays an unrelated local song from friend's phone)
+                        playerMgr.setVirtualSyncedSong(
+                            title = title,
+                            artist = artist,
+                            durationMs = durationMs,
+                            positionMs = effectivePositionMs,
+                            isPlaying = isPlaying
+                        )
+                    }
                 }
             }
     }
@@ -561,12 +598,14 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     fun notifyHostProgress(isPlaying: Boolean, positionMs: Long, durationMs: Long? = null) {
         if (!isHostMode || activeRoomPin == null) return
         val pin = activeRoomPin ?: return
+        val now = System.currentTimeMillis()
 
         scope.launch {
             try {
                 val updateMap = mutableMapOf<String, Any>(
                     "isPlaying" to isPlaying,
                     "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                    "sentTimestamp" to now,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (durationMs != null && durationMs > 0L) {
@@ -586,6 +625,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         if (!isHostMode || activeRoomPin == null) return
         val pin = activeRoomPin ?: return
         val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
 
         scope.launch {
             try {
@@ -595,7 +635,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     "action" to (if (isPlaying) "PLAY" else "PAUSE"),
                     "actionSender" to senderUid,
                     "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
-                    "actionTimestamp" to System.currentTimeMillis(),
+                    "actionTimestamp" to now,
+                    "sentTimestamp" to now,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (durationMs != null && durationMs > 0L) {
@@ -612,6 +653,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         if (!isHostMode || activeRoomPin == null || song == null) return
         val pin = activeRoomPin ?: return
         val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
 
         scope.launch {
             try {
@@ -625,7 +667,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         "action" to "SONG_CHANGED",
                         "actionSender" to senderUid,
                         "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
-                        "actionTimestamp" to System.currentTimeMillis(),
+                        "actionTimestamp" to now,
+                        "sentTimestamp" to now,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )

@@ -183,6 +183,28 @@ class AudioPlayerManager(
 
     fun getPlaylist(): List<Song> = playlist
 
+    fun isPartyGuest(): Boolean {
+        return try {
+            val cloud = com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value
+            val local = com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value
+            cloud.isJoinedCloud || local.isConnectedToHost
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isPartyHost(): Boolean {
+        return try {
+            val cloud = com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value
+            val local = com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value
+            cloud.isHostingCloud || local.isHosting
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isInActiveParty(): Boolean = isPartyGuest() || isPartyHost()
+
     companion object {
         @Volatile
         var instance: AudioPlayerManager? = null
@@ -546,7 +568,7 @@ class AudioPlayerManager(
                         scope.launch(Dispatchers.Main.immediate) {
                             _state.update { it.copy(isPlaying = false) }
                             try { mp.reset() } catch (_: Throwable) {}
-                            if (fileMissing && curSong != null) {
+                            if (fileMissing && curSong != null && !isPartyGuest()) {
                                 playlist = playlist.filter { it.id != curSong.id }
                                 updateShuffleList()
                                 if (playlist.isNotEmpty() && isUserInitiatedPlay) {
@@ -583,24 +605,28 @@ class AudioPlayerManager(
                     SampleAudioGenerator.ensureSampleTracksExist(context)
                 }
                 if (song.path.isNotEmpty() && !song.isDemoTrack && !java.io.File(song.path).exists()) {
-                    Log.w(TAG, "Device file does not exist: ${song.path}, skipping to next track")
+                    Log.w(TAG, "Device file does not exist: ${song.path}")
                     isSwitchingTrack = false
                     try { player.release() } catch (_: Throwable) {}
-                    playlist = playlist.filter { it.id != song.id }
-                    updateShuffleList()
-                    if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
-                        scope.launch(Dispatchers.Main.immediate) {
-                            playNext(forceAutoPlay = true)
+                    if (!isPartyGuest()) {
+                        playlist = playlist.filter { it.id != song.id }
+                        updateShuffleList()
+                        if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                            scope.launch(Dispatchers.Main.immediate) {
+                                playNext(forceAutoPlay = true)
+                            }
+                        } else {
+                            _state.update {
+                                it.copy(
+                                    currentSong = playlist.firstOrNull(),
+                                    isPlaying = false,
+                                    durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                    currentPositionMs = 0L
+                                )
+                            }
                         }
                     } else {
-                        _state.update {
-                            it.copy(
-                                currentSong = playlist.firstOrNull(),
-                                isPlaying = false,
-                                durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
-                                currentPositionMs = 0L
-                            )
-                        }
+                        _state.update { it.copy(isPlaying = false) }
                     }
                     return@withContext
                 }
@@ -614,21 +640,25 @@ class AudioPlayerManager(
                             Log.w(TAG, "File does not exist: $filePath, skipping MediaPlayer data source")
                             isSwitchingTrack = false
                             try { player.release() } catch (_: Throwable) {}
-                            playlist = playlist.filter { it.id != song.id }
-                            updateShuffleList()
-                            if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
-                                scope.launch(Dispatchers.Main.immediate) {
-                                    playNext(forceAutoPlay = true)
+                            if (!isPartyGuest()) {
+                                playlist = playlist.filter { it.id != song.id }
+                                updateShuffleList()
+                                if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                                    scope.launch(Dispatchers.Main.immediate) {
+                                        playNext(forceAutoPlay = true)
+                                    }
+                                } else {
+                                    _state.update {
+                                        it.copy(
+                                            currentSong = playlist.firstOrNull(),
+                                            isPlaying = false,
+                                            durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                            currentPositionMs = 0L
+                                        )
+                                    }
                                 }
                             } else {
-                                _state.update {
-                                    it.copy(
-                                        currentSong = playlist.firstOrNull(),
-                                        isPlaying = false,
-                                        durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
-                                        currentPositionMs = 0L
-                                    )
-                                }
+                                _state.update { it.copy(isPlaying = false) }
                             }
                             return@withContext
                         }
@@ -651,21 +681,26 @@ class AudioPlayerManager(
                 Log.w(TAG, "MediaPlayer setDataSource/prepare error: ${t.message}")
                 isSwitchingTrack = false
                 try { player.release() } catch (_: Throwable) {}
-                playlist = playlist.filter { it.id != song.id }
-                updateShuffleList()
-                if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        playNext(forceAutoPlay = true)
+                if (!isPartyGuest()) {
+                    playlist = playlist.filter { it.id != song.id }
+                    updateShuffleList()
+                    if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                        scope.launch(Dispatchers.Main.immediate) {
+                            playNext(forceAutoPlay = true)
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(
+                                currentSong = playlist.firstOrNull(),
+                                isPlaying = false,
+                                durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                currentPositionMs = 0L
+                            )
+                        }
                     }
                 } else {
-                    _state.update {
-                        it.copy(
-                            currentSong = playlist.firstOrNull(),
-                            isPlaying = false,
-                            durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
-                            currentPositionMs = 0L
-                        )
-                    }
+                    Log.w(TAG, "Party guest prepare error suppressed from falling back to local songs")
+                    _state.update { it.copy(isPlaying = false) }
                 }
                 return@withContext
             }
@@ -815,6 +850,18 @@ class AudioPlayerManager(
     }
 
     fun playNext(forceAutoPlay: Boolean? = null) {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            cloudSync.sendPartyAction("NEXT")
+            return
+        }
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
+        if (localSync.sessionState.value.isConnectedToHost) {
+            localSync.sendClientAction("NEXT")
+            return
+        }
+        if (isPartyGuest()) return
+
         isUserInitiatedPlay = true
         if (playlist.isEmpty()) return
         val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
@@ -842,6 +889,18 @@ class AudioPlayerManager(
     }
 
     fun playPrevious(forceAutoPlay: Boolean? = null) {
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
+        if (cloudSync.cloudState.value.isJoinedCloud) {
+            cloudSync.sendPartyAction("PREV")
+            return
+        }
+        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
+        if (localSync.sessionState.value.isConnectedToHost) {
+            localSync.sendClientAction("PREV")
+            return
+        }
+        if (isPartyGuest()) return
+
         isUserInitiatedPlay = true
         if (playlist.isEmpty()) return
         val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
@@ -1191,6 +1250,11 @@ class AudioPlayerManager(
         rewindJob?.cancel()
         rewindJob = null
         _state.update { it.copy(isFastForwarding = false, isRewinding = false) }
+        if (isPartyGuest()) {
+            Log.d(TAG, "Track completed on party guest - pausing and waiting for host sync")
+            _state.update { it.copy(isPlaying = false) }
+            return
+        }
         when (_state.value.repeatMode) {
             RepeatMode.ONE -> {
                 seekTo(0L)
@@ -2361,9 +2425,9 @@ class AudioPlayerManager(
                             it.copy(currentPositionMs = pos, durationMs = dur)
                         }
 
-                        // Broadcast periodic playback progress to Listen Together party (every 1.5 seconds)
+                        // Broadcast periodic playback progress to Listen Together party (every 800ms for tight sync)
                         val now = System.currentTimeMillis()
-                        if (now - lastPartyBroadcastTime >= 1500L) {
+                        if (now - lastPartyBroadcastTime >= 800L) {
                             lastPartyBroadcastTime = now
                             try {
                                 com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostProgress(realIsPlaying, pos, dur)
@@ -2417,7 +2481,7 @@ class AudioPlayerManager(
             }
         } else {
             val curPos = _state.value.currentPositionMs
-            val shouldAdjustPos = !isPlaying || abs(curPos - safePos) > 1500L
+            val shouldAdjustPos = !isPlaying || abs(curPos - safePos) > 200L
             _state.update {
                 it.copy(
                     currentSong = virtualSong,
