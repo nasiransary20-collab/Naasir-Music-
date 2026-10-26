@@ -442,6 +442,18 @@ class AudioPlayerManager(
         }
     }
 
+    fun clearLoadedSongForParty() {
+        stopPlayback()
+        _state.update {
+            it.copy(
+                currentSong = null,
+                isPlaying = false,
+                durationMs = 0L,
+                currentPositionMs = 0L
+            )
+        }
+    }
+
     fun updateCurrentSongAlbumArt(artUriString: String) {
         val cur = _state.value.currentSong ?: return
         val updated = cur.copy(customAlbumArtUri = artUriString)
@@ -474,6 +486,7 @@ class AudioPlayerManager(
     private var preparingSongId: Long? = null
 
     fun loadSongSilently(song: Song, initialPositionMs: Long = 0L) {
+        if (isPartyGuest()) return
         if (_state.value.currentSong?.id == song.id || preparingSongId == song.id) {
             return
         }
@@ -494,6 +507,17 @@ class AudioPlayerManager(
     }
 
     fun playSong(song: Song, autoPlay: Boolean = true, initialPositionMs: Long = 0L) {
+        if (isPartyGuest()) {
+            val cloudTitle = try { com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value.syncedTitle } catch (_: Throwable) { "" }
+            val localTitle = try { com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value.syncedSongTitle } catch (_: Throwable) { "" }
+            val partyTitle = cloudTitle.ifEmpty { localTitle }
+            val isPartyTrack = song.id == 999999L || song.id == -999L ||
+                    (partyTitle.isNotEmpty() && song.title.equals(partyTitle, ignoreCase = true))
+            if (!isPartyTrack) {
+                Log.w(TAG, "Blocked playback of local song '${song.title}' while connected as party guest!")
+                return
+            }
+        }
         isUserInitiatedPlay = true
         preparingSongId = song.id
         prepareJob?.cancel()
@@ -771,7 +795,6 @@ class AudioPlayerManager(
                     com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
                     com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, initialSeekPos.coerceAtLeast(0L))
                     com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = true, positionMs = initialSeekPos.coerceAtLeast(0L))
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, initialSeekPos.coerceAtLeast(0L), dur)
                 } catch (_: Throwable) {}
             } else {
                 // HARD LOCK IDLE STATE
@@ -798,7 +821,6 @@ class AudioPlayerManager(
                 notifyServiceState(song = song, isPlaying = false, pos = targetPos.toLong(), dur = dur)
                 try {
                     com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = false, positionMs = targetPos.toLong())
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, targetPos.toLong(), dur)
                 } catch (_: Throwable) {}
             }
             isSwitchingTrack = false
@@ -993,6 +1015,25 @@ class AudioPlayerManager(
     }
 
     fun play() {
+        if (isPartyGuest()) {
+            scope.launch(Dispatchers.Main.immediate) {
+                val player = mediaPlayer
+                if (player != null) {
+                    try {
+                        if (!player.isPlaying) player.start()
+                        _state.update { it.copy(isPlaying = true) }
+                        startProgressTracker()
+                        notifyServiceState(isPlaying = true)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Party guest play error: ${t.message}")
+                    }
+                } else if (_state.value.currentSong?.id == -999L) {
+                    _state.update { it.copy(isPlaying = true) }
+                    startVirtualProgressTracker()
+                }
+            }
+            return
+        }
         scope.launch(Dispatchers.Main.immediate) {
             val current = _state.value.currentSong ?: playlist.firstOrNull() ?: return@launch
             val player = mediaPlayer

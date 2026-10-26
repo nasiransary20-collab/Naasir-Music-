@@ -367,18 +367,29 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             return
         }
 
-        // Stop any previous playback on this phone immediately so no dual music plays
-        AudioPlayerManager.getInstance(context).stopPlayback()
+        // Stop any previous playback and clear any loaded song immediately so no local music can play
+        AudioPlayerManager.getInstance(context).clearLoadedSongForParty()
 
         leaveOrStopSession()
         isHostMode = false
         activeRoomPin = cleanPin
+
+        // Activate party state immediately so the app enters party mode before network delay
+        _cloudState.update {
+            it.copy(
+                isJoinedCloud = true,
+                isHostingCloud = false,
+                activeRoomPin = cleanPin,
+                statusMessage = "Connecting to room $cleanPin..."
+            )
+        }
 
         scope.launch {
             try {
                 val firestore = getSafeFirestore()
                 if (firestore == null) {
                     withContext(Dispatchers.Main) {
+                        leaveOrStopSession()
                         onComplete(false, "Cloud connection failed. Please check internet connection.")
                     }
                     return@launch
@@ -390,6 +401,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 if (snapshot == null) {
                     withContext(Dispatchers.Main) {
+                        leaveOrStopSession()
                         onComplete(false, "Connection timed out. Please check your internet.")
                     }
                     return@launch
@@ -397,6 +409,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 if (!snapshot.exists()) {
                     withContext(Dispatchers.Main) {
+                        leaveOrStopSession()
                         onComplete(false, "Room $cleanPin not found. Check the OTP code.")
                     }
                     return@launch
@@ -482,14 +495,21 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val sentTimestamp = snapshot.getLong("sentTimestamp")
                     ?: snapshot.getLong("actionTimestamp")
                     ?: snapshot.getTimestamp("updatedAt")?.toDate()?.time
-                    ?: System.currentTimeMillis()
+                    ?: 0L
 
                 val now = System.currentTimeMillis()
-                // Transit latency compensation (how many ms elapsed while packet was in transit)
-                val transitLatency = if (sentTimestamp in (now - 5000L)..now) {
-                    (now - sentTimestamp).coerceIn(0L, 2000L)
+                // Robust transit latency compensation:
+                val transitLatency = if (sentTimestamp > 0L) {
+                    val rawTransit = now - sentTimestamp
+                    if (rawTransit in 50L..2500L) {
+                        rawTransit
+                    } else {
+                        // Clock skew fallback: when host clock is ahead (rawTransit < 50ms) or behind (> 2500ms),
+                        // use typical network packet transit time (~180ms)
+                        180L
+                    }
                 } else {
-                    0L
+                    180L
                 }
 
                 val effectivePositionMs = if (isPlaying && positionMs > 0L) {
@@ -514,13 +534,13 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val hostIp = snapshot.getString("hostIp") ?: ""
                 val hostPort = snapshot.getLong("hostPort")?.toInt() ?: ListenTogetherSyncManager.DEFAULT_HTTP_PORT
 
-                // 1. Check if listener has local song with matching title
+                // 1. Strict title matching: NEVER do loose substring matches that falsely match other personal tracks!
                 val playlist = playerMgr.getPlaylist()
-                val matchedSong = playlist.find { it.title.equals(title, ignoreCase = true) }
+                val matchedSong = playlist.find { it.title.trim().equals(title.trim(), ignoreCase = true) }
                     ?: playlist.find {
                         val normLocal = it.title.lowercase().replace(Regex("[^a-z0-9]"), "")
                         val normHost = title.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        normLocal.isNotEmpty() && (normLocal.contains(normHost) || normHost.contains(normLocal))
+                        normLocal.length >= 4 && normLocal == normHost
                     }
 
                 if (matchedSong != null) {
@@ -538,7 +558,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                         val curPos = playerMgr.state.value.currentPositionMs
                         val drift = abs(curPos - effectivePositionMs)
-                        if (drift > 200L && effectivePositionMs >= 0L) {
+                        if (drift > 300L && effectivePositionMs >= 0L) {
                             playerMgr.seekTo(effectivePositionMs)
                         }
                     }
@@ -574,7 +594,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                             val curPos = playerMgr.state.value.currentPositionMs
                             val drift = abs(curPos - effectivePositionMs)
-                            if (drift > 200L && effectivePositionMs >= 0L) {
+                            if (drift > 300L && effectivePositionMs >= 0L) {
                                 playerMgr.seekTo(effectivePositionMs)
                             }
                         }
@@ -592,21 +612,25 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             }
     }
 
+    @Volatile
+    private var isProgressUpdateInProgress = false
+
     /**
      * Broadcast host periodic progress to Firestore room without altering user action
      */
     fun notifyHostProgress(isPlaying: Boolean, positionMs: Long, durationMs: Long? = null) {
         if (!isHostMode || activeRoomPin == null) return
         val pin = activeRoomPin ?: return
+        if (isProgressUpdateInProgress) return
         val now = System.currentTimeMillis()
 
         scope.launch {
             try {
+                isProgressUpdateInProgress = true
                 val updateMap = mutableMapOf<String, Any>(
                     "isPlaying" to isPlaying,
                     "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
-                    "sentTimestamp" to now,
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "sentTimestamp" to now
                 )
                 if (durationMs != null && durationMs > 0L) {
                     updateMap["durationMs"] = durationMs.toInt()
@@ -614,6 +638,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 getSafeFirestore()?.collection(COLLECTION_ROOMS)?.document(pin)?.update(updateMap)
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to update cloud progress: ${t.message}")
+            } finally {
+                isProgressUpdateInProgress = false
             }
         }
     }
@@ -636,8 +662,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     "actionSender" to senderUid,
                     "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
                     "actionTimestamp" to now,
-                    "sentTimestamp" to now,
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "sentTimestamp" to now
                 )
                 if (durationMs != null && durationMs > 0L) {
                     updateMap["durationMs"] = durationMs.toInt()
@@ -668,8 +693,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         "actionSender" to senderUid,
                         "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
                         "actionTimestamp" to now,
-                        "sentTimestamp" to now,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                        "sentTimestamp" to now
                     )
                 )
             } catch (t: Throwable) {
