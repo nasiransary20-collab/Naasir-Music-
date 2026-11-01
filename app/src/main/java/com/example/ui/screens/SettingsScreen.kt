@@ -114,6 +114,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.audio.PlayerState
+import com.example.model.AppNaturalTheme
 import com.example.model.AppThemePreset
 import com.example.model.CustomThemeSettings
 import com.example.model.EdgeLightingSettings
@@ -184,6 +185,7 @@ enum class SettingsSubCategory(
 }
 
 private enum class LookHierarchy {
+    FOUR_COLOR_THEMES,
     BARS_NAVIGATION,
     PLAYER_UI_DESIGNS,
     DIGITAL_VOLUME_SLIDER,
@@ -334,6 +336,7 @@ fun SettingsScreen(
                         }
                     },
                     titleOverride = when (activeLookHierarchy) {
+                        LookHierarchy.FOUR_COLOR_THEMES -> "4-Color Themes"
                         LookHierarchy.BARS_NAVIGATION -> "Bars & Navigation"
                         LookHierarchy.PLAYER_UI_DESIGNS -> "Player UI Designs"
                         LookHierarchy.DIGITAL_VOLUME_SLIDER -> "Digital volume slider"
@@ -343,6 +346,7 @@ fun SettingsScreen(
                         null -> null
                     },
                     subtitleOverride = when (activeLookHierarchy) {
+                        LookHierarchy.FOUR_COLOR_THEMES -> "Active: ${selectedTheme.title} • White, Dark, Green & Golden"
                         LookHierarchy.BARS_NAVIGATION -> "Top header and bottom navigation controls"
                         LookHierarchy.PLAYER_UI_DESIGNS -> "Active: $albumArtStyle • 10 Designs available"
                         LookHierarchy.DIGITAL_VOLUME_SLIDER -> "Segmented LED capsule HUD with touch drag & precision haptics"
@@ -352,6 +356,7 @@ fun SettingsScreen(
                         null -> null
                     },
                     iconOverride = when (activeLookHierarchy) {
+                        LookHierarchy.FOUR_COLOR_THEMES -> Icons.Default.Palette
                         LookHierarchy.BARS_NAVIGATION -> Icons.Default.PhoneAndroid
                         LookHierarchy.PLAYER_UI_DESIGNS -> Icons.Default.Palette
                         LookHierarchy.DIGITAL_VOLUME_SLIDER -> Icons.Default.Tune
@@ -361,6 +366,7 @@ fun SettingsScreen(
                         null -> null
                     },
                     iconColorOverride = when (activeLookHierarchy) {
+                        LookHierarchy.FOUR_COLOR_THEMES -> MaterialTheme.colorScheme.primary
                         LookHierarchy.BARS_NAVIGATION -> MaterialTheme.colorScheme.primary
                         LookHierarchy.PLAYER_UI_DESIGNS -> MaterialTheme.colorScheme.primary
                         LookHierarchy.DIGITAL_VOLUME_SLIDER -> Color(0xFF00E5FF)
@@ -1195,7 +1201,66 @@ private fun LookAndFeelSubScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Hierarchy Item 0: Bars & Navigation
+                // Hierarchy Item 0: 4-Color Themes (White, Dark, Green, Golden)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSetActiveLookHierarchy(LookHierarchy.FOUR_COLOR_THEMES) }
+                        .testTag("lookandfeel_four_color_themes_tile"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "4-Color Themes",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "4-Color Themes",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Active: ${selectedTheme.title} • White, Dark, Green & Golden",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open 4-Color Themes",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                // Hierarchy Item 1: Bars & Navigation
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1552,6 +1617,13 @@ private fun LookAndFeelSubScreen(
 
                 Spacer(modifier = Modifier.height(140.dp))
             }
+        }
+
+        LookHierarchy.FOUR_COLOR_THEMES -> {
+            FourColorThemeSubScreen(
+                currentTheme = selectedTheme,
+                onSelectTheme = onSelectTheme
+            )
         }
 
         LookHierarchy.BARS_NAVIGATION -> {
@@ -2677,5 +2749,230 @@ private fun SettingToggleCard(
                 )
             )
         }
+    }
+}
+
+/**
+ * 4-Color Theme System Sub-Screen:
+ * Shows the 4 universal curated themes: White, Dark, Green, and Golden.
+ * Previews color roles for Background, Button, Titles, Text & Icons.
+ */
+@Composable
+private fun FourColorThemeSubScreen(
+    currentTheme: AppThemePreset,
+    onSelectTheme: (AppThemePreset) -> Unit
+) {
+    val themes = listOf(
+        AppNaturalTheme.WHITE,
+        AppNaturalTheme.DARK,
+        AppNaturalTheme.GREEN,
+        AppNaturalTheme.GOLDEN
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("four_color_themes_subscreen"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Explanatory Banner Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Universal 4-Color Themes",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "White • Dark • Green • Golden",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Selecting any theme automatically transforms the entire app: Background, Buttons, Titles, Text & Icons are all color-synchronized.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+
+        // 4 Theme Cards
+        themes.forEach { theme ->
+            val isSelected = currentTheme == theme
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectTheme(theme) }
+                    .testTag("theme_card_${theme.name.lowercase()}"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant
+                ),
+                border = BorderStroke(
+                    width = if (isSelected) 2.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 1.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Circular icon badge in theme's primary color
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.primaryColor.copy(alpha = 0.2f))
+                                    .border(1.5.dp, theme.primaryColor, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(theme.primaryColor)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "${theme.title} Theme",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = when (theme) {
+                                        AppNaturalTheme.WHITE -> "Clean Porcelain • Light Mode"
+                                        AppNaturalTheme.DARK -> "AMOLED Black • Electric Cyan"
+                                        AppNaturalTheme.GREEN -> "Cyber Emerald • Matrix Green"
+                                        AppNaturalTheme.GOLDEN -> "Imperial Luxury • Royal Gold"
+                                        else -> theme.description
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (isSelected) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Active",
+                                        tint = if (theme == AppNaturalTheme.WHITE) Color.White else Color.Black,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "ACTIVE",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (theme == AppNaturalTheme.WHITE) Color.White else Color.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // 4 Color Role Swatches: Background, Button, Titles, Icons
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ThemeColorRoleChip(label = "BG", color = theme.backgroundColor, textColor = MaterialTheme.colorScheme.onSurface)
+                        ThemeColorRoleChip(label = "BUTTON", color = theme.primaryColor, textColor = MaterialTheme.colorScheme.onSurface)
+                        ThemeColorRoleChip(label = "TITLES", color = theme.onBackgroundColor, textColor = MaterialTheme.colorScheme.onSurface)
+                        ThemeColorRoleChip(label = "ICONS", color = theme.secondaryColor, textColor = MaterialTheme.colorScheme.onSurface)
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = theme.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(120.dp))
+    }
+}
+
+@Composable
+private fun ThemeColorRoleChip(
+    label: String,
+    color: Color,
+    textColor: Color
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor
+        )
     }
 }

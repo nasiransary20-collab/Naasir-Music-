@@ -510,8 +510,8 @@ class AudioPlayerManager(
         }
     }
 
-    fun playSong(song: Song, autoPlay: Boolean = true, initialPositionMs: Long = 0L) {
-        if (isPartyGuest()) {
+    fun playSong(song: Song, autoPlay: Boolean = true, initialPositionMs: Long = 0L, isSyncCommand: Boolean = false) {
+        if (isPartyGuest() && !isSyncCommand) {
             val cloudTitle = try { com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value.syncedTitle } catch (_: Throwable) { "" }
             val localTitle = try { com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value.syncedSongTitle } catch (_: Throwable) { "" }
             val partyTitle = cloudTitle.ifEmpty { localTitle }
@@ -521,6 +521,12 @@ class AudioPlayerManager(
                 Log.w(TAG, "Blocked playback of local song '${song.title}' while connected as party guest!")
                 return
             }
+        }
+        if (isPartyHost()) {
+            try {
+                com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
+                com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = autoPlay, positionMs = initialPositionMs)
+            } catch (_: Throwable) {}
         }
         isUserInitiatedPlay = true
         preparingSongId = song.id
@@ -849,8 +855,8 @@ class AudioPlayerManager(
         }
     }
 
-    fun seekTo(positionMs: Long) {
-        if (isPartyGuest()) {
+    fun seekTo(positionMs: Long, isSyncCommand: Boolean = false) {
+        if (isPartyGuest() && !isSyncCommand) {
             Log.d(TAG, "seekTo suppressed on party guest: host-only control enforced")
             return
         }
@@ -868,12 +874,68 @@ class AudioPlayerManager(
                 if (isPartyHost()) {
                     try {
                         com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySeek(target)
-                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(_state.value.isPlaying, target, _state.value.durationMs)
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(
+                            _state.value.isPlaying, target, _state.value.durationMs, action = "SEEK"
+                        )
                     } catch (_: Throwable) {}
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Seek error: ${t.message}")
             }
+        }
+    }
+
+    fun syncSeekTo(positionMs: Long) {
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                val target = positionMs.coerceAtLeast(0L)
+                mediaPlayer?.let { player ->
+                    try {
+                        player.seekTo(target.toInt())
+                    } catch (t: Throwable) {}
+                }
+                _state.update { it.copy(currentPositionMs = target) }
+                notifyServiceState(pos = target)
+            } catch (t: Throwable) {
+                Log.e(TAG, "syncSeekTo error: ${t.message}")
+            }
+        }
+    }
+
+    fun syncPlay() {
+        scope.launch(Dispatchers.Main.immediate) {
+            val player = mediaPlayer
+            val curSong = _state.value.currentSong
+            if (player != null) {
+                try {
+                    if (!player.isPlaying) player.start()
+                    _state.update { it.copy(isPlaying = true) }
+                    startProgressTracker()
+                    notifyServiceState(isPlaying = true)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "syncPlay error: ${t.message}")
+                }
+            } else if (curSong != null && curSong.id != -999L) {
+                playSong(curSong, autoPlay = true, isSyncCommand = true)
+            } else if (curSong?.id == -999L) {
+                _state.update { it.copy(isPlaying = true) }
+                startVirtualProgressTracker()
+            }
+        }
+    }
+
+    fun syncPause() {
+        scope.launch(Dispatchers.Main.immediate) {
+            val player = mediaPlayer
+            try {
+                if (player?.isPlaying == true) {
+                    player.pause()
+                }
+            } catch (t: Throwable) {}
+            _state.update { it.copy(isPlaying = false) }
+            stopProgressTracker()
+            stopVirtualProgressTracker()
+            notifyServiceState(isPlaying = false)
         }
     }
 
@@ -1065,7 +1127,7 @@ class AudioPlayerManager(
                 notifyServiceState(song = _state.value.currentSong ?: current, isPlaying = true)
                 try {
                     com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, _state.value.currentPositionMs)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, _state.value.currentPositionMs, _state.value.durationMs)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, _state.value.currentPositionMs, _state.value.durationMs, action = "PLAY")
                 } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start player", e)
@@ -1075,22 +1137,25 @@ class AudioPlayerManager(
 
     fun pause() {
         scope.launch(Dispatchers.Main.immediate) {
-            val player = mediaPlayer ?: return@launch
+            val player = mediaPlayer
             try {
-                if (player.isPlaying) {
+                if (player?.isPlaying == true) {
                     player.pause()
                 }
-                _state.update { it.copy(isPlaying = false) }
-                stopProgressTracker()
-                saveCurrentPlaybackState()
-                VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
-                notifyServiceState(song = _state.value.currentSong, isPlaying = false)
-                try {
-                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(false, _state.value.currentPositionMs)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, _state.value.currentPositionMs, _state.value.durationMs)
-                } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to pause player", e)
+            }
+            _state.update { it.copy(isPlaying = false) }
+            stopProgressTracker()
+            stopVirtualProgressTracker()
+            saveCurrentPlaybackState()
+            VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+            notifyServiceState(song = _state.value.currentSong, isPlaying = false)
+            if (isPartyHost()) {
+                try {
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(false, _state.value.currentPositionMs)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, _state.value.currentPositionMs, _state.value.durationMs, action = "PAUSE")
+                } catch (_: Throwable) {}
             }
         }
     }
@@ -2542,6 +2607,7 @@ class AudioPlayerManager(
         } else {
             stopVirtualProgressTracker()
         }
+        notifyServiceState(song = virtualSong, isPlaying = isPlaying, pos = safePos, dur = safeDur)
     }
 
     private fun startVirtualProgressTracker() {

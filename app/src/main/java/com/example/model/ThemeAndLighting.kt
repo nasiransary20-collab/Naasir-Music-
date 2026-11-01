@@ -266,31 +266,78 @@ data class AppThemePalette(
         )
 }
 
-val CuratedThemePalettes: List<AppThemePalette> = listOf(getPaletteForPreset(AppNaturalTheme.BLUE))
+val CuratedThemePalettes: List<AppThemePalette> = listOf(
+    getPaletteForPreset(AppNaturalTheme.WHITE),
+    getPaletteForPreset(AppNaturalTheme.DARK),
+    getPaletteForPreset(AppNaturalTheme.GREEN),
+    getPaletteForPreset(AppNaturalTheme.GOLDEN)
+)
 
-val DEFAULT_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.BLUE)
-val LIGHT_THEME_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.BLUE)
+val DEFAULT_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.DARK)
+val LIGHT_THEME_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.WHITE)
 
 val LocalAppThemePalette = staticCompositionLocalOf { DEFAULT_PALETTE }
 val LocalThemePalette = LocalAppThemePalette
 
 fun getPaletteById(id: String): AppThemePalette {
-    return DEFAULT_PALETTE
+    return CuratedThemePalettes.find { it.id.equals(id, ignoreCase = true) }
+        ?: DEFAULT_PALETTE
 }
 
 fun getPaletteForPreset(preset: AppNaturalTheme): AppThemePalette {
-    return AppThemePalette(
-        id = "blue",
-        name = "Blue",
-        subtitle = "Deep Midnight Slate with Electric Neon Cyan accents",
-        c1Primary = Color(0xFF06B6D4),
-        c2Secondary = Color(0xFF38BDF8),
-        c3Tertiary = Color(0xFF0284C7),
-        c4Accent = Color(0xFF06B6D4),
-        c5VinylRing = Color(0xFF0E7490),
-        c6SurfaceGlow = Color(0xFF0E192E),
-        surface = Color(0xFF0E192E),
-        background = Color(0xFF070F1E)
-    )
+    return when (preset) {
+        AppNaturalTheme.WHITE -> AppThemePalette(
+            id = "white",
+            name = "White",
+            subtitle = "Clean modern Porcelain White with deep charcoal accents",
+            c1Primary = Color(0xFF0F172A),
+            c2Secondary = Color(0xFF2563EB),
+            c3Tertiary = Color(0xFF3B82F6),
+            c4Accent = Color(0xFF0F172A),
+            c5VinylRing = Color(0xFF94A3B8),
+            c6SurfaceGlow = Color(0xFFE2E8F0),
+            surface = Color(0xFFFFFFFF),
+            background = Color(0xFFF8FAFC)
+        )
+        AppNaturalTheme.DARK -> AppThemePalette(
+            id = "dark",
+            name = "Dark",
+            subtitle = "AMOLED Pitch Black with high-contrast White & Neon accents",
+            c1Primary = Color(0xFF00E5FF),
+            c2Secondary = Color(0xFF38BDF8),
+            c3Tertiary = Color(0xFF0284C7),
+            c4Accent = Color(0xFF00E5FF),
+            c5VinylRing = Color(0xFF0E7490),
+            c6SurfaceGlow = Color(0xFF0E192E),
+            surface = Color(0xFF0A0E17),
+            background = Color(0xFF000000)
+        )
+        AppNaturalTheme.GREEN -> AppThemePalette(
+            id = "green",
+            name = "Green",
+            subtitle = "Cyber Emerald & Matrix Green with vivid high-contrast accents",
+            c1Primary = Color(0xFF00E676),
+            c2Secondary = Color(0xFF10B981),
+            c3Tertiary = Color(0xFF059669),
+            c4Accent = Color(0xFF00E676),
+            c5VinylRing = Color(0xFF047857),
+            c6SurfaceGlow = Color(0xFF071F11),
+            surface = Color(0xFF071F11),
+            background = Color(0xFF031008)
+        )
+        AppNaturalTheme.GOLDEN -> AppThemePalette(
+            id = "golden",
+            name = "Golden",
+            subtitle = "Royal Luxury Gold with rich warm amber & obsidian accents",
+            c1Primary = Color(0xFFFFD700),
+            c2Secondary = Color(0xFFF59E0B),
+            c3Tertiary = Color(0xFFD97706),
+            c4Accent = Color(0xFFFFD700),
+            c5VinylRing = Color(0xFFB45309),
+            c6SurfaceGlow = Color(0xFF1A1408),
+            surface = Color(0xFF1A1408),
+            background = Color(0xFF0D0A04)
+        )
+    }
 }
 

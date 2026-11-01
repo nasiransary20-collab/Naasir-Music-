@@ -349,7 +349,7 @@ fun MainScreen(
         viewModel.selectTab(AppTab.ALL_SONGS)
     }
 
-    val activeNaturalTheme = com.example.model.AppNaturalTheme.BLUE
+    val activeNaturalTheme = uiState.selectedTheme
     val isNowPlaying = uiState.selectedTab == AppTab.NOW_PLAYING
     val palette = com.example.model.getPaletteForPreset(activeNaturalTheme)
 
@@ -372,7 +372,7 @@ fun MainScreen(
     CompositionLocalProvider(LocalAppThemePalette provides palette) {
         MyApplicationTheme(
             naturalTheme = activeNaturalTheme,
-            isDarkTheme = true
+            isDarkTheme = activeNaturalTheme.isDark
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Scaffold(

@@ -1318,23 +1318,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTheme(theme: AppThemePreset) {
-        val fixedTheme = com.example.model.AppNaturalTheme.BLUE
-        _selectedTheme.value = fixedTheme
-        prefsManager.saveTheme(fixedTheme)
-        val mode = com.example.model.AppThemeMode.DARK_OLED
+        _selectedTheme.value = theme
+        prefsManager.saveTheme(theme)
+        val mode = if (theme.isDark) com.example.model.AppThemeMode.DARK_OLED else com.example.model.AppThemeMode.LIGHT_WHITE
         _appThemeMode.value = mode
         prefsManager.saveAppThemeMode(mode)
-        val newColorMap = com.example.model.MultiElementColorMap.fromThemePreset(fixedTheme, shuffle = false)
-        _customThemeSettings.update { it.copy(themePreset = fixedTheme, colorMap = newColorMap) }
+        val newColorMap = com.example.model.MultiElementColorMap.fromThemePreset(theme, shuffle = false)
+        _customThemeSettings.update { it.copy(themePreset = theme, colorMap = newColorMap) }
         prefsManager.saveCustomThemeSettings(_customThemeSettings.value)
-        val matchingPalette = getPaletteForPreset(fixedTheme)
+        val matchingPalette = getPaletteForPreset(theme)
         selectThemePalette(matchingPalette)
 
         // Ensure notification player stays 100% color-synchronized with active theme
         if (com.example.audio.MediaPlaybackService.isServiceRunning) {
             com.example.audio.MediaPlaybackService.updateNotificationTheme(
                 context = getApplication(),
-                accentColor = fixedTheme.primaryColorInt
+                accentColor = theme.primaryColorInt
             )
         }
     }

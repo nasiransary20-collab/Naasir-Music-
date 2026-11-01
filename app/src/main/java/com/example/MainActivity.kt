@@ -93,8 +93,9 @@ class MainActivity : ComponentActivity() {
     musicViewModel.closeDrawer()
 
     setContent {
-      val activeTheme = com.example.model.AppNaturalTheme.BLUE
-      val isDarkTheme = true
+      val uiState by musicViewModel.uiState.collectAsStateWithLifecycle()
+      val activeTheme = uiState.selectedTheme
+      val isDarkTheme = activeTheme.isDark
 
       MyApplicationTheme(
         naturalTheme = activeTheme,

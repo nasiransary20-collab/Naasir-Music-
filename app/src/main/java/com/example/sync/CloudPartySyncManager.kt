@@ -444,6 +444,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
     private fun attachCloudListener(roomPin: String) {
         roomListenerRegistration?.remove()
+        lastHandledSeq = 0L
+        lastHandledActionTimestamp = 0L
         val firestore = getSafeFirestore() ?: return
         val playerMgr = AudioPlayerManager.getInstance(context)
 
@@ -487,12 +489,12 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 }
 
                 // Smooth latency compensation:
-                // Instead of relying on raw inter-device clock skew which introduces seconds of offset,
-                // apply a stable one-way transit compensation (+100ms) when playing.
-                val effectivePositionMs = if (isPlaying && positionMs > 0L) {
-                    (positionMs + 100L).coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+                // Only compensate slight transit time (+80ms) when playing continuous audio.
+                // For SEEK and PAUSE, keep position exact.
+                val effectivePositionMs = if (isPlaying && positionMs > 0L && action != "SEEK") {
+                    (positionMs + 80L).coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
                 } else {
-                    positionMs
+                    positionMs.coerceAtLeast(0L)
                 }
 
                 _cloudState.update {
@@ -520,22 +522,21 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     val isTrackDifferent = curSong == null || curSong.id != matchedSong.id
 
                     if (isTrackDifferent) {
-                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs)
+                        playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs, isSyncCommand = true)
                     } else {
                         if (isPlaying && !playerMgr.state.value.isPlaying) {
-                            playerMgr.play()
+                            playerMgr.syncPlay()
                         } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                            playerMgr.pause()
+                            playerMgr.syncPause()
                         }
 
-                        if (isExplicitAction && (action == "SEEK" || action == "PLAY")) {
-                            playerMgr.seekTo(effectivePositionMs)
+                        if (action == "SEEK" || (isExplicitAction && action == "PLAY")) {
+                            playerMgr.syncSeekTo(effectivePositionMs)
                         } else {
                             val curPos = playerMgr.state.value.currentPositionMs
                             val drift = abs(curPos - effectivePositionMs)
-                            // Tolerant drift threshold (1500ms): Prevent continuous re-seeking stutters on the listener!
-                            if (drift > 1500L && effectivePositionMs >= 0L) {
-                                playerMgr.seekTo(effectivePositionMs)
+                            if (drift > 1000L && effectivePositionMs >= 0L) {
+                                playerMgr.syncSeekTo(effectivePositionMs)
                             }
                         }
                     }
@@ -558,25 +559,24 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         )
 
                         val curSong = playerMgr.state.value.currentSong
-                        val isTrackDifferent = curSong == null || curSong.id != 999999L || curSong.title != title
+                        val isTrackDifferent = curSong == null || curSong.id != 999999L || !curSong.title.equals(title, ignoreCase = true)
 
                         if (isTrackDifferent) {
-                            playerMgr.playSong(streamedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs)
+                            playerMgr.playSong(streamedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs, isSyncCommand = true)
                         } else {
                             if (isPlaying && !playerMgr.state.value.isPlaying) {
-                                playerMgr.play()
+                                playerMgr.syncPlay()
                             } else if (!isPlaying && playerMgr.state.value.isPlaying) {
-                                playerMgr.pause()
+                                playerMgr.syncPause()
                             }
 
-                            if (isExplicitAction && (action == "SEEK" || action == "PLAY")) {
-                                playerMgr.seekTo(effectivePositionMs)
+                            if (action == "SEEK" || (isExplicitAction && action == "PLAY")) {
+                                playerMgr.syncSeekTo(effectivePositionMs)
                             } else {
                                 val curPos = playerMgr.state.value.currentPositionMs
                                 val drift = abs(curPos - effectivePositionMs)
-                                // Tolerant drift threshold (1500ms): Prevent continuous re-seeking stutters on the listener!
-                                if (drift > 1500L && effectivePositionMs >= 0L) {
-                                    playerMgr.seekTo(effectivePositionMs)
+                                if (drift > 1000L && effectivePositionMs >= 0L) {
+                                    playerMgr.syncSeekTo(effectivePositionMs)
                                 }
                             }
                         }
@@ -630,18 +630,24 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     /**
      * Broadcast host playback changes to Firestore room
      */
-    fun notifyHostPlaybackChanged(isPlaying: Boolean, positionMs: Long, durationMs: Long? = null) {
+    fun notifyHostPlaybackChanged(
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long? = null,
+        action: String? = null
+    ) {
         if (!isHostMode || activeRoomPin == null) return
         val pin = activeRoomPin ?: return
         val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
         val now = System.currentTimeMillis()
+        val resolvedAction = action ?: (if (isPlaying) "PLAY" else "PAUSE")
 
         scope.launch {
             try {
                 val updateMap = mutableMapOf<String, Any>(
                     "isPlaying" to isPlaying,
                     "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
-                    "action" to (if (isPlaying) "PLAY" else "PAUSE"),
+                    "action" to resolvedAction,
                     "actionSender" to senderUid,
                     "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
                     "actionTimestamp" to now,
@@ -729,6 +735,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     fun leaveOrStopSession() {
         roomListenerRegistration?.remove()
         roomListenerRegistration = null
+        lastHandledSeq = 0L
+        lastHandledActionTimestamp = 0L
 
         val pin = activeRoomPin
         val wasHost = isHostMode

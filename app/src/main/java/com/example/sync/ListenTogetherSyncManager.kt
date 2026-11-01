@@ -299,6 +299,9 @@ class ListenTogetherSyncManager private constructor(private val context: Context
             put("title", song?.title ?: "")
             put("artist", song?.artist ?: "")
             put("durationMs", song?.durationMs ?: 0L)
+            put("isPlaying", true)
+            put("positionMs", 0L)
+            put("streamUrl", "http://${_sessionState.value.localIp}:${_sessionState.value.port}/audio")
             put("timestamp", System.currentTimeMillis())
         })
     }
@@ -742,9 +745,9 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                             )
 
                             withContext(Dispatchers.Main) {
-                                playerMgr.playSong(targetSong, autoPlay = isPlaying)
+                                playerMgr.playSong(targetSong, autoPlay = isPlaying, isSyncCommand = true)
                                 if (positionMs > 0L) {
-                                    playerMgr.seekTo(positionMs + networkDelay)
+                                    playerMgr.syncSeekTo(positionMs + networkDelay)
                                 }
                             }
                         }
@@ -753,8 +756,8 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                             val pos = json.optLong("positionMs", 0L)
                             _sessionState.update { it.copy(isHostPlaying = true) }
                             withContext(Dispatchers.Main) {
-                                playerMgr.seekTo(pos + networkDelay)
-                                playerMgr.play()
+                                playerMgr.syncSeekTo(pos + networkDelay)
+                                playerMgr.syncPlay()
                             }
                         }
 
@@ -762,9 +765,9 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                             val pos = json.optLong("positionMs", 0L)
                             _sessionState.update { it.copy(isHostPlaying = false) }
                             withContext(Dispatchers.Main) {
-                                playerMgr.pause()
+                                playerMgr.syncPause()
                                 if (pos > 0L) {
-                                    playerMgr.seekTo(pos)
+                                    playerMgr.syncSeekTo(pos)
                                 }
                             }
                         }
@@ -772,7 +775,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                         "SEEK" -> {
                             val pos = json.optLong("positionMs", 0L)
                             withContext(Dispatchers.Main) {
-                                playerMgr.seekTo(pos + networkDelay)
+                                playerMgr.syncSeekTo(pos + networkDelay)
                             }
                         }
 
