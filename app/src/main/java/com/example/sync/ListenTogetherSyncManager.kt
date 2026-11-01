@@ -732,14 +732,16 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                             }
 
                             // Match local song with same title or stream directly from host's HTTP stream
-                            val matchedLocal = playerMgr.getPlaylist().find { s -> s.title.equals(title, ignoreCase = true) }
+                            val matchedLocal = playerMgr.getPlaylist().find { s -> titlesMatch(s.title, title) }
+                            val encodedTitle = try { java.net.URLEncoder.encode(title, "UTF-8") } catch (_: Throwable) { "stream" }
+                            val effectiveStreamUrl = if (streamUrl.contains("?")) streamUrl else "$streamUrl?song=$encodedTitle"
                             val targetSong = matchedLocal ?: Song(
                                 id = 999999L,
                                 title = title.ifEmpty { "Host Stream" },
                                 artist = artist.ifEmpty { "Listen Together" },
                                 album = "Live Sync",
                                 durationMs = json.optLong("durationMs", 0L),
-                                uri = Uri.parse(streamUrl),
+                                uri = Uri.parse(effectiveStreamUrl),
                                 path = "",
                                 isDemoTrack = false
                             )
@@ -747,7 +749,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                             withContext(Dispatchers.Main) {
                                 playerMgr.playSong(targetSong, autoPlay = isPlaying, isSyncCommand = true)
                                 if (positionMs > 0L) {
-                                    playerMgr.syncSeekTo(positionMs + networkDelay)
+                                    playerMgr.syncSeekTo(positionMs)
                                 }
                             }
                         }
@@ -756,7 +758,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                             val pos = json.optLong("positionMs", 0L)
                             _sessionState.update { it.copy(isHostPlaying = true) }
                             withContext(Dispatchers.Main) {
-                                playerMgr.syncSeekTo(pos + networkDelay)
+                                playerMgr.syncSeekTo(pos)
                                 playerMgr.syncPlay()
                             }
                         }
@@ -775,7 +777,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                         "SEEK" -> {
                             val pos = json.optLong("positionMs", 0L)
                             withContext(Dispatchers.Main) {
-                                playerMgr.syncSeekTo(pos + networkDelay)
+                                playerMgr.syncSeekTo(pos)
                             }
                         }
 
@@ -914,5 +916,16 @@ class ListenTogetherSyncManager private constructor(private val context: Context
             }
         }
         return "192.168.43.1"
+    }
+
+    private fun titlesMatch(title1: String, title2: String): Boolean {
+        val t1 = title1.trim().lowercase().removeSuffix(".mp3").removeSuffix(".m4a").removeSuffix(".flac").removeSuffix(".wav").trim()
+        val t2 = title2.trim().lowercase().removeSuffix(".mp3").removeSuffix(".m4a").removeSuffix(".flac").removeSuffix(".wav").trim()
+        if (t1.isEmpty() || t2.isEmpty()) return false
+        if (t1 == t2) return true
+        if (t1.length >= 3 && t2.length >= 3) {
+            if (t1.contains(t2) || t2.contains(t1)) return true
+        }
+        return false
     }
 }

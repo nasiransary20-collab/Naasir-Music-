@@ -515,11 +515,11 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                 // 1. Strict exact title matching (Never loosely match other personal tracks from local library!)
                 val playlist = playerMgr.getPlaylist()
-                val matchedSong = playlist.find { it.title.trim().equals(title.trim(), ignoreCase = true) }
+                val matchedSong = playlist.find { titlesMatch(it.title, title) }
 
                 if (matchedSong != null) {
                     val curSong = playerMgr.state.value.currentSong
-                    val isTrackDifferent = curSong == null || curSong.id != matchedSong.id
+                    val isTrackDifferent = curSong == null || curSong.id != matchedSong.id || !titlesMatch(curSong.title, matchedSong.title)
 
                     if (isTrackDifferent) {
                         playerMgr.playSong(matchedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs, isSyncCommand = true)
@@ -546,7 +546,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
 
                     if (sameSubnet && hostIp.isNotEmpty()) {
                         // 2. Stream directly from host if on local Wi-Fi or Hotspot network
-                        val streamUrl = "http://$hostIp:$hostPort/audio"
+                        val encodedTitle = try { java.net.URLEncoder.encode(title, "UTF-8") } catch (_: Throwable) { "stream" }
+                        val streamUrl = "http://$hostIp:$hostPort/audio?song=$encodedTitle"
                         val streamedSong = Song(
                             id = 999999L,
                             title = title.ifEmpty { "Host Stream" },
@@ -559,7 +560,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         )
 
                         val curSong = playerMgr.state.value.currentSong
-                        val isTrackDifferent = curSong == null || curSong.id != 999999L || !curSong.title.equals(title, ignoreCase = true)
+                        val isTrackDifferent = curSong == null || curSong.id != 999999L || !titlesMatch(curSong.title, title) || curSong.uri.toString() != streamUrl
 
                         if (isTrackDifferent) {
                             playerMgr.playSong(streamedSong, autoPlay = isPlaying, initialPositionMs = effectivePositionMs, isSyncCommand = true)
@@ -594,6 +595,17 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             }
     }
 
+    private fun titlesMatch(title1: String, title2: String): Boolean {
+        val t1 = title1.trim().lowercase().removeSuffix(".mp3").removeSuffix(".m4a").removeSuffix(".flac").removeSuffix(".wav").trim()
+        val t2 = title2.trim().lowercase().removeSuffix(".mp3").removeSuffix(".m4a").removeSuffix(".flac").removeSuffix(".wav").trim()
+        if (t1.isEmpty() || t2.isEmpty()) return false
+        if (t1 == t2) return true
+        if (t1.length >= 3 && t2.length >= 3) {
+            if (t1.contains(t2) || t2.contains(t1)) return true
+        }
+        return false
+    }
+
     @Volatile
     private var isProgressUpdateInProgress = false
 
@@ -612,6 +624,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val updateMap = mutableMapOf<String, Any>(
                     "isPlaying" to isPlaying,
                     "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
+                    "action" to "PROGRESS",
                     "sentTimestamp" to now,
                     "seq" to ++hostActionSequence
                 )

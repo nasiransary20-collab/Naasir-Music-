@@ -551,8 +551,13 @@ class AudioPlayerManager(
 
             val currentLoadedSong = _state.value.currentSong
             val activePlayer = mediaPlayer
-            // If already prepared and currently loaded
-            if (currentLoadedSong?.id == song.id && activePlayer != null) {
+            // Strictly check if it's the exact same track by ID, title, and URI.
+            // When streaming (id=999999L) or virtual (id=-999L), a song change will have a different title or uri!
+            val isExactSameTrack = currentLoadedSong != null &&
+                    currentLoadedSong.id == song.id &&
+                    currentLoadedSong.title.equals(song.title, ignoreCase = true) &&
+                    currentLoadedSong.uri == song.uri
+            if (isExactSameTrack && activePlayer != null) {
                 if (autoPlay && isUserInitiatedPlay) {
                     withContext(Dispatchers.Main.immediate) {
                         play()
@@ -2565,6 +2570,19 @@ class AudioPlayerManager(
         positionMs: Long,
         isPlaying: Boolean
     ) {
+        // If a physical MediaPlayer was previously playing or loaded, stop and release it completely
+        // so it cannot continue playing an old track or local audio in the background!
+        val activePlayer = mediaPlayer
+        if (activePlayer != null) {
+            try {
+                if (activePlayer.isPlaying) activePlayer.pause()
+                activePlayer.stop()
+                activePlayer.reset()
+                activePlayer.release()
+            } catch (_: Throwable) {}
+            mediaPlayer = null
+        }
+
         val current = _state.value.currentSong
         val isTrackChanged = current?.id != -999L || current.title != title
         val safeDur = if (durationMs > 0L) durationMs else 180000L
