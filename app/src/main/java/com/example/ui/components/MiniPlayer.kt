@@ -62,6 +62,7 @@ fun MiniPlayer(
     showVisualizerText: Boolean = true,
     visualizerTextColor: Color = Color.Unspecified,
     isCosmicOrbit: Boolean = false,
+    isPartyGuest: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (currentSong == null) return
@@ -139,7 +140,15 @@ fun MiniPlayer(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isFastForwarding) {
+                            if (isPartyGuest) {
+                                Text(
+                                    text = "HOST CONTROLLED • ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF00E5FF),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                            } else if (isFastForwarding) {
                                 Text(
                                     text = ">> 2X SPEED • ",
                                     style = MaterialTheme.typography.labelSmall,
@@ -256,7 +265,7 @@ fun MiniPlayer(
                 TouchableProgressBar(
                     currentPositionMs = progressMs,
                     durationMs = durationMs,
-                    onSeekTo = onSeekTo,
+                    onSeekTo = if (isPartyGuest) { _ -> } else onSeekTo,
                     modifier = Modifier.weight(1f),
                     barHeight = 5.dp,
                     touchTargetHeight = 30.dp,

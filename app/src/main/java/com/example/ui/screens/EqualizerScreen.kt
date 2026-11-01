@@ -224,7 +224,7 @@ private fun EqualizerParentScreen(
  * Dedicated "13-Band Equalizer" Sub-Screen (Opens on Card Click)
  */
 @Composable
-private fun EqualizerSubScreen(
+fun EqualizerSubScreen(
     eq: EqualizerState,
     onBackClick: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,

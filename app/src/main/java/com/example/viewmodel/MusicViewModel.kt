@@ -41,6 +41,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.widget.Toast
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1148,11 +1149,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveSongSortOption(option)
     }
 
+    fun isPartyGuest(): Boolean = playerManager.isPartyGuest()
+    fun isPartyHost(): Boolean = playerManager.isPartyHost()
+
     fun playSong(song: Song) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("SELECT_SONG", 0L, song.title)
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Party mode active. Only host can change songs.", Toast.LENGTH_SHORT).show()
             return
+        }
+        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
+        if (cloudSync.cloudState.value.isHostingCloud) {
+            cloudSync.sendPartyAction("SELECT_SONG", 0L, song.title)
         }
         playerManager.playSong(song)
     }
@@ -1186,6 +1193,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playAllShuffled() {
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Party mode active. Only host can control playback.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (_allSongs.value.isNotEmpty()) {
             if (!playerManager.state.value.shuffleEnabled) {
                 playerManager.toggleShuffle()
@@ -1197,42 +1208,36 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePlayPause() {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            val isPlaying = cloudSync.cloudState.value.isHostPlaying || playerManager.state.value.isPlaying
-            cloudSync.sendPartyAction(if (isPlaying) "PAUSE" else "PLAY")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
-        if (localSync.sessionState.value.isConnectedToHost) {
-            val isPlaying = localSync.sessionState.value.isHostPlaying || playerManager.state.value.isPlaying
-            localSync.sendClientAction(if (isPlaying) "PAUSE" else "PLAY")
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Playback is controlled by party host", Toast.LENGTH_SHORT).show()
             return
         }
         playerManager.togglePlayPause()
     }
 
     fun seekTo(positionMs: Long) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("SEEK", positionMs)
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("SEEK", positionMs)
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Playback is controlled by party host", Toast.LENGTH_SHORT).show()
             return
         }
         playerManager.seekTo(positionMs)
     }
 
     fun skipBackward10() {
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Playback is controlled by party host", Toast.LENGTH_SHORT).show()
+            return
+        }
         val current = playerManager.state.value.currentPositionMs
         val target = (current - 10000L).coerceAtLeast(0L)
         seekTo(target)
     }
 
     fun skipForward10() {
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Playback is controlled by party host", Toast.LENGTH_SHORT).show()
+            return
+        }
         val current = playerManager.state.value.currentPositionMs
         val duration = playerManager.state.value.durationMs
         val target = if (duration > 0) (current + 10000L).coerceAtMost(duration) else current + 10000L
@@ -1240,34 +1245,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playNext() {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("NEXT")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("NEXT")
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Playback is controlled by party host", Toast.LENGTH_SHORT).show()
             return
         }
         playerManager.playNext()
     }
 
     fun playPrevious() {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(getApplication())
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("PREV")
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(getApplication())
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("PREV")
+        if (playerManager.isPartyGuest()) {
+            Toast.makeText(getApplication(), "Playback is controlled by party host", Toast.LENGTH_SHORT).show()
             return
         }
         playerManager.playPrevious()
     }
 
     fun startFastForward() {
+        if (playerManager.isPartyGuest()) return
         playerManager.startFastForward()
     }
 
@@ -1276,6 +1270,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startRewind() {
+        if (playerManager.isPartyGuest()) return
         playerManager.startRewind()
     }
 

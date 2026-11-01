@@ -554,7 +554,8 @@ fun MainScreen(
                                                 customVisualizerText = uiState.customVisualizerText,
                                                 showVisualizerText = uiState.showVisualizerText,
                                                 visualizerTextColor = Color(uiState.visualizerTextColorHex),
-                                                isCosmicOrbit = false
+                                                isCosmicOrbit = false,
+                                                isPartyGuest = isPartyJoined || viewModel.isPartyGuest()
                                             )
                                         }
 
@@ -660,56 +661,15 @@ fun MainScreen(
                                             modifier = Modifier.testTag("nav_tab_now_playing")
                                         )
 
-                                        // Tab 3: Equalizer
-                                        val isEqSelected = uiState.selectedTab == AppTab.EQUALIZER
-                                        NavigationBarItem(
-                                            selected = isEqSelected,
-                                            onClick = { viewModel.selectTab(AppTab.EQUALIZER) },
-                                            icon = {
-                                                BadgedBox(
-                                                    badge = {
-                                                        if (uiState.playerState.equalizerState.isEnabled) {
-                                                            Badge(
-                                                                containerColor = palette.primaryAccent,
-                                                                modifier = Modifier.size(6.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.GraphicEq,
-                                                        contentDescription = "Equalizer",
-                                                        modifier = Modifier.size(24.dp)
-                                                    )
-                                                }
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "Equalizer",
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Clip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (isEqSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        letterSpacing = (-0.2).sp
-                                                    ),
-                                                    color = if (isEqSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            },
-                                            colors = navItemColors,
-                                            modifier = Modifier.testTag("nav_tab_equalizer")
-                                        )
-
-                                        // Tab 4: 3D Effects
-                                        val isSpatialSelected = uiState.selectedTab == AppTab.SPATIAL_3D
+                                        // Tab 3: 3D Effects (with 13-Band Equalizer & Spatial Audio FX)
+                                        val isSpatialSelected = uiState.selectedTab == AppTab.SPATIAL_3D || uiState.selectedTab == AppTab.EQUALIZER
                                         NavigationBarItem(
                                             selected = isSpatialSelected,
                                             onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                             icon = {
                                                 BadgedBox(
                                                     badge = {
-                                                        if (uiState.playerState.autoRotateEnabled) {
+                                                        if (uiState.playerState.autoRotateEnabled || uiState.playerState.equalizerState.isEnabled) {
                                                             Badge(
                                                                 containerColor = palette.secondaryAccent,
                                                                 modifier = Modifier.size(6.dp)
@@ -890,22 +850,12 @@ fun MainScreen(
                                         viewModel.requestScrollToCurrentSong()
                                         viewModel.selectTab(AppTab.ALL_SONGS)
                                     },
-                                    onMinimize = handleMinimizeNowPlaying
+                                    onMinimize = handleMinimizeNowPlaying,
+                                    isPartyGuest = isCloudJoined || viewModel.isPartyGuest()
                                 )
                             }
 
-                        AppTab.EQUALIZER -> {
-                            EqualizerScreen(
-                                equalizerState = uiState.playerState.equalizerState,
-                                onToggleEnabled = { viewModel.setEqualizerEnabled(it) },
-                                onSelectPreset = { viewModel.setEqualizerPreset(it) },
-                                onSetBandGain = { band, gain -> viewModel.setEqualizerBandGain(band, gain) },
-                                onSetPreAmp = { viewModel.setEqualizerPreAmp(it) },
-                                onSetBassPunch = { viewModel.setEqualizerBassPunch(it) },
-                                onSetTrebleSparkle = { viewModel.setEqualizerTrebleSparkle(it) }
-                            )
-                        }
-
+                        AppTab.EQUALIZER,
                         AppTab.SPATIAL_3D -> {
                             SpatialScreen(
                                 playerState = uiState.playerState,
@@ -916,6 +866,12 @@ fun MainScreen(
                                         viewModel.selectTab(AppTab.ALL_SONGS)
                                     }
                                 },
+                                onSetEqualizerEnabled = { viewModel.setEqualizerEnabled(it) },
+                                onSelectEqualizerPreset = { viewModel.setEqualizerPreset(it) },
+                                onSetEqualizerBandGain = { band, gain -> viewModel.setEqualizerBandGain(band, gain) },
+                                onSetEqualizerPreAmp = { viewModel.setEqualizerPreAmp(it) },
+                                onSetEqualizerBassPunch = { viewModel.setEqualizerBassPunch(it) },
+                                onSetEqualizerTrebleSparkle = { viewModel.setEqualizerTrebleSparkle(it) },
                                 onSetReverbMaster = { viewModel.setReverbMaster(it) },
                                 onSetReverbWetDryMix = { viewModel.setReverbWetDryMix(it) },
                                 onSetReverbDecayTime = { viewModel.setReverbDecayTime(it) },
@@ -978,7 +934,7 @@ fun MainScreen(
                                 onSetEdgeLightingMusicReactive = { viewModel.setEdgeLightingMusicReactive(it) },
                                 onToggleVisualizer = { viewModel.toggleVisualizer() },
                                 onSelectVisualizerEffect = { viewModel.selectVisualizerEffect(it) },
-                                onNavigateToEqualizer = { viewModel.selectTab(AppTab.EQUALIZER) },
+                                onNavigateToEqualizer = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                 onNavigateToSpatial = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                 onToggleAutoRotate = { viewModel.setAutoRotateEnabled(it) },
                                 onSetAutoRotateSpeed = { viewModel.setAutoRotateSpeed(it) },

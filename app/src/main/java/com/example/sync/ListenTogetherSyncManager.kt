@@ -329,21 +329,11 @@ class ListenTogetherSyncManager private constructor(private val context: Context
     }
 
     /**
-     * Send client playback action (NEXT, PREV, PLAY, PAUSE, TOGGLE_PLAY_PAUSE, SEEK) to host over socket
+     * Client actions are disabled to enforce host-only playback control architecture.
      */
     fun sendClientAction(action: String, pos: Long = 0L) {
-        scope.launch {
-            try {
-                val sock = clientSocket ?: return@launch
-                val out = PrintWriter(sock.getOutputStream(), true)
-                val msg = if (action == "SEEK") "COMMAND:SEEK:$pos" else "COMMAND:$action"
-                out.println(msg)
-                out.flush()
-                Log.d(TAG, "Sent client socket action: $msg")
-            } catch (t: Throwable) {
-                Log.w(TAG, "Failed to send client socket action $action: ${t.message}")
-            }
-        }
+        // Enforce host-only control: clients cannot alter host playback
+        Log.d(TAG, "sendClientAction suppressed for action $action: host-only control enforced")
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -422,23 +412,8 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                     writer.println("PONG")
                     writer.flush()
                 } else if (currentLine.startsWith("COMMAND:")) {
-                    val cmd = currentLine.removePrefix("COMMAND:")
-                    val parts = cmd.split(":")
-                    val action = parts[0]
-                    scope.launch(Dispatchers.Main) {
-                        val pMgr = AudioPlayerManager.getInstance(context)
-                        when (action) {
-                            "NEXT" -> pMgr.playNext(forceAutoPlay = true)
-                            "PREV" -> pMgr.playPrevious(forceAutoPlay = true)
-                            "PLAY" -> pMgr.play()
-                            "PAUSE" -> pMgr.pause()
-                            "TOGGLE_PLAY_PAUSE" -> pMgr.togglePlayPause()
-                            "SEEK" -> {
-                                val targetPos = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                                pMgr.seekTo(targetPos)
-                            }
-                        }
-                    }
+                    // Host-only control: clients cannot alter host playback
+                    Log.d(TAG, "Host ignored client command '$currentLine': host-only control enforced")
                 }
             }
         } catch (t: Throwable) {

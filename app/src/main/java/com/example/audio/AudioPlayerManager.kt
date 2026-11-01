@@ -306,6 +306,10 @@ class AudioPlayerManager(
                     )
                 }
             } else if (updated == null && songs.isNotEmpty()) {
+                if (isPartyGuest()) {
+                    Log.d(TAG, "setPlaylist: suppressed autoloading local track while connected as party guest")
+                    return
+                }
                 val wasPlaying = _state.value.isPlaying
                 try {
                     val p = mediaPlayer
@@ -791,11 +795,13 @@ class AudioPlayerManager(
                 }
                 startProgressTracker()
                 notifyServiceState(song = song, isPlaying = true, pos = initialSeekPos.coerceAtLeast(0L), dur = dur)
-                try {
-                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
-                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, initialSeekPos.coerceAtLeast(0L))
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = true, positionMs = initialSeekPos.coerceAtLeast(0L))
-                } catch (_: Throwable) {}
+                if (isPartyHost()) {
+                    try {
+                        com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
+                        com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, initialSeekPos.coerceAtLeast(0L))
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = true, positionMs = initialSeekPos.coerceAtLeast(0L))
+                    } catch (_: Throwable) {}
+                }
             } else {
                 // HARD LOCK IDLE STATE
                 val targetPos = initialSeekPos.coerceAtLeast(0L).toInt()
@@ -819,25 +825,19 @@ class AudioPlayerManager(
                     )
                 }
                 notifyServiceState(song = song, isPlaying = false, pos = targetPos.toLong(), dur = dur)
-                try {
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = false, positionMs = targetPos.toLong())
-                } catch (_: Throwable) {}
+                if (isPartyHost()) {
+                    try {
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = false, positionMs = targetPos.toLong())
+                    } catch (_: Throwable) {}
+                }
             }
             isSwitchingTrack = false
         }
     }
 
     fun togglePlayPause() {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            val nextAction = if (cloudSync.cloudState.value.isHostPlaying || _state.value.isPlaying) "PAUSE" else "PLAY"
-            cloudSync.sendPartyAction(nextAction)
-            return
-        }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            val nextAction = if (localSync.sessionState.value.isHostPlaying || _state.value.isPlaying) "PAUSE" else "PLAY"
-            localSync.sendClientAction(nextAction)
+        if (isPartyGuest()) {
+            Log.d(TAG, "togglePlayPause suppressed on party guest: host-only control enforced")
             return
         }
         val player = mediaPlayer
@@ -850,6 +850,10 @@ class AudioPlayerManager(
     }
 
     fun seekTo(positionMs: Long) {
+        if (isPartyGuest()) {
+            Log.d(TAG, "seekTo suppressed on party guest: host-only control enforced")
+            return
+        }
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val target = positionMs.coerceAtLeast(0L)
@@ -861,10 +865,12 @@ class AudioPlayerManager(
                 _state.update { it.copy(currentPositionMs = target) }
                 notifyServiceState(pos = target)
                 saveCurrentPlaybackState()
-                try {
-                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySeek(target)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(_state.value.isPlaying, target, _state.value.durationMs)
-                } catch (_: Throwable) {}
+                if (isPartyHost()) {
+                    try {
+                        com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySeek(target)
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(_state.value.isPlaying, target, _state.value.durationMs)
+                    } catch (_: Throwable) {}
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "Seek error: ${t.message}")
             }
@@ -872,17 +878,10 @@ class AudioPlayerManager(
     }
 
     fun playNext(forceAutoPlay: Boolean? = null) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("NEXT")
+        if (isPartyGuest()) {
+            Log.d(TAG, "playNext suppressed on party guest: host-only control enforced")
             return
         }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("NEXT")
-            return
-        }
-        if (isPartyGuest()) return
 
         isUserInitiatedPlay = true
         if (playlist.isEmpty()) return
@@ -911,17 +910,10 @@ class AudioPlayerManager(
     }
 
     fun playPrevious(forceAutoPlay: Boolean? = null) {
-        val cloudSync = com.example.sync.CloudPartySyncManager.getInstance(context)
-        if (cloudSync.cloudState.value.isJoinedCloud) {
-            cloudSync.sendPartyAction("PREV")
+        if (isPartyGuest()) {
+            Log.d(TAG, "playPrevious suppressed on party guest: host-only control enforced")
             return
         }
-        val localSync = com.example.sync.ListenTogetherSyncManager.getInstance(context)
-        if (localSync.sessionState.value.isConnectedToHost) {
-            localSync.sendClientAction("PREV")
-            return
-        }
-        if (isPartyGuest()) return
 
         isUserInitiatedPlay = true
         if (playlist.isEmpty()) return
@@ -1017,6 +1009,16 @@ class AudioPlayerManager(
     fun play() {
         if (isPartyGuest()) {
             scope.launch(Dispatchers.Main.immediate) {
+                val cur = _state.value.currentSong
+                val cloudTitle = try { com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value.syncedTitle } catch (_: Throwable) { "" }
+                val localTitle = try { com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value.syncedSongTitle } catch (_: Throwable) { "" }
+                val partyTitle = cloudTitle.ifEmpty { localTitle }
+                val isPartyTrack = cur != null && (cur.id == 999999L || cur.id == -999L ||
+                        (partyTitle.isNotEmpty() && cur.title.equals(partyTitle, ignoreCase = true)))
+                if (!isPartyTrack) {
+                    Log.w(TAG, "Suppressed play() on party guest: current song is not the active party track!")
+                    return@launch
+                }
                 val player = mediaPlayer
                 if (player != null) {
                     try {
@@ -1125,6 +1127,7 @@ class AudioPlayerManager(
      * Increases playback speed to 2.0x while the Next button is held down.
      */
     fun startFastForward() {
+        if (isPartyGuest()) return
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 rewindJob?.cancel()
@@ -1218,6 +1221,7 @@ class AudioPlayerManager(
      * Rapidly seeks backward in intervals while Previous button is held down.
      */
     fun startRewind() {
+        if (isPartyGuest()) return
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 rewindJob?.cancel()

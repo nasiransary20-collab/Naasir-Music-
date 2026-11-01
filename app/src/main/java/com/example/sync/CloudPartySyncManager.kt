@@ -175,6 +175,10 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     private var isHostMode: Boolean = false
     @Volatile
     private var lastHandledActionTimestamp: Long = 0L
+    @Volatile
+    private var hostActionSequence: Long = 0L
+    @Volatile
+    private var lastHandledSeq: Long = 0L
 
     init {
         try {
@@ -322,36 +326,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 if (snapshot != null && snapshot.exists()) {
                     val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
                     _cloudState.update { it.copy(activeListeners = listeners.coerceAtLeast(1)) }
-
-                    val action = snapshot.getString("action")
-                    val actionSender = snapshot.getString("actionSender")
-                    val actionTimestamp = snapshot.getLong("actionTimestamp") ?: 0L
-                    val actionPos = snapshot.getLong("actionPositionMs") ?: 0L
-                    val myUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
-
-                    if (!action.isNullOrEmpty() && actionSender != myUid && actionTimestamp > lastHandledActionTimestamp) {
-                        lastHandledActionTimestamp = actionTimestamp
-                        val playerMgr = AudioPlayerManager.getInstance(context)
-                        scope.launch(Dispatchers.Main) {
-                            when (action) {
-                                "NEXT" -> playerMgr.playNext(forceAutoPlay = true)
-                                "PREV" -> playerMgr.playPrevious(forceAutoPlay = true)
-                                "PLAY" -> playerMgr.play()
-                                "PAUSE" -> playerMgr.pause()
-                                "TOGGLE_PLAY_PAUSE" -> playerMgr.togglePlayPause()
-                                "SEEK" -> playerMgr.seekTo(actionPos)
-                                "SELECT_SONG" -> {
-                                    val reqTitle = snapshot.getString("actionSongTitle") ?: ""
-                                    if (reqTitle.isNotEmpty()) {
-                                        val found = playerMgr.getPlaylist().find { it.title.equals(reqTitle, ignoreCase = true) }
-                                        if (found != null) {
-                                            playerMgr.playSong(found, autoPlay = true)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // Host-only control architecture: Host is the sole source of truth!
+                    // Actions from guests/listeners are strictly ignored.
                 }
             }
     }
@@ -485,35 +461,36 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     return@addSnapshotListener
                 }
 
+                // Monotonic packet sequence check to discard delayed out-of-order packets
+                val seq = snapshot.getLong("seq") ?: 0L
+                if (seq > 0L && seq < lastHandledSeq) {
+                    Log.d(TAG, "Ignoring outdated cloud snapshot seq=$seq, lastHandledSeq=$lastHandledSeq")
+                    return@addSnapshotListener
+                }
+                if (seq > 0L) {
+                    lastHandledSeq = seq
+                }
+
                 val title = snapshot.getString("songTitle") ?: ""
                 val artist = snapshot.getString("artist") ?: ""
                 val isPlaying = snapshot.getBoolean("isPlaying") ?: false
                 val positionMs = snapshot.getLong("positionMs") ?: 0L
                 val durationMs = snapshot.getLong("durationMs") ?: 0L
                 val listeners = snapshot.getLong("activeListeners")?.toInt() ?: 1
+                val action = snapshot.getString("action") ?: "PROGRESS"
+                val actionTimestamp = snapshot.getLong("actionTimestamp") ?: 0L
 
-                val sentTimestamp = snapshot.getLong("sentTimestamp")
-                    ?: snapshot.getLong("actionTimestamp")
-                    ?: snapshot.getTimestamp("updatedAt")?.toDate()?.time
-                    ?: 0L
-
-                val now = System.currentTimeMillis()
-                // Robust transit latency compensation:
-                val transitLatency = if (sentTimestamp > 0L) {
-                    val rawTransit = now - sentTimestamp
-                    if (rawTransit in 50L..2500L) {
-                        rawTransit
-                    } else {
-                        // Clock skew fallback: when host clock is ahead (rawTransit < 50ms) or behind (> 2500ms),
-                        // use typical network packet transit time (~180ms)
-                        180L
-                    }
-                } else {
-                    180L
+                val isExplicitAction = actionTimestamp > lastHandledActionTimestamp &&
+                        action in listOf("PLAY", "PAUSE", "SEEK", "SONG_CHANGED")
+                if (isExplicitAction) {
+                    lastHandledActionTimestamp = actionTimestamp
                 }
 
+                // Smooth latency compensation:
+                // Instead of relying on raw inter-device clock skew which introduces seconds of offset,
+                // apply a stable one-way transit compensation (+100ms) when playing.
                 val effectivePositionMs = if (isPlaying && positionMs > 0L) {
-                    (positionMs + transitLatency).coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+                    (positionMs + 100L).coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
                 } else {
                     positionMs
                 }
@@ -534,14 +511,9 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val hostIp = snapshot.getString("hostIp") ?: ""
                 val hostPort = snapshot.getLong("hostPort")?.toInt() ?: ListenTogetherSyncManager.DEFAULT_HTTP_PORT
 
-                // 1. Strict title matching: NEVER do loose substring matches that falsely match other personal tracks!
+                // 1. Strict exact title matching (Never loosely match other personal tracks from local library!)
                 val playlist = playerMgr.getPlaylist()
                 val matchedSong = playlist.find { it.title.trim().equals(title.trim(), ignoreCase = true) }
-                    ?: playlist.find {
-                        val normLocal = it.title.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        val normHost = title.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        normLocal.length >= 4 && normLocal == normHost
-                    }
 
                 if (matchedSong != null) {
                     val curSong = playerMgr.state.value.currentSong
@@ -556,10 +528,15 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                             playerMgr.pause()
                         }
 
-                        val curPos = playerMgr.state.value.currentPositionMs
-                        val drift = abs(curPos - effectivePositionMs)
-                        if (drift > 300L && effectivePositionMs >= 0L) {
+                        if (isExplicitAction && (action == "SEEK" || action == "PLAY")) {
                             playerMgr.seekTo(effectivePositionMs)
+                        } else {
+                            val curPos = playerMgr.state.value.currentPositionMs
+                            val drift = abs(curPos - effectivePositionMs)
+                            // Tolerant drift threshold (1500ms): Prevent continuous re-seeking stutters on the listener!
+                            if (drift > 1500L && effectivePositionMs >= 0L) {
+                                playerMgr.seekTo(effectivePositionMs)
+                            }
                         }
                     }
                 } else {
@@ -592,10 +569,15 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                                 playerMgr.pause()
                             }
 
-                            val curPos = playerMgr.state.value.currentPositionMs
-                            val drift = abs(curPos - effectivePositionMs)
-                            if (drift > 300L && effectivePositionMs >= 0L) {
+                            if (isExplicitAction && (action == "SEEK" || action == "PLAY")) {
                                 playerMgr.seekTo(effectivePositionMs)
+                            } else {
+                                val curPos = playerMgr.state.value.currentPositionMs
+                                val drift = abs(curPos - effectivePositionMs)
+                                // Tolerant drift threshold (1500ms): Prevent continuous re-seeking stutters on the listener!
+                                if (drift > 1500L && effectivePositionMs >= 0L) {
+                                    playerMgr.seekTo(effectivePositionMs)
+                                }
                             }
                         }
                     } else {
@@ -630,7 +612,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val updateMap = mutableMapOf<String, Any>(
                     "isPlaying" to isPlaying,
                     "positionMs" to positionMs.coerceAtLeast(0L).toInt(),
-                    "sentTimestamp" to now
+                    "sentTimestamp" to now,
+                    "seq" to ++hostActionSequence
                 )
                 if (durationMs != null && durationMs > 0L) {
                     updateMap["durationMs"] = durationMs.toInt()
@@ -662,7 +645,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     "actionSender" to senderUid,
                     "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
                     "actionTimestamp" to now,
-                    "sentTimestamp" to now
+                    "sentTimestamp" to now,
+                    "seq" to ++hostActionSequence
                 )
                 if (durationMs != null && durationMs > 0L) {
                     updateMap["durationMs"] = durationMs.toInt()
@@ -693,7 +677,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                         "actionSender" to senderUid,
                         "actionPositionMs" to positionMs.coerceAtLeast(0L).toInt(),
                         "actionTimestamp" to now,
-                        "sentTimestamp" to now
+                        "sentTimestamp" to now,
+                        "seq" to ++hostActionSequence
                     )
                 )
             } catch (t: Throwable) {
@@ -703,9 +688,13 @@ class CloudPartySyncManager private constructor(private val context: Context) {
     }
 
     /**
-     * Send party playback action across the cloud (from host or listener)
+     * Send party playback action across the cloud (HOST ONLY)
      */
     fun sendPartyAction(action: String, targetPositionMs: Long = 0L, songTitle: String? = null) {
+        if (!isHostMode) {
+            Log.d(TAG, "sendPartyAction ignored: Only host can control party playback")
+            return
+        }
         val pin = activeRoomPin ?: return
         val senderUid = getCurrentUser()?.uid ?: getOrCreateDeviceId()
 
@@ -716,6 +705,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                     "actionSender" to senderUid,
                     "actionPositionMs" to targetPositionMs.coerceAtLeast(0L).toInt(),
                     "actionTimestamp" to System.currentTimeMillis(),
+                    "seq" to ++hostActionSequence,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (songTitle != null) {

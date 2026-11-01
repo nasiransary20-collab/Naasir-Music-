@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -165,6 +166,7 @@ fun NowPlayingScreen(
     onStopRewind: () -> Unit = {},
     onBack: () -> Unit = {},
     onMinimize: () -> Unit = {},
+    isPartyGuest: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     // If no song selected in Now Playing, prepare 1st track in paused state
@@ -425,6 +427,36 @@ fun NowPlayingScreen(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
+                if (isPartyGuest) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF0F172A).copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .testTag("party_guest_host_control_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Host Controls Playback",
+                                tint = Color(0xFF00E5FF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Party Mode • Controlled by Host",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
                 // (3) Favorite Heart Button: Placed slightly lower below the text boxes
                 Row(
                     modifier = Modifier
@@ -464,7 +496,7 @@ fun NowPlayingScreen(
                 TouchableProgressBar(
                     currentPositionMs = currentPositionMs,
                     durationMs = safeDuration,
-                    onSeekTo = onSeekTo,
+                    onSeekTo = if (isPartyGuest) { _ -> } else onSeekTo,
                     barHeight = 6.dp,
                     touchTargetHeight = 36.dp,
                     activeGradient = listOf(Color(0xFF00E5FF), Color(0xFF00F5FF)),

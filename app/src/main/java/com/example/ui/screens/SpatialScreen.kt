@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.PlayerState
 import com.example.model.AutoRotateDirection
 import com.example.model.DpsProfile
+import com.example.model.EqualizerState
 import com.example.model.SpatialEnvironment
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.PurpleNeon
@@ -101,6 +102,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class SpatialSubScreen {
+    EQUALIZER_13_BAND,
     ACOUSTIC_ENVIRONMENT,
     ROTATION_360,
     VIRTUALIZER,
@@ -109,13 +111,20 @@ enum class SpatialSubScreen {
 
 /**
  * 3D Effects Screen:
- * Features a main dashboard with exactly 4 primary items navigating to dedicated sub-screens.
+ * Features a main dashboard with 5 primary audio enhancement items navigating to dedicated sub-screens.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpatialScreen(
     playerState: PlayerState? = null,
     onNavigateBack: () -> Unit = {},
+    // 13-Band Pro Equalizer callbacks
+    onSetEqualizerEnabled: (Boolean) -> Unit = {},
+    onSelectEqualizerPreset: (String) -> Unit = {},
+    onSetEqualizerBandGain: (Int, Float) -> Unit = { _, _ -> },
+    onSetEqualizerPreAmp: (Float) -> Unit = {},
+    onSetEqualizerBassPunch: (Float) -> Unit = {},
+    onSetEqualizerTrebleSparkle: (Float) -> Unit = {},
     // Acoustic Environment callbacks
     onSetReverbMaster: (Boolean) -> Unit = {},
     onSetReverbWetDryMix: (Float) -> Unit = {},
@@ -182,8 +191,22 @@ fun SpatialScreen(
         when (currentSubScreen) {
             null -> {
                 SpatialMainDashboard(
+                    equalizerState = state.equalizerState,
                     onBackClick = onNavigateBack,
                     onOpenSubScreen = { activeSubScreen = it }
+                )
+            }
+
+            SpatialSubScreen.EQUALIZER_13_BAND -> {
+                EqualizerSubScreen(
+                    eq = state.equalizerState,
+                    onBackClick = { activeSubScreen = null },
+                    onToggleEnabled = onSetEqualizerEnabled,
+                    onSelectPreset = onSelectEqualizerPreset,
+                    onSetBandGain = onSetEqualizerBandGain,
+                    onSetPreAmp = onSetEqualizerPreAmp,
+                    onSetBassPunch = onSetEqualizerBassPunch,
+                    onSetTrebleSparkle = onSetEqualizerTrebleSparkle
                 )
             }
 
@@ -255,11 +278,12 @@ fun SpatialScreen(
 /**
  * Main "3D Effects" Dashboard Screen:
  * Top AppBar with Title "3D Effects" and Back button.
- * Clean vertical list of EXACTLY 4 category cards without toggle switches.
+ * Clean vertical list of 5 primary audio enhancement category cards without toggle switches.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpatialMainDashboard(
+    equalizerState: EqualizerState = EqualizerState(),
     onBackClick: () -> Unit,
     onOpenSubScreen: (SpatialSubScreen) -> Unit
 ) {
@@ -301,7 +325,19 @@ private fun SpatialMainDashboard(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Acoustic Environment
+            // 1. 13-Band Pro Equalizer
+            item {
+                SpatialCategoryCard(
+                    title = "13-Band Equalizer",
+                    subtitle = if (equalizerState.isEnabled) "Active • ${equalizerState.selectedPresetName}" else "Precision frequency curves & 13 fader bands",
+                    icon = Icons.Default.GraphicEq,
+                    accentColor = Color(0xFF00E5FF), // Cyan neon glow
+                    testTag = "spatial_card_equalizer",
+                    onClick = { onOpenSubScreen(SpatialSubScreen.EQUALIZER_13_BAND) }
+                )
+            }
+
+            // 2. Acoustic Environment
             item {
                 SpatialCategoryCard(
                     title = "Acoustic Environment",
