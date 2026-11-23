@@ -3,26 +3,20 @@ package com.example.ui.components
 import android.graphics.Matrix
 import android.graphics.SweepGradient
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -33,10 +27,10 @@ import com.example.model.EdgeLightingShape
 
 /**
  * Global Dynamic Edge Lighting Overlay
- * Playback Enforced Rule:
- * - Edge lighting renders globally ONLY when active playback is running.
- * - Immediately hide and stop animation cycles when audio is paused or stopped, even if the Master Switch inside is ON.
- * - [forcePreview] can be used inside the Settings sub-screen to view live feedback even while audio is paused.
+ * Hardware-accelerated & intelligently suspended when media isn't active or UI is backgrounded:
+ * - Edge lighting renders globally ONLY when active playback is running (or [forcePreview] is enabled).
+ * - Immediately suspends animation loops and GPU draws when paused, stopped, or backgrounded.
+ * - Caps frame rate to 60 FPS with pre-allocated Shader/Matrix caches for silky-smooth zero-jank rendering.
  */
 @Composable
 fun EdgeLightingOverlay(
@@ -45,8 +39,8 @@ fun EdgeLightingOverlay(
     modifier: Modifier = Modifier,
     forcePreview: Boolean = false
 ) {
-    // Only render edge lighting strictly when enabled AND audio is playing (not when paused or stopped)
-    val shouldRender = settings.isEnabled && isPlaying
+    val lifecycleActive = rememberIsLifecycleActive()
+    val shouldRender = settings.isEnabled && (isPlaying || forcePreview) && lifecycleActive
 
     AnimatedVisibility(
         visible = shouldRender,
@@ -54,88 +48,101 @@ fun EdgeLightingOverlay(
         exit = fadeOut(animationSpec = tween(250)),
         modifier = modifier
     ) {
-        EdgeLightingContent(settings = settings, isPlaying = isPlaying)
+        EdgeLightingContent(
+            settings = settings,
+            isPlaying = isPlaying || forcePreview,
+            lifecycleActive = lifecycleActive
+        )
     }
 }
 
 @Composable
 private fun EdgeLightingContent(
     settings: EdgeLightingSettings,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    lifecycleActive: Boolean
 ) {
-    val transition = rememberInfiniteTransition(label = "edgeLightingAnim")
-
-    // Rotation phase for circulating edge lighting
+    val isActiveLoop = settings.isEnabled && isPlaying && lifecycleActive
     val durationMs = (settings.animationSpeedSec * 1000).toInt().coerceIn(800, 6000)
-    val phase by transition.animateFloat(
-        initialValue = 0f,
+
+    val phase by rememberCappedAnimationPhase(
+        isActive = isActiveLoop,
+        cycleDurationMs = durationMs,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "phase"
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS
     )
 
-    // Pulse factor when music is playing (Bass pulse reactivity)
-    val pulseAlpha by transition.animateFloat(
-        initialValue = if (settings.musicReactive && isPlaying) 0.65f else 0.90f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (isPlaying) 400 else 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
+    val pulseAlpha by rememberCappedOscillation(
+        isActive = isActiveLoop,
+        minValue = if (settings.musicReactive && isPlaying) 0.65f else 0.90f,
+        maxValue = 1.0f,
+        halfCycleMs = if (isPlaying) 400 else 1400,
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS,
+        pausedValue = 0.90f
     )
 
     val colors = settings.style.colors
-    val strokeWidthPx = settings.strokeWidthDp.coerceIn(8.0f, 18.0f).dp
+    val strokeWidthDp = settings.strokeWidthDp.coerceIn(8.0f, 18.0f).dp
+    val cornerRadiusDp = settings.cornerRadiusDp.coerceIn(0f, 32f).dp
+
+    val colorInts = remember(colors) {
+        IntArray(colors.size) { i -> colors[i].toArgb() }
+    }
+    val positions = remember(colors.size) {
+        FloatArray(colors.size) { i -> i.toFloat() / (colors.size - 1).coerceAtLeast(1) }
+    }
+
+    val shaderMatrix = remember { Matrix() }
+    var cachedSize by remember { mutableStateOf(Size.Zero) }
+    var cachedColorsRef by remember { mutableStateOf(colorInts) }
+    var cachedShader by remember { mutableStateOf<SweepGradient?>(null) }
+    var cachedBrush by remember { mutableStateOf<ShaderBrush?>(null) }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val sw = strokeWidthPx.toPx()
+        val sw = strokeWidthDp.toPx()
 
         if (w <= 0f || h <= 0f) return@Canvas
 
         val centerX = w / 2f
         val centerY = h / 2f
 
-        val colorInts = IntArray(colors.size) { i ->
-            colors[i].copy(alpha = pulseAlpha).toArgb()
+        if (cachedShader == null || cachedSize != size || cachedColorsRef !== colorInts) {
+            val shader = SweepGradient(centerX, centerY, colorInts, positions)
+            cachedShader = shader
+            cachedBrush = ShaderBrush(shader)
+            cachedSize = size
+            cachedColorsRef = colorInts
         }
-        val positions = FloatArray(colors.size) { i ->
-            i.toFloat() / (colors.size - 1).coerceAtLeast(1)
-        }
-        val sweepShader = SweepGradient(centerX, centerY, colorInts, positions)
-        val matrix = Matrix()
-        matrix.postRotate(phase * 360f, centerX, centerY)
-        sweepShader.setLocalMatrix(matrix)
 
-        val brush = ShaderBrush(sweepShader)
+        val sweepShader = cachedShader ?: return@Canvas
+        val brush = cachedBrush ?: return@Canvas
 
-        val crPx = settings.cornerRadiusDp.coerceIn(0f, 32f).dp.toPx()
+        shaderMatrix.setRotate(phase * 360f, centerX, centerY)
+        sweepShader.setLocalMatrix(shaderMatrix)
+
+        val crPx = cornerRadiusDp.toPx()
         val cornerRadius = CornerRadius(crPx, crPx)
 
         when (settings.shape) {
             EdgeLightingShape.SOLID_LINE -> {
-                // Outer soft halo strictly right at the edge
                 drawRoundRect(
                     brush = brush,
                     topLeft = Offset(sw / 2f, sw / 2f),
                     size = Size(w - sw, h - sw),
                     cornerRadius = cornerRadius,
                     style = Stroke(width = sw * 1.6f),
-                    alpha = 0.35f
+                    alpha = (0.35f * pulseAlpha).coerceIn(0f, 1f)
                 )
 
-                // Crisp, vibrant edge border
                 drawRoundRect(
                     brush = brush,
                     topLeft = Offset(sw / 2f, sw / 2f),
                     size = Size(w - sw, h - sw),
                     cornerRadius = cornerRadius,
-                    style = Stroke(width = sw)
+                    style = Stroke(width = sw),
+                    alpha = pulseAlpha
                 )
             }
             EdgeLightingShape.NEON_DOTS -> {
@@ -145,7 +152,8 @@ private fun EdgeLightingContent(
                     topLeft = Offset(sw / 2f, sw / 2f),
                     size = Size(w - sw, h - sw),
                     cornerRadius = cornerRadius,
-                    style = Stroke(width = sw * 1.3f, pathEffect = dotDash)
+                    style = Stroke(width = sw * 1.3f, pathEffect = dotDash),
+                    alpha = pulseAlpha
                 )
             }
             EdgeLightingShape.STARS, EdgeLightingShape.HEARTS, EdgeLightingShape.MUSIC_NOTES -> {
@@ -155,15 +163,16 @@ private fun EdgeLightingContent(
                     topLeft = Offset(sw / 2f, sw / 2f),
                     size = Size(w - sw, h - sw),
                     cornerRadius = cornerRadius,
-                    style = Stroke(width = sw * 1.5f, pathEffect = dashEffect)
+                    style = Stroke(width = sw * 1.5f, pathEffect = dashEffect),
+                    alpha = pulseAlpha
                 )
-                // Core border
                 drawRoundRect(
                     brush = brush,
                     topLeft = Offset(sw / 2f, sw / 2f),
                     size = Size(w - sw, h - sw),
                     cornerRadius = cornerRadius,
-                    style = Stroke(width = sw * 0.8f)
+                    style = Stroke(width = sw * 0.8f),
+                    alpha = pulseAlpha
                 )
             }
         }

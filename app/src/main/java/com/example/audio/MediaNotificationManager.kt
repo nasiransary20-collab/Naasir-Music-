@@ -17,9 +17,13 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
+import androidx.compose.ui.graphics.toArgb
 import com.example.MainActivity
 import com.example.R
 import com.example.model.RepeatMode
+import com.example.storage.SettingsPreferencesManager
 import java.io.File
 
 /**
@@ -84,7 +88,8 @@ object MediaNotificationManager {
         isEdgeLightingEnabled: Boolean = false,
         isNotificationEdgeLightingEnabled: Boolean = false,
         mediaSession: MediaSessionCompat?,
-        useSystemMediaNotification: Boolean = true
+        useSystemMediaNotification: Boolean = true,
+        allowBlockingArtworkLoad: Boolean = true
     ): Notification {
         // 1. PendingIntents
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
@@ -122,13 +127,21 @@ object MediaNotificationManager {
             context, 105, repeatIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // 2. Load clean standard album artwork
-        val artworkBitmap = loadArtworkBitmap(
-            context = context,
-            albumArtUriString = albumArtUriString,
-            audioUriString = uriString,
-            filePath = songPath
-        )
+        // 2. Load clean standard album artwork, or use non-blocking cache/fallback on Main thread
+        val cacheKey = "${albumArtUriString ?: ""}|${songPath ?: ""}|${uriString ?: ""}"
+        val realArtworkBitmap = if (allowBlockingArtworkLoad) {
+            loadArtworkBitmap(
+                context = context,
+                albumArtUriString = albumArtUriString,
+                audioUriString = uriString,
+                filePath = songPath
+            )
+        } else if (cachedArtworkKey == cacheKey) {
+            cachedArtworkBitmap
+        } else {
+            null
+        }
+        val artworkBitmap = realArtworkBitmap ?: createThemedFallbackArtworkBitmap(context, themeAccentColor)
 
         // 3. Shuffle & Repeat vector drawables for clear on/off visual state
         val shuffleDrawableRes = if (shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle_off
@@ -263,7 +276,60 @@ object MediaNotificationManager {
     }
 
     /**
-     * Loads clean standard artwork for the notification player.
+     * Generates a crisp 256x256 theme-tinted fallback artwork bitmap featuring the reference eighth-note emblem
+     * whenever a song does not have embedded or MediaStore album art.
+     */
+    fun createThemedFallbackArtworkBitmap(context: Context, forcedAccentColor: Int = 0): Bitmap? {
+        return try {
+            val size = 256
+            val theme = SettingsPreferencesManager(context).loadTheme()
+            val accentArgb = if (forcedAccentColor != 0) forcedAccentColor else theme.primaryColorInt
+
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+
+            val rawDrawable = ContextCompat.getDrawable(context, R.drawable.ic_music_note_fallback)
+            if (rawDrawable != null) {
+                val wrapped = DrawableCompat.wrap(rawDrawable.mutate())
+                DrawableCompat.setTint(wrapped, accentArgb)
+                val pad = (size * 0.14f).toInt()
+                wrapped.setBounds(pad, pad, size - pad, size - pad)
+                wrapped.draw(canvas)
+            }
+            bitmap
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Rejects degenerate 1x1 or solid-black/empty placeholder bitmaps returned by some MediaStore providers.
+     */
+    private fun isValidArtworkBitmap(bmp: Bitmap?): Boolean {
+        if (bmp == null || bmp.width <= 4 || bmp.height <= 4) return false
+        return try {
+            val samplePoints = listOf(
+                bmp.getPixel(bmp.width / 2, bmp.height / 2),
+                bmp.getPixel(bmp.width / 4, bmp.height / 4),
+                bmp.getPixel((bmp.width * 3) / 4, bmp.height / 4),
+                bmp.getPixel(bmp.width / 4, (bmp.height * 3) / 4),
+                bmp.getPixel((bmp.width * 3) / 4, (bmp.height * 3) / 4)
+            )
+            samplePoints.any { px ->
+                val a = Color.alpha(px)
+                val r = Color.red(px)
+                val g = Color.green(px)
+                val b = Color.blue(px)
+                a > 16 && (r > 10 || g > 10 || b > 10)
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    /**
+     * Loads real embedded/MediaStore album artwork, or returns null when the track has no artwork
+     * so callers can render the active theme-colored eighth-note fallback cleanly.
      */
     fun loadArtworkBitmap(
         context: Context,
@@ -286,7 +352,7 @@ object MediaNotificationManager {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, options)
                 }
-                if (options.outWidth > 0 && options.outHeight > 0) {
+                if (options.outWidth > 4 && options.outHeight > 4) {
                     var sample = 1
                     while (options.outWidth / (sample * 2) >= targetSize && options.outHeight / (sample * 2) >= targetSize) {
                         sample *= 2
@@ -298,8 +364,8 @@ object MediaNotificationManager {
                     val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
                         BitmapFactory.decodeStream(stream, null, decodeOpts)
                     }
-                    if (raw != null) {
-                        val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
+                    if (isValidArtworkBitmap(raw)) {
+                        val scaled = Bitmap.createScaledBitmap(raw!!, targetSize, targetSize, true)
                         cachedArtworkKey = cacheKey
                         cachedArtworkBitmap = scaled
                         return scaled
@@ -314,8 +380,9 @@ object MediaNotificationManager {
                 audioUriString?.contains(".wav", ignoreCase = true) == true
 
         if (!isWav) {
+            var mmr: MediaMetadataRetriever? = null
             try {
-                val mmr = MediaMetadataRetriever()
+                mmr = MediaMetadataRetriever()
                 var dataSourceSet = false
                 if (!filePath.isNullOrBlank() && File(filePath).exists()) {
                     mmr.setDataSource(filePath)
@@ -335,9 +402,8 @@ object MediaNotificationManager {
                         val picture = mmr.embeddedPicture
                         if (picture != null) {
                             val raw = BitmapFactory.decodeByteArray(picture, 0, picture.size)
-                            if (raw != null) {
-                                mmr.release()
-                                val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
+                            if (isValidArtworkBitmap(raw)) {
+                                val scaled = Bitmap.createScaledBitmap(raw!!, targetSize, targetSize, true)
                                 cachedArtworkKey = cacheKey
                                 cachedArtworkBitmap = scaled
                                 return scaled
@@ -345,8 +411,12 @@ object MediaNotificationManager {
                         }
                     }
                 }
-                mmr.release()
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    mmr?.release()
+                } catch (_: Throwable) {}
+            }
         }
 
         // 3. Try ContentResolver loadThumbnail on API 29+
@@ -357,7 +427,7 @@ object MediaNotificationManager {
                     android.util.Size(targetSize, targetSize),
                     null
                 )
-                if (bmp != null) {
+                if (isValidArtworkBitmap(bmp)) {
                     val scaled = Bitmap.createScaledBitmap(bmp, targetSize, targetSize, true)
                     cachedArtworkKey = cacheKey
                     cachedArtworkBitmap = scaled
@@ -366,39 +436,7 @@ object MediaNotificationManager {
             } catch (_: Throwable) {}
         }
 
-        // 4. Clean standard fallback album art (neutral dark slate disc)
-        val fallback = try {
-            val bitmap = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(26, 32, 44) // Slate 800
-                style = Paint.Style.FILL
-            }
-            canvas.drawRect(RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat()), paint)
-
-            paint.color = Color.rgb(74, 85, 104)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 3f
-            canvas.drawCircle(targetSize / 2f, targetSize / 2f, targetSize / 2.6f, paint)
-
-            paint.strokeWidth = 2f
-            paint.color = Color.rgb(113, 128, 150)
-            canvas.drawCircle(targetSize / 2f, targetSize / 2f, targetSize / 4f, paint)
-
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(45, 55, 72)
-            canvas.drawCircle(targetSize / 2f, targetSize / 2f, targetSize / 8f, paint)
-
-            paint.color = Color.WHITE
-            canvas.drawCircle(targetSize / 2f, targetSize / 2f, targetSize / 24f, paint)
-
-            bitmap
-        } catch (_: Throwable) {
-            null
-        }
-
-        cachedArtworkKey = cacheKey
-        cachedArtworkBitmap = fallback
-        return fallback
+        // No real artwork found -> return null so UI & notification render the theme-colored eighth-note fallback
+        return null
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -26,6 +27,10 @@ import com.example.model.DpsProfile
 import com.example.model.EqualizerFrequencies
 import com.example.model.EqualizerPresets
 import com.example.model.EqualizerState
+import com.example.model.Naasir3dAudioState
+import com.example.model.Naasir3dPreset
+import com.example.model.ReverbPreset
+import com.example.model.reverbPresets
 import com.example.model.RepeatMode
 import com.example.model.Song
 import com.example.model.SpatialEnvironment
@@ -45,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
@@ -78,6 +84,8 @@ data class PlayerState(
     val reverbWetDryMix: Float = 0.70f, // 0.0f to 1.0f
     val reverbDecayTime: Float = 2.0f, // 0.1f to 5.0f seconds
     val spatialEnvironment: SpatialEnvironment = SpatialEnvironment.STUDIO_DRY,
+    // Naasir 3D Audio Effect State (Dedicated 3D Reverb & Echo DSP Engine)
+    val naasir3dState: Naasir3dAudioState = Naasir3dAudioState(),
     // DPS Audio Engine
     val dpsEnabled: Boolean = false,
     val dpsProfile: DpsProfile = DpsProfile.MUSIC,
@@ -95,6 +103,17 @@ data class PlayerState(
     val delayTimeMs: Int = 350, // 50ms to 1000ms (default 350ms)
     val delayFeedbackPercent: Int = 40, // 0% to 85% (default 40%)
     val delayMixPercent: Int = 30, // 0% to 100% (default 30%)
+    // 64-Bit Custom Audio Engine & Direct Volume Control (DVC)
+    val is64BitAudioEngine: Boolean = true,
+    val isDvcEnabled: Boolean = true,
+    val dvcHeadroomDb: Float = -2.0f,
+    // AAudio / Oboe Native Low-Latency Engine & Mixer Bypass
+    val isAaudioEngineEnabled: Boolean = true,
+    val isMixerBypassed: Boolean = true,
+    val isOboeExclusiveMode: Boolean = true,
+    val isBitPerfectOutput: Boolean = true,
+    val aaudioBufferMultiplier: Int = 2, // 2x burst = double buffer (Oboe standard)
+    val aaudioTelemetry: AudioEngineTelemetry = AudioEngineTelemetry(),
     // In-memory Favorite song IDs set (session-only)
     val favoriteIds: Set<Long> = emptySet(),
     // Long-Press Fast-Forward (2x speed) & Continuous Rewind states
@@ -102,7 +121,8 @@ data class PlayerState(
     val isRewinding: Boolean = false,
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
-    val playSessionId: Long = 0L
+    val playSessionId: Long = 0L,
+    val audioSessionId: Int = 0
 )
 
 class AudioPlayerManager(
@@ -120,6 +140,7 @@ class AudioPlayerManager(
     private var hardwareEqualizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var dynamicsProcessing: DynamicsProcessing? = null
+    private val effectsLock = Any()
     private var currentAttachedAudioSessionId: Int = -1
     private var lastAcousticPreset: Short = -1
     private var lastAcousticActive: Boolean = false
@@ -133,9 +154,17 @@ class AudioPlayerManager(
     // Dedicated Real-time Stereo Delay / Echo DSP Processor
     val stereoDelayProcessor = StereoDelayAudioProcessor()
 
-    private val _state = MutableStateFlow(PlayerState())
+    // 64-Bit Custom Audio Engine & Direct Volume Control (DVC)
+    val customAudioEngine64Bit = CustomAudioEngine64Bit.getInstance(context)
+
+    // AAudio / Oboe Low-Latency Native Audio Engine (Mixer Bypass)
+    val aaudioNativeEngine = AaudioNativeAudioEngine.getInstance(context)
+
+    private val _state = MutableStateFlow(PlayerState(aaudioTelemetry = aaudioNativeEngine.getTelemetry()))
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
+    private val playlistLock = Any()
+    @Volatile
     private var playlist: List<Song> = emptyList()
     private var progressJob: Job? = null
     private var virtualProgressJob: Job? = null
@@ -158,12 +187,78 @@ class AudioPlayerManager(
     private var randomTargetTimer: Int = 0
 
     // For shuffle queue
+    @Volatile
     private var shuffledIndices: List<Int> = emptyList()
     private var currentShufflePointer: Int = 0
 
     private var isUserInitiatedPlay: Boolean = false
     @Volatile
     private var isSwitchingTrack: Boolean = false
+
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var pausedByAudioFocusLoss: Boolean = false
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByAudioFocusLoss = false
+                if (_state.value.isPlaying) {
+                    pause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (_state.value.isPlaying) {
+                    pausedByAudioFocusLoss = true
+                    pause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByAudioFocusLoss && !_state.value.isPlaying) {
+                    pausedByAudioFocusLoss = false
+                    play()
+                }
+            }
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                    .build().also { audioFocusRequest = it }
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusChangeListener)
+            }
+        } catch (_: Throwable) {}
+    }
 
     private val prefsManager by lazy { SettingsPreferencesManager(context) }
 
@@ -181,7 +276,69 @@ class AudioPlayerManager(
         prefs.saveRepeatMode(_state.value.repeatMode.name)
     }
 
-    fun getPlaylist(): List<Song> = playlist
+    fun getPlaylist(): List<Song> = synchronized(playlistLock) { playlist }
+
+    @Volatile
+    private var allLibrarySongs: List<Song> = emptyList()
+
+    fun setAllLibrarySongs(songs: List<Song>) {
+        if (songs.isNotEmpty()) {
+            allLibrarySongs = songs.distinctBy { it.id }
+        }
+    }
+
+    fun getAllLibrarySongs(): List<Song> = synchronized(playlistLock) {
+        if (allLibrarySongs.isNotEmpty()) allLibrarySongs else playlist
+    }
+
+    fun findSongByTitle(title: String): Song? {
+        if (title.isBlank()) return null
+        val inPlaylist = playlist.find { titlesMatch(it.title, title) }
+        if (inPlaylist != null) return inPlaylist
+
+        val inLibrary = allLibrarySongs.find { titlesMatch(it.title, title) }
+        if (inLibrary != null) return inLibrary
+
+        return null
+    }
+
+    /**
+     * Strict party track matching: requires exact normalized title match AND duration within ±2000ms
+     * (when both durations are known) so two different files with similar names never desync.
+     */
+    fun findSongByTitleStrict(title: String, expectedDurationMs: Long = 0L): Song? {
+        if (title.isBlank()) return null
+        val target = normalizeTitle(title)
+        if (target.isEmpty()) return null
+
+        fun matchesStrictly(song: Song): Boolean {
+            if (normalizeTitle(song.title) != target) return false
+            if (expectedDurationMs > 0L && song.durationMs > 0L) {
+                if (abs(song.durationMs - expectedDurationMs) > 2000L) return false
+            }
+            return true
+        }
+
+        return playlist.find(::matchesStrictly) ?: allLibrarySongs.find(::matchesStrictly)
+    }
+
+    private fun normalizeTitle(raw: String): String {
+        return raw.trim().lowercase()
+            .removeSuffix(".mp3").removeSuffix(".m4a").removeSuffix(".flac")
+            .removeSuffix(".wav").removeSuffix(".aac").removeSuffix(".ogg")
+            .trim()
+    }
+
+    private fun titlesMatch(title1: String, title2: String): Boolean {
+        val t1 = normalizeTitle(title1)
+        val t2 = normalizeTitle(title2)
+        if (t1.isEmpty() || t2.isEmpty()) return false
+        if (t1 == t2) return true
+        if (t1.length >= 3 && t2.length >= 3) {
+            if (t1.contains(t2) || t2.contains(t1)) return true
+        }
+        return false
+    }
 
     fun isPartyGuest(): Boolean {
         return try {
@@ -285,46 +442,84 @@ class AudioPlayerManager(
         }
     }
 
-    fun setPlaylist(songs: List<Song>) {
-        val idsChanged = playlist.map { it.id } != songs.map { it.id }
-        playlist = songs
-        if (idsChanged) {
-            updateShuffleList()
+    private fun removeFromPlaylistSafe(songId: Long): List<Song> {
+        return synchronized(playlistLock) {
+            val filtered = playlist.filter { it.id != songId }
+            if (filtered.size != playlist.size) {
+                playlist = filtered
+                updateShuffleList()
+            }
+            playlist
         }
+    }
+
+    fun setPlaylist(songs: List<Song>) {
+        val dedupedSongs = songs.distinctBy { it.id }
         val cur = _state.value.currentSong
+        val isActivelyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Throwable) { false })
+
+        val updated = cur?.let { c -> dedupedSongs.find { it.id == c.id } }
+        val isProtectedCurrentTrack = cur != null && (
+            cur.isDemoTrack || cur.id < 0L || cur.id == 999999L || cur.id == 888888L
+        )
+        val shouldPreserveCurrentInPlaylist = cur != null &&
+            updated == null &&
+            (isActivelyPlaying || isProtectedCurrentTrack || mediaPlayer != null)
+
+        val effectivePlaylist = if (shouldPreserveCurrentInPlaylist && cur != null) {
+            listOf(cur) + dedupedSongs
+        } else {
+            dedupedSongs
+        }
+
+        synchronized(playlistLock) {
+            if (dedupedSongs.isNotEmpty() && (allLibrarySongs.isEmpty() || dedupedSongs.size >= allLibrarySongs.size)) {
+                allLibrarySongs = dedupedSongs
+            }
+            val idsChanged = playlist.map { it.id } != effectivePlaylist.map { it.id }
+            playlist = effectivePlaylist
+            if (idsChanged) {
+                updateShuffleList()
+            }
+        }
+
         if (cur != null) {
-            val updated = songs.find { it.id == cur.id }
-            if (updated != null && updated != cur) {
-                _state.update { it.copy(currentSong = updated) }
-                if (MediaPlaybackService.isServiceRunning) {
-                    MediaPlaybackService.startOrUpdate(
-                        context = context,
-                        song = updated,
-                        isPlaying = _state.value.isPlaying,
-                        positionMs = _state.value.currentPositionMs,
-                        durationMs = _state.value.durationMs
-                    )
+            if (updated != null) {
+                val metadataChanged = updated.title != cur.title ||
+                    updated.artist != cur.artist ||
+                    updated.album != cur.album ||
+                    updated.customAlbumArtUri != cur.customAlbumArtUri ||
+                    updated.albumArtUri != cur.albumArtUri ||
+                    updated.uri != cur.uri ||
+                    updated.path != cur.path ||
+                    updated.playCount != cur.playCount
+
+                if (metadataChanged) {
+                    _state.update { it.copy(currentSong = updated) }
+                    val displayChanged = updated.title != cur.title ||
+                        updated.artist != cur.artist ||
+                        updated.album != cur.album ||
+                        updated.customAlbumArtUri != cur.customAlbumArtUri ||
+                        updated.albumArtUri != cur.albumArtUri
+                    if (displayChanged && MediaPlaybackService.isServiceRunning) {
+                        MediaPlaybackService.startOrUpdate(
+                            context = context,
+                            song = updated,
+                            isPlaying = _state.value.isPlaying,
+                            positionMs = _state.value.currentPositionMs,
+                            durationMs = _state.value.durationMs
+                        )
+                    }
                 }
-            } else if (updated == null && songs.isNotEmpty()) {
+            } else if (!shouldPreserveCurrentInPlaylist && dedupedSongs.isNotEmpty()) {
                 if (isPartyGuest()) {
                     Log.d(TAG, "setPlaylist: suppressed autoloading local track while connected as party guest")
                     return
                 }
                 val wasPlaying = _state.value.isPlaying
-                try {
-                    val p = mediaPlayer
-                    mediaPlayer = null
-                    if (p != null) {
-                        try { p.setOnErrorListener(null) } catch (_: Throwable) {}
-                        try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
-                        try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
-                        try { p.reset() } catch (_: Throwable) {}
-                        try { p.release() } catch (_: Throwable) {}
-                    }
-                    releaseEffects()
-                } catch (_: Throwable) {}
+                releaseCurrentMediaPlayerSafe()
                 stopProgressTracker()
-                val nextSong = songs.first()
+                val nextSong = dedupedSongs.first()
                 _state.update {
                     it.copy(
                         currentSong = nextSong,
@@ -335,22 +530,11 @@ class AudioPlayerManager(
                 }
                 if (wasPlaying && isUserInitiatedPlay) {
                     playSong(nextSong, autoPlay = true)
-                } else {
-                    loadSongSilently(nextSong, 0L)
+                } else if (MediaPlaybackService.isServiceRunning) {
+                    notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
                 }
-            } else if (updated == null && songs.isEmpty()) {
-                try {
-                    val p = mediaPlayer
-                    mediaPlayer = null
-                    if (p != null) {
-                        try { p.setOnErrorListener(null) } catch (_: Throwable) {}
-                        try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
-                        try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
-                        try { p.reset() } catch (_: Throwable) {}
-                        try { p.release() } catch (_: Throwable) {}
-                    }
-                    releaseEffects()
-                } catch (_: Throwable) {}
+            } else if (!shouldPreserveCurrentInPlaylist && dedupedSongs.isEmpty()) {
+                releaseCurrentMediaPlayerSafe()
                 stopProgressTracker()
                 _state.update {
                     it.copy(
@@ -366,51 +550,122 @@ class AudioPlayerManager(
         }
     }
 
-    fun removeSong(songId: Long) {
+    private fun releaseCurrentMediaPlayerSafe() {
+        isSwitchingTrack = true
+        val oldPlayer = mediaPlayer
+        mediaPlayer = null
+        if (oldPlayer != null) {
+            try { oldPlayer.setOnErrorListener(null) } catch (_: Throwable) {}
+            try { oldPlayer.setOnCompletionListener(null) } catch (_: Throwable) {}
+        }
+        val detachedEffects = synchronized(effectsLock) {
+            detachEffectsLocked()
+        }
+        isSwitchingTrack = false
+        if (oldPlayer != null || detachedEffects.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                if (oldPlayer != null) {
+                    try { if (oldPlayer.isPlaying) oldPlayer.stop() } catch (_: Throwable) {}
+                    try { oldPlayer.reset() } catch (_: Throwable) {}
+                    try { oldPlayer.release() } catch (_: Throwable) {}
+                }
+                releaseDetachedEffects(detachedEffects)
+            }
+        }
+    }
+
+    suspend fun releaseMediaPlayerIfHolding(songId: Long): Boolean = withContext(Dispatchers.Main.immediate) {
+        val current = _state.value.currentSong
+        val wasPlayingTarget = _state.value.isPlaying && current?.id == songId
+        val activeJob = prepareJob
+        if (preparingSongId == songId || current?.id == songId) {
+            try { activeJob?.cancel() } catch (_: Throwable) {}
+            prepareJob = null
+            preparingSongId = null
+            preparingTrackKey = ""
+            if (activeJob != null) {
+                withTimeoutOrNull(800L) {
+                    try { activeJob.join() } catch (_: Throwable) {}
+                }
+            }
+        }
+        if (current?.id == songId) {
+            rewindJob?.cancel()
+            rewindJob = null
+            releaseCurrentMediaPlayerSafe()
+            stopProgressTracker()
+            stopVirtualProgressTracker()
+            _state.update { it.copy(isPlaying = false, isFastForwarding = false, isRewinding = false) }
+            VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+            if (MediaPlaybackService.isServiceRunning) {
+                notifyServiceState(song = current, isPlaying = false)
+            }
+        }
+        wasPlayingTarget
+    }
+
+    fun removeSong(songId: Long, autoAdvanceIfWasPlaying: Boolean? = null) {
         scope.launch(Dispatchers.Main.immediate) {
-            val wasPlaying = _state.value.isPlaying
+            val wasPlaying = autoAdvanceIfWasPlaying ?: _state.value.isPlaying
             val current = _state.value.currentSong
             val isCurrentBeingDeleted = current?.id == songId
 
-            playlist = playlist.filter { it.id != songId }
-            updateShuffleList()
+            val activeJob = prepareJob
+            if (preparingSongId == songId || isCurrentBeingDeleted) {
+                try { activeJob?.cancel() } catch (_: Throwable) {}
+                prepareJob = null
+                preparingSongId = null
+                preparingTrackKey = ""
+                if (activeJob != null) {
+                    withTimeoutOrNull(800L) {
+                        try { activeJob.join() } catch (_: Throwable) {}
+                    }
+                }
+            }
+
+            val remainingSnapshot = synchronized(playlistLock) {
+                playlist = playlist.filter { it.id != songId }
+                allLibrarySongs = allLibrarySongs.filter { it.id != songId }
+                updateShuffleList()
+                playlist
+            }
+
+            if (_state.value.favoriteIds.contains(songId)) {
+                _state.update { it.copy(favoriteIds = it.favoriteIds - songId) }
+                prefsManager.saveFavorites(_state.value.favoriteIds)
+            }
 
             if (isCurrentBeingDeleted) {
-                try {
-                    val p = mediaPlayer
-                    mediaPlayer = null
-                    if (p != null) {
-                        try { p.setOnErrorListener(null) } catch (_: Throwable) {}
-                        try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
-                        try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
-                        try { p.reset() } catch (_: Throwable) {}
-                        try { p.release() } catch (_: Throwable) {}
-                    }
-                    releaseEffects()
-                } catch (_: Throwable) {}
-
+                rewindJob?.cancel()
+                rewindJob = null
+                releaseCurrentMediaPlayerSafe()
                 stopProgressTracker()
+                stopVirtualProgressTracker()
 
-                if (playlist.isNotEmpty()) {
-                    val nextSong = playlist.first()
+                if (remainingSnapshot.isNotEmpty()) {
+                    val nextSong = remainingSnapshot.first()
                     _state.update {
                         it.copy(
                             currentSong = nextSong,
                             isPlaying = false,
+                            isFastForwarding = false,
+                            isRewinding = false,
                             durationMs = nextSong.durationMs,
                             currentPositionMs = 0L
                         )
                     }
                     if (wasPlaying && isUserInitiatedPlay) {
                         playSong(nextSong, autoPlay = true)
-                    } else {
-                        loadSongSilently(nextSong, 0L)
+                    } else if (MediaPlaybackService.isServiceRunning) {
+                        notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
                     }
                 } else {
                     _state.update {
                         it.copy(
                             currentSong = null,
                             isPlaying = false,
+                            isFastForwarding = false,
+                            isRewinding = false,
                             durationMs = 0L,
                             currentPositionMs = 0L
                         )
@@ -426,21 +681,14 @@ class AudioPlayerManager(
         prepareJob?.cancel()
         prepareJob = null
         preparingSongId = null
+        preparingTrackKey = ""
+        lastSyncSpeedApplied = 1.0f
         scope.launch(Dispatchers.Main.immediate) {
-            try {
-                val p = mediaPlayer
-                mediaPlayer = null
-                if (p != null) {
-                    try { p.setOnErrorListener(null) } catch (_: Throwable) {}
-                    try { p.setOnCompletionListener(null) } catch (_: Throwable) {}
-                    try { if (p.isPlaying) p.stop() } catch (_: Throwable) {}
-                    try { p.reset() } catch (_: Throwable) {}
-                    try { p.release() } catch (_: Throwable) {}
-                }
-                releaseEffects()
-            } catch (_: Throwable) {}
+            rewindJob?.cancel()
+            rewindJob = null
+            releaseCurrentMediaPlayerSafe()
             stopProgressTracker()
-            _state.update { it.copy(isPlaying = false) }
+            _state.update { it.copy(isPlaying = false, isFastForwarding = false, isRewinding = false) }
             VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
             MediaPlaybackService.stop(context)
         }
@@ -462,7 +710,9 @@ class AudioPlayerManager(
         val cur = _state.value.currentSong ?: return
         val updated = cur.copy(customAlbumArtUri = artUriString)
         _state.update { it.copy(currentSong = updated) }
-        playlist = playlist.map { if (it.id == cur.id) updated else it }
+        synchronized(playlistLock) {
+            playlist = playlist.map { if (it.id == cur.id) updated else it }
+        }
         if (MediaPlaybackService.isServiceRunning) {
             MediaPlaybackService.startOrUpdate(
                 context = context,
@@ -475,19 +725,52 @@ class AudioPlayerManager(
     }
 
     private fun updateShuffleList() {
-        if (playlist.isEmpty()) {
-            shuffledIndices = emptyList()
+        synchronized(playlistLock) {
+            if (playlist.isEmpty()) {
+                shuffledIndices = emptyList()
+                currentShufflePointer = 0
+                return
+            }
+            shuffledIndices = playlist.indices.shuffled()
             currentShufflePointer = 0
-            return
         }
-        shuffledIndices = playlist.indices.shuffled()
-        currentShufflePointer = 0
     }
 
     private val prepareMutex = Mutex()
     private var prepareJob: Job? = null
     @Volatile
     private var preparingSongId: Long? = null
+    @Volatile
+    private var preparingTrackKey: String = ""
+    @Volatile
+    var onPartyStreamError: ((Song) -> Unit)? = null
+    @Volatile
+    private var lastSyncSpeedApplied: Float = 1.0f
+    @Volatile
+    private var lastSeekSnapTimeMs: Long = 0L
+
+    private fun buildTrackKey(title: String, uri: Uri?): String {
+        return "${normalizeTitle(title)}|${uri?.toString() ?: ""}"
+    }
+
+    fun isPlayingOrPreparingTrack(title: String, uri: Uri? = null): Boolean {
+        val normTitle = normalizeTitle(title)
+        if (normTitle.isEmpty()) return false
+        val prepKey = preparingTrackKey
+        if (prepKey.isNotEmpty()) {
+            val prepTitle = prepKey.substringBefore("|")
+            val prepUri = prepKey.substringAfter("|", "")
+            if (prepTitle == normTitle && (uri == null || uri == Uri.EMPTY || prepUri == uri.toString())) {
+                return true
+            }
+        }
+        val cur = _state.value.currentSong ?: return false
+        if (cur.id == -999L) return false
+        if (normalizeTitle(cur.title) != normTitle) return false
+        return uri == null || uri == Uri.EMPTY || cur.uri == uri
+    }
+
+    fun isPreparingAnyTrack(): Boolean = preparingTrackKey.isNotEmpty()
 
     fun loadSongSilently(song: Song, initialPositionMs: Long = 0L) {
         if (isPartyGuest()) return
@@ -515,21 +798,27 @@ class AudioPlayerManager(
             val cloudTitle = try { com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value.syncedTitle } catch (_: Throwable) { "" }
             val localTitle = try { com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value.syncedSongTitle } catch (_: Throwable) { "" }
             val partyTitle = cloudTitle.ifEmpty { localTitle }
-            val isPartyTrack = song.id == 999999L || song.id == -999L ||
-                    (partyTitle.isNotEmpty() && song.title.equals(partyTitle, ignoreCase = true))
+            val isPartyTrack = song.id == 999999L || song.id == 888888L || song.id == -999L ||
+                    (partyTitle.isNotEmpty() && titlesMatch(song.title, partyTitle))
             if (!isPartyTrack) {
                 Log.w(TAG, "Blocked playback of local song '${song.title}' while connected as party guest!")
                 return
             }
         }
-        if (isPartyHost()) {
+        val trackKey = buildTrackKey(song.title, song.uri)
+        if (isSyncCommand && preparingTrackKey == trackKey && prepareJob?.isActive == true) {
+            // Already actively preparing this exact synced track; do not cancel/restart mid-buffer!
+            return
+        }
+        if (isPartyHost() && !isSyncCommand) {
             try {
-                com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
+                com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song, autoPlay, initialPositionMs)
                 com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = autoPlay, positionMs = initialPositionMs)
             } catch (_: Throwable) {}
         }
         isUserInitiatedPlay = true
         preparingSongId = song.id
+        preparingTrackKey = trackKey
         prepareJob?.cancel()
         prepareJob = scope.launch(Dispatchers.IO) {
             try {
@@ -540,6 +829,9 @@ class AudioPlayerManager(
             } finally {
                 if (preparingSongId == song.id) {
                     preparingSongId = null
+                }
+                if (preparingTrackKey == trackKey) {
+                    preparingTrackKey = ""
                 }
             }
         }
@@ -558,7 +850,8 @@ class AudioPlayerManager(
                     currentLoadedSong.title.equals(song.title, ignoreCase = true) &&
                     currentLoadedSong.uri == song.uri
             if (isExactSameTrack && activePlayer != null) {
-                if (autoPlay && isUserInitiatedPlay) {
+                val shouldAutoStart = autoPlay && (isUserInitiatedPlay || isPartyGuest())
+                if (shouldAutoStart) {
                     withContext(Dispatchers.Main.immediate) {
                         play()
                     }
@@ -608,9 +901,8 @@ class AudioPlayerManager(
                             _state.update { it.copy(isPlaying = false) }
                             try { mp.reset() } catch (_: Throwable) {}
                             if (fileMissing && curSong != null && !isPartyGuest()) {
-                                playlist = playlist.filter { it.id != curSong.id }
-                                updateShuffleList()
-                                if (playlist.isNotEmpty() && isUserInitiatedPlay) {
+                                val remaining = removeFromPlaylistSafe(curSong.id)
+                                if (remaining.isNotEmpty() && isUserInitiatedPlay) {
                                     playNext(forceAutoPlay = true)
                                 }
                             }
@@ -622,6 +914,9 @@ class AudioPlayerManager(
                                 _state.update { it.copy(isPlaying = false) }
                             }
                         }
+                        if (isPartyGuest() && curSong != null) {
+                            onPartyStreamError?.invoke(curSong)
+                        }
                     }
                     true
                 }
@@ -631,12 +926,21 @@ class AudioPlayerManager(
                 player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
             } catch (_: Throwable) {}
 
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
+            val attrBuilder = AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+
+            if (_state.value.isAaudioEngineEnabled && _state.value.isMixerBypassed) {
+                // Low-Latency native hardware routing: Bypasses standard Android AudioFlinger mixer
+                attrBuilder.setFlags(AudioAttributes.FLAG_LOW_LATENCY)
+            }
+            if (_state.value.isBitPerfectOutput && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    attrBuilder.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+                } catch (_: Throwable) {}
+            }
+
+            player.setAudioAttributes(attrBuilder.build())
 
             // Safe data source loading without premature closing of descriptors
             try {
@@ -648,18 +952,17 @@ class AudioPlayerManager(
                     isSwitchingTrack = false
                     try { player.release() } catch (_: Throwable) {}
                     if (!isPartyGuest()) {
-                        playlist = playlist.filter { it.id != song.id }
-                        updateShuffleList()
-                        if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                        val remaining = removeFromPlaylistSafe(song.id)
+                        if (remaining.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
                             scope.launch(Dispatchers.Main.immediate) {
                                 playNext(forceAutoPlay = true)
                             }
                         } else {
                             _state.update {
                                 it.copy(
-                                    currentSong = playlist.firstOrNull(),
+                                    currentSong = remaining.firstOrNull(),
                                     isPlaying = false,
-                                    durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                    durationMs = remaining.firstOrNull()?.durationMs ?: 0L,
                                     currentPositionMs = 0L
                                 )
                             }
@@ -680,18 +983,17 @@ class AudioPlayerManager(
                             isSwitchingTrack = false
                             try { player.release() } catch (_: Throwable) {}
                             if (!isPartyGuest()) {
-                                playlist = playlist.filter { it.id != song.id }
-                                updateShuffleList()
-                                if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                                val remaining = removeFromPlaylistSafe(song.id)
+                                if (remaining.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
                                     scope.launch(Dispatchers.Main.immediate) {
                                         playNext(forceAutoPlay = true)
                                     }
                                 } else {
                                     _state.update {
                                         it.copy(
-                                            currentSong = playlist.firstOrNull(),
+                                            currentSong = remaining.firstOrNull(),
                                             isPlaying = false,
-                                            durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                            durationMs = remaining.firstOrNull()?.durationMs ?: 0L,
                                             currentPositionMs = 0L
                                         )
                                     }
@@ -721,18 +1023,17 @@ class AudioPlayerManager(
                 isSwitchingTrack = false
                 try { player.release() } catch (_: Throwable) {}
                 if (!isPartyGuest()) {
-                    playlist = playlist.filter { it.id != song.id }
-                    updateShuffleList()
-                    if (playlist.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
+                    val remaining = removeFromPlaylistSafe(song.id)
+                    if (remaining.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
                         scope.launch(Dispatchers.Main.immediate) {
                             playNext(forceAutoPlay = true)
                         }
                     } else {
                         _state.update {
                             it.copy(
-                                currentSong = playlist.firstOrNull(),
+                                currentSong = remaining.firstOrNull(),
                                 isPlaying = false,
-                                durationMs = playlist.firstOrNull()?.durationMs ?: 0L,
+                                durationMs = remaining.firstOrNull()?.durationMs ?: 0L,
                                 currentPositionMs = 0L
                             )
                         }
@@ -740,6 +1041,7 @@ class AudioPlayerManager(
                 } else {
                     Log.w(TAG, "Party guest prepare error suppressed from falling back to local songs")
                     _state.update { it.copy(isPlaying = false) }
+                    onPartyStreamError?.invoke(song)
                 }
                 return@withContext
             }
@@ -753,13 +1055,15 @@ class AudioPlayerManager(
             mediaPlayer = player
 
             val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
-            if (autoPlay && isUserInitiatedPlay) {
+            val shouldAutoStart = autoPlay && (isUserInitiatedPlay || isPartyGuest())
+            if (shouldAutoStart) {
                 if (sessionId > 0) {
                     initAudioEffects(sessionId)
                 }
                 applySpatialSettings()
                 applyEqualizerBands()
                 applyPlaybackParams()
+                applyNaasir3dAudioEffect()
             }
 
             val dur = try {
@@ -776,7 +1080,8 @@ class AudioPlayerManager(
                 try { player.isLooping = true } catch (_: Throwable) {}
             }
 
-            if (autoPlay && isUserInitiatedPlay) {
+            if (shouldAutoStart) {
+                requestAudioFocus()
                 if (initialSeekPos > 0L) {
                     try { player.seekTo(initialSeekPos.toInt()) } catch (_: Throwable) {}
                 }
@@ -801,16 +1106,16 @@ class AudioPlayerManager(
                         isPlaying = true,
                         durationMs = dur,
                         currentPositionMs = initialSeekPos.coerceAtLeast(0L),
-                        playSessionId = it.playSessionId + 1
+                        playSessionId = it.playSessionId + 1,
+                        audioSessionId = sessionId
                     )
                 }
                 startProgressTracker()
                 notifyServiceState(song = song, isPlaying = true, pos = initialSeekPos.coerceAtLeast(0L), dur = dur)
                 if (isPartyHost()) {
                     try {
-                        com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySongChanged(song)
                         com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, initialSeekPos.coerceAtLeast(0L))
-                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = true, positionMs = initialSeekPos.coerceAtLeast(0L))
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, initialSeekPos.coerceAtLeast(0L), dur, action = "PLAY")
                     } catch (_: Throwable) {}
                 }
             } else {
@@ -832,16 +1137,18 @@ class AudioPlayerManager(
                         currentSong = song,
                         isPlaying = false,
                         durationMs = dur,
-                        currentPositionMs = targetPos.toLong()
+                        currentPositionMs = targetPos.toLong(),
+                        audioSessionId = sessionId
                     )
                 }
                 notifyServiceState(song = song, isPlaying = false, pos = targetPos.toLong(), dur = dur)
                 if (isPartyHost()) {
                     try {
-                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostSongChanged(song, isPlaying = false, positionMs = targetPos.toLong())
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, targetPos.toLong(), dur, action = "PAUSE")
                     } catch (_: Throwable) {}
                 }
             }
+            lastSyncSpeedApplied = 1.0f
             isSwitchingTrack = false
         }
     }
@@ -907,6 +1214,69 @@ class AudioPlayerManager(
         }
     }
 
+    /**
+     * Steer playback tempo to achieve lockstep synchronization with the party host.
+     * Uses a deadband (±110ms) + cached playback speed so Android MediaPlayer never clicks/stutters,
+     * and smoothly pulls drift back to 1.0x as phase locks in.
+     */
+    fun adjustSyncTempo(targetPositionMs: Long, isExplicitSeek: Boolean = false) {
+        val player = mediaPlayer
+        if (player == null) {
+            if (_state.value.currentSong?.id == -999L) {
+                val curPos = _state.value.currentPositionMs
+                if (abs(curPos - targetPositionMs) > 150L) {
+                    _state.update { it.copy(currentPositionMs = targetPositionMs.coerceIn(0L, it.durationMs)) }
+                }
+            }
+            return
+        }
+
+        try {
+            val realPlaying = try { player.isPlaying } catch (_: Throwable) { false }
+            if (!realPlaying && !_state.value.isPlaying) return
+
+            val curPos = try { player.currentPosition.toLong() } catch (_: Throwable) { _state.value.currentPositionMs }
+            val drift = curPos - targetPositionMs // positive = guest ahead, negative = guest behind
+            val absDrift = abs(drift)
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+
+            if (absDrift > 1300L && (isExplicitSeek || nowMs - lastSeekSnapTimeMs > 1500L)) {
+                // Large desync (> 1.3s): snap seek immediately
+                lastSeekSnapTimeMs = nowMs
+                val snapTarget = targetPositionMs.coerceAtLeast(0L).toInt()
+                try { player.seekTo(snapTarget) } catch (_: Throwable) {}
+                _state.update { it.copy(currentPositionMs = targetPositionMs.coerceAtLeast(0L)) }
+                if (lastSyncSpeedApplied != 1.0f) {
+                    val params = try { player.playbackParams } catch (_: Throwable) { PlaybackParams() }
+                    params.speed = 1.0f
+                    params.pitch = 1.0f
+                    player.playbackParams = params
+                    lastSyncSpeedApplied = 1.0f
+                }
+                return
+            }
+
+            val desiredSpeed = when {
+                drift < -450L -> 1.05f
+                drift < -110L -> 1.02f
+                drift > 450L -> 0.95f
+                drift > 110L -> 0.98f
+                absDrift <= 65L -> 1.0f
+                else -> lastSyncSpeedApplied // hysteresis zone 65ms..110ms avoids boundary oscillation
+            }
+
+            if (abs(desiredSpeed - lastSyncSpeedApplied) > 0.002f) {
+                val params = try { player.playbackParams } catch (_: Throwable) { PlaybackParams() }
+                params.speed = desiredSpeed
+                params.pitch = 1.0f
+                player.playbackParams = params
+                lastSyncSpeedApplied = desiredSpeed
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "adjustSyncTempo error: ${t.message}")
+        }
+    }
+
     fun syncPlay() {
         scope.launch(Dispatchers.Main.immediate) {
             val player = mediaPlayer
@@ -920,7 +1290,7 @@ class AudioPlayerManager(
                 } catch (t: Throwable) {
                     Log.w(TAG, "syncPlay error: ${t.message}")
                 }
-            } else if (curSong != null && curSong.id != -999L) {
+            } else if (preparingTrackKey.isEmpty() && curSong != null && curSong.id != -999L) {
                 playSong(curSong, autoPlay = true, isSyncCommand = true)
             } else if (curSong?.id == -999L) {
                 _state.update { it.copy(isPlaying = true) }
@@ -933,10 +1303,19 @@ class AudioPlayerManager(
         scope.launch(Dispatchers.Main.immediate) {
             val player = mediaPlayer
             try {
+                if (lastSyncSpeedApplied != 1.0f && player != null) {
+                    try {
+                        val params = player.playbackParams
+                        params.speed = 1.0f
+                        params.pitch = 1.0f
+                        player.playbackParams = params
+                    } catch (_: Throwable) {}
+                    lastSyncSpeedApplied = 1.0f
+                }
                 if (player?.isPlaying == true) {
                     player.pause()
                 }
-            } catch (t: Throwable) {}
+            } catch (_: Throwable) {}
             _state.update { it.copy(isPlaying = false) }
             stopProgressTracker()
             stopVirtualProgressTracker()
@@ -951,27 +1330,29 @@ class AudioPlayerManager(
         }
 
         isUserInitiatedPlay = true
-        if (playlist.isEmpty()) return
+        val current = _state.value.currentSong
         val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
         val shouldAutoPlay = forceAutoPlay ?: isCurrentlyPlaying
-        val current = _state.value.currentSong
-        val nextSong: Song = if (_state.value.shuffleEnabled) {
-            if (shuffledIndices.isEmpty()) updateShuffleList()
-            if (shuffledIndices.isEmpty()) {
-                playlist.first()
+        val nextSong: Song = synchronized(playlistLock) {
+            if (playlist.isEmpty()) return
+            if (_state.value.shuffleEnabled) {
+                if (shuffledIndices.isEmpty() || shuffledIndices.size != playlist.size) updateShuffleList()
+                if (shuffledIndices.isEmpty()) {
+                    playlist.first()
+                } else {
+                    currentShufflePointer = (currentShufflePointer + 1) % shuffledIndices.size
+                    val targetIdx = shuffledIndices.getOrElse(currentShufflePointer) { 0 }
+                    playlist.getOrElse(targetIdx) { playlist.first() }
+                }
             } else {
-                currentShufflePointer = (currentShufflePointer + 1) % shuffledIndices.size
-                val targetIdx = shuffledIndices.getOrElse(currentShufflePointer) { 0 }
-                playlist.getOrElse(targetIdx) { playlist.first() }
+                val currentIdx = playlist.indexOfFirst { it.id == current?.id }
+                val nextIdx = if (currentIdx in playlist.indices) {
+                    (currentIdx + 1) % playlist.size
+                } else {
+                    0
+                }
+                playlist.getOrElse(nextIdx) { playlist.first() }
             }
-        } else {
-            val currentIdx = playlist.indexOfFirst { it.id == current?.id }
-            val nextIdx = if (currentIdx in playlist.indices) {
-                (currentIdx + 1) % playlist.size
-            } else {
-                0
-            }
-            playlist.getOrElse(nextIdx) { playlist.first() }
         }
         playSong(nextSong, autoPlay = shouldAutoPlay)
     }
@@ -983,7 +1364,6 @@ class AudioPlayerManager(
         }
 
         isUserInitiatedPlay = true
-        if (playlist.isEmpty()) return
         val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
         val shouldAutoPlay = forceAutoPlay ?: isCurrentlyPlaying
         val currentPosition = try {
@@ -997,27 +1377,30 @@ class AudioPlayerManager(
         }
 
         val current = _state.value.currentSong
-        val prevSong: Song = if (_state.value.shuffleEnabled) {
-            if (shuffledIndices.isEmpty()) updateShuffleList()
-            if (shuffledIndices.isEmpty()) {
-                playlist.first()
-            } else {
-                currentShufflePointer = if (currentShufflePointer - 1 < 0) {
-                    shuffledIndices.size - 1
+        val prevSong: Song = synchronized(playlistLock) {
+            if (playlist.isEmpty()) return
+            if (_state.value.shuffleEnabled) {
+                if (shuffledIndices.isEmpty() || shuffledIndices.size != playlist.size) updateShuffleList()
+                if (shuffledIndices.isEmpty()) {
+                    playlist.first()
                 } else {
-                    currentShufflePointer - 1
+                    currentShufflePointer = if (currentShufflePointer - 1 < 0) {
+                        shuffledIndices.size - 1
+                    } else {
+                        currentShufflePointer - 1
+                    }
+                    val targetIdx = shuffledIndices.getOrElse(currentShufflePointer) { 0 }
+                    playlist.getOrElse(targetIdx) { playlist.first() }
                 }
-                val targetIdx = shuffledIndices.getOrElse(currentShufflePointer) { 0 }
-                playlist.getOrElse(targetIdx) { playlist.first() }
-            }
-        } else {
-            val currentIdx = playlist.indexOfFirst { it.id == current?.id }
-            val prevIdx = if (currentIdx in playlist.indices) {
-                if (currentIdx - 1 < 0) playlist.size - 1 else currentIdx - 1
             } else {
-                0
+                val currentIdx = playlist.indexOfFirst { it.id == current?.id }
+                val prevIdx = if (currentIdx in playlist.indices) {
+                    if (currentIdx - 1 < 0) playlist.size - 1 else currentIdx - 1
+                } else {
+                    0
+                }
+                playlist.getOrElse(prevIdx) { playlist.first() }
             }
-            playlist.getOrElse(prevIdx) { playlist.first() }
         }
         playSong(prevSong, autoPlay = shouldAutoPlay)
     }
@@ -1041,11 +1424,20 @@ class AudioPlayerManager(
     }
 
     fun cycleRepeatMode() {
+        setRepeatMode(_state.value.repeatMode.next())
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        if (isPartyGuest()) return
         _state.update {
-            it.copy(repeatMode = it.repeatMode.next())
+            it.copy(repeatMode = mode)
         }
         prefsManager.saveRepeat(_state.value.repeatMode.name)
         notifyServiceState()
+    }
+
+    fun enableRepeatOne() {
+        setRepeatMode(RepeatMode.ONE)
     }
 
     fun toggleFavorite(songId: Long): Boolean {
@@ -1112,6 +1504,7 @@ class AudioPlayerManager(
                 return@launch
             }
             try {
+                requestAudioFocus()
                 if (!player.isPlaying) {
                     player.start()
                 }
@@ -1126,7 +1519,7 @@ class AudioPlayerManager(
                     0.0f
                 }
                 applyVolumePan(curPan)
-                _state.update { it.copy(isPlaying = true) }
+                _state.update { it.copy(isPlaying = true, audioSessionId = sessionId) }
                 startProgressTracker()
                 VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(true)
                 notifyServiceState(song = _state.value.currentSong ?: current, isPlaying = true)
@@ -1168,6 +1561,9 @@ class AudioPlayerManager(
     fun setAppVolume(volume: Float) {
         val clamped = volume.coerceIn(0.0f, 1.0f)
         _state.update { it.copy(appVolume = clamped) }
+        if (_state.value.isDvcEnabled) {
+            customAudioEngine64Bit.calibrateHardwareStreamVolume()
+        }
         applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
     }
 
@@ -1276,11 +1672,18 @@ class AudioPlayerManager(
             } catch (e: Throwable) {
                 PlaybackParams()
             }
-            val targetSpeed = if (current.isFastForwarding) 2.0f else current.playbackSpeed
+            val targetSpeed = if (isPartyGuest()) {
+                1.0f
+            } else if (current.isFastForwarding) {
+                2.0f
+            } else {
+                current.playbackSpeed
+            }
+            val targetPitch = if (isPartyGuest()) 1.0f else current.playbackPitch
             params.speed = targetSpeed
-            params.pitch = current.playbackPitch
+            params.pitch = targetPitch
             player.playbackParams = params
-            Log.d(TAG, "Applied playbackParams: speed=$targetSpeed, pitch=${current.playbackPitch}")
+            Log.d(TAG, "Applied playbackParams: speed=$targetSpeed, pitch=$targetPitch")
         } catch (t: Throwable) {
             Log.w(TAG, "applyPlaybackParams error: ${t.message}")
         }
@@ -1398,149 +1801,161 @@ class AudioPlayerManager(
 
     private fun initAudioEffects(audioSessionId: Int) {
         if (audioSessionId <= 0) return
-        if (currentAttachedAudioSessionId == audioSessionId && (virtualizer != null || bassBoost != null || hardwareEqualizer != null || dynamicsProcessing != null || loudnessEnhancer != null)) {
-            // Already safely attached to active audioSessionId. DO NOT recreate session or tear down playback!
-            return
-        }
-        currentAttachedAudioSessionId = audioSessionId
-        releaseEffects()
+        val shouldApplyAcoustic: Boolean
+        val currentEnv = _state.value.spatialEnvironment
+        val isAcousticActive = _state.value.reverbMasterEnabled && currentEnv != SpatialEnvironment.STUDIO_DRY
 
-        // 1. Hardware 3D Virtualizer Surround (Priority 0 is standard Android user-space priority)
-        if (isVirtualizerSupported) {
-            try {
-                virtualizer = Virtualizer(0, audioSessionId).apply {
-                    enabled = _state.value.virtualizerEnabled || _state.value.equalizerState.isEnabled
-                    if (strengthSupported) {
-                        val str = if (_state.value.virtualizerEnabled) _state.value.virtualizerStrength else 0
-                        setStrength(str.toShort())
-                    }
-                    try {
-                        val mode = if (_state.value.virtualizerMode == "External Speakers") {
-                            Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
-                        } else {
-                            Virtualizer.VIRTUALIZATION_MODE_BINAURAL
-                        }
-                        forceVirtualizationMode(mode)
-                    } catch (t: Throwable) {}
-                }
-                Log.d(TAG, "Hardware Virtualizer attached to session $audioSessionId")
-            } catch (t: Throwable) {
-                Log.d(TAG, "Virtualizer effect not supported: ${t.message}")
-                virtualizer = null
-                isVirtualizerSupported = false
+        synchronized(effectsLock) {
+            if (currentAttachedAudioSessionId == audioSessionId && (virtualizer != null || bassBoost != null || hardwareEqualizer != null || dynamicsProcessing != null || loudnessEnhancer != null)) {
+                // Already safely attached to active audioSessionId. DO NOT recreate session or tear down playback!
+                return
             }
-        }
+            currentAttachedAudioSessionId = audioSessionId
+            releaseEffectsLocked()
 
-        // 2. Hardware BassBoost (Priority 0)
-        if (isBassBoostSupported) {
-            try {
-                bassBoost = BassBoost(0, audioSessionId).apply {
-                    val effectiveBass = if (_state.value.dpsEnabled) {
-                        val mult = when (_state.value.dpsProfile) {
-                            DpsProfile.MOVIE -> 1.25f
-                            DpsProfile.GAMING -> 1.10f
-                            DpsProfile.MUSIC -> 1.0f
-                            DpsProfile.VOICE -> 0.35f
+            // 1. Hardware 3D Virtualizer Surround (Priority 0 is standard Android user-space priority)
+            if (isVirtualizerSupported) {
+                try {
+                    virtualizer = Virtualizer(0, audioSessionId).apply {
+                        enabled = _state.value.virtualizerEnabled || _state.value.equalizerState.isEnabled
+                        if (strengthSupported) {
+                            val str = if (_state.value.virtualizerEnabled) _state.value.virtualizerStrength else 0
+                            setStrength(str.toShort())
                         }
-                        (_state.value.dpsBassBoost * 10f * mult).toInt().coerceIn(0, 1000)
-                    } else if (_state.value.bassBoostEnabled) {
-                        _state.value.bassBoostStrength
-                    } else 0
-                    val shouldEnable = _state.value.dpsEnabled || _state.value.bassBoostEnabled || _state.value.equalizerState.isEnabled
-                    enabled = shouldEnable
-                    if (strengthSupported && shouldEnable) {
-                        setStrength(effectiveBass.toShort())
+                        try {
+                            val mode = if (_state.value.virtualizerMode == "External Speakers") {
+                                Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
+                            } else {
+                                Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+                            }
+                            forceVirtualizationMode(mode)
+                        } catch (t: Throwable) {}
                     }
+                    Log.d(TAG, "Hardware Virtualizer attached to session $audioSessionId")
+                } catch (t: Throwable) {
+                    Log.d(TAG, "Virtualizer effect not supported: ${t.message}")
+                    virtualizer = null
+                    isVirtualizerSupported = false
                 }
-                Log.d(TAG, "Hardware BassBoost attached to session $audioSessionId")
-            } catch (t: Throwable) {
-                Log.d(TAG, "BassBoost effect not supported: ${t.message}")
-                bassBoost = null
-                isBassBoostSupported = false
+            }
+
+            // 2. Hardware BassBoost (Priority 0)
+            if (isBassBoostSupported) {
+                try {
+                    bassBoost = BassBoost(0, audioSessionId).apply {
+                        val effectiveBass = if (_state.value.dpsEnabled) {
+                            val mult = when (_state.value.dpsProfile) {
+                                DpsProfile.MOVIE -> 1.25f
+                                DpsProfile.GAMING -> 1.10f
+                                DpsProfile.MUSIC -> 1.0f
+                                DpsProfile.VOICE -> 0.35f
+                            }
+                            (_state.value.dpsBassBoost * 10f * mult).toInt().coerceIn(0, 1000)
+                        } else if (_state.value.bassBoostEnabled) {
+                            _state.value.bassBoostStrength
+                        } else 0
+                        val shouldEnable = _state.value.dpsEnabled || _state.value.bassBoostEnabled || _state.value.equalizerState.isEnabled
+                        enabled = shouldEnable
+                        if (strengthSupported && shouldEnable) {
+                            setStrength(effectiveBass.toShort())
+                        }
+                    }
+                    Log.d(TAG, "Hardware BassBoost attached to session $audioSessionId")
+                } catch (t: Throwable) {
+                    Log.d(TAG, "BassBoost effect not supported: ${t.message}")
+                    bassBoost = null
+                    isBassBoostSupported = false
+                }
+            }
+
+            shouldApplyAcoustic = true
+
+            // 4. Hardware Equalizer (Priority 0)
+            if (isEqualizerSupported) {
+                try {
+                    val hasHwEqualizer = try {
+                        AudioEffect.queryEffects()?.any { it.type == AudioEffect.EFFECT_TYPE_EQUALIZER } ?: true
+                    } catch (_: Throwable) { true }
+                    if (hasHwEqualizer) {
+                        hardwareEqualizer = Equalizer(0, audioSessionId).apply {
+                            enabled = _state.value.equalizerState.isEnabled || _state.value.dpsEnabled
+                        }
+                        Log.d(TAG, "Hardware Equalizer attached to session $audioSessionId with ${hardwareEqualizer?.numberOfBands} bands")
+                    } else {
+                        hardwareEqualizer = null
+                        isEqualizerSupported = false
+                    }
+                } catch (t: Throwable) {
+                    Log.d(TAG, "Hardware Equalizer not supported: ${t.message}")
+                    hardwareEqualizer = null
+                    isEqualizerSupported = false
+                }
+            }
+
+            // 5. Hardware LoudnessEnhancer (DPS Engine)
+            if (isLoudnessEnhancerSupported) {
+                try {
+                    loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                        setTargetGain(_state.value.dpsProfile.loudnessTarget)
+                        enabled = _state.value.dpsEnabled
+                    }
+                    Log.d(TAG, "Hardware LoudnessEnhancer attached to session $audioSessionId")
+                } catch (t: Throwable) {
+                    Log.d(TAG, "Hardware LoudnessEnhancer not supported: ${t.message}")
+                    loudnessEnhancer = null
+                    isLoudnessEnhancerSupported = false
+                }
+            }
+
+            // 6. Hardware DynamicsProcessing (DPS Multi-band Compression & Headroom Limiter)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isDpsSupported) {
+                try {
+                    val channelCount = 2
+                    val configBuilder = DynamicsProcessing.Config.Builder(
+                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                        channelCount,
+                        true, // pre-eq
+                        4,
+                        true, // multi-band compression
+                        4,
+                        true, // post-eq
+                        4,
+                        true  // soft limiter
+                    )
+                    // Soft limiter (-0.5 dB ceiling) inside DPS audio chain to prevent clipping/overflow
+                    val limiter = DynamicsProcessing.Limiter(
+                        true, // inUse
+                        true, // enabled
+                        0,    // linkGroup
+                        1.0f, // attackTimeMs
+                        50.0f,// releaseTimeMs
+                        10.0f,// ratio
+                        -0.5f,// thresholdDb (-0.5 dB ceiling)
+                        0.0f  // postGainDb
+                    )
+                    for (ch in 0 until channelCount) {
+                        configBuilder.setLimiterByChannelIndex(ch, limiter)
+                    }
+                    val config = configBuilder.build()
+                    dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
+                        enabled = _state.value.dpsEnabled
+                    }
+                    Log.d(TAG, "Hardware DynamicsProcessing attached to session $audioSessionId with -0.5dB limiter ceiling")
+                } catch (e: Throwable) {
+                    Log.d("DPS", "DynamicsProcessing not supported on this device: ${e.message}")
+                    dynamicsProcessing = null
+                    isDpsSupported = false
+                }
             }
         }
 
         // 3. Hardware Dual-Engine Reverb (Acoustic Environment)
-        val currentEnv = _state.value.spatialEnvironment
-        val isAcousticActive = _state.value.reverbMasterEnabled && currentEnv != SpatialEnvironment.STUDIO_DRY
-        applyAcousticEnvironment(mapEnvironmentToPresetIndex(currentEnv), isAcousticActive)
-
-        // 4. Hardware Equalizer (Priority 0)
-        if (isEqualizerSupported) {
-            try {
-                val hasHwEqualizer = try {
-                    AudioEffect.queryEffects()?.any { it.type == AudioEffect.EFFECT_TYPE_EQUALIZER } ?: true
-                } catch (_: Throwable) { true }
-                if (hasHwEqualizer) {
-                    hardwareEqualizer = Equalizer(0, audioSessionId).apply {
-                        enabled = _state.value.equalizerState.isEnabled || _state.value.dpsEnabled
-                    }
-                    Log.d(TAG, "Hardware Equalizer attached to session $audioSessionId with ${hardwareEqualizer?.numberOfBands} bands")
-                } else {
-                    hardwareEqualizer = null
-                    isEqualizerSupported = false
-                }
-            } catch (t: Throwable) {
-                Log.d(TAG, "Hardware Equalizer not supported: ${t.message}")
-                hardwareEqualizer = null
-                isEqualizerSupported = false
-            }
+        if (shouldApplyAcoustic) {
+            applyAcousticEnvironment(mapEnvironmentToPresetIndex(currentEnv), isAcousticActive)
         }
 
-        // 5. Hardware LoudnessEnhancer (DPS Engine)
-        if (isLoudnessEnhancerSupported) {
-            try {
-                loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                    setTargetGain(_state.value.dpsProfile.loudnessTarget)
-                    enabled = _state.value.dpsEnabled
-                }
-                Log.d(TAG, "Hardware LoudnessEnhancer attached to session $audioSessionId")
-            } catch (t: Throwable) {
-                Log.d(TAG, "Hardware LoudnessEnhancer not supported: ${t.message}")
-                loudnessEnhancer = null
-                isLoudnessEnhancerSupported = false
-            }
-        }
-
-        // 6. Hardware DynamicsProcessing (DPS Multi-band Compression & Headroom Limiter)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isDpsSupported) {
-            try {
-                val channelCount = 2
-                val configBuilder = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    channelCount,
-                    true, // pre-eq
-                    4,
-                    true, // multi-band compression
-                    4,
-                    true, // post-eq
-                    4,
-                    true  // soft limiter
-                )
-                // Soft limiter (-0.5 dB ceiling) inside DPS audio chain to prevent clipping/overflow
-                val limiter = DynamicsProcessing.Limiter(
-                    true, // inUse
-                    true, // enabled
-                    0,    // linkGroup
-                    1.0f, // attackTimeMs
-                    50.0f,// releaseTimeMs
-                    10.0f,// ratio
-                    -0.5f,// thresholdDb (-0.5 dB ceiling)
-                    0.0f  // postGainDb
-                )
-                for (ch in 0 until channelCount) {
-                    configBuilder.setLimiterByChannelIndex(ch, limiter)
-                }
-                val config = configBuilder.build()
-                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
-                    enabled = _state.value.dpsEnabled
-                }
-                Log.d(TAG, "Hardware DynamicsProcessing attached to session $audioSessionId with -0.5dB limiter ceiling")
-            } catch (e: Throwable) {
-                Log.d("DPS", "DynamicsProcessing not supported on this device: ${e.message}")
-                dynamicsProcessing = null
-                isDpsSupported = false
-            }
+        if (_state.value.naasir3dState.isEnabled) {
+            applyNaasir3dAudioEffect()
         }
     }
 
@@ -1566,37 +1981,46 @@ class AudioPlayerManager(
         lastAcousticPreset = presetIndex
         lastAcousticActive = isEnabled
 
+        if (isSwitchingTrack) return
         val player = mediaPlayer ?: return
         val session = try { player.audioSessionId } catch (e: Exception) { 0 }
         if (session <= 0) return
 
         scope.launch(Dispatchers.Default) {
+            if (mediaPlayer !== player || isSwitchingTrack) return@launch
             val isAutoRotating = _state.value.autoRotateEnabled
             // Only duck when not in active 360 rotation to keep panning ticker smooth
             if (!isAutoRotating) {
                 withContext(Dispatchers.Main.immediate) {
-                    try { player.setVolume(0.7f, 0.7f) } catch (_: Exception) {}
+                    if (mediaPlayer === player && !isSwitchingTrack) {
+                        try { player.setVolume(0.7f, 0.7f) } catch (_: Exception) {}
+                    }
                 }
                 delay(10)
             }
 
+            if (mediaPlayer !== player || isSwitchingTrack) return@launch
+
             try {
-                if (presetReverb == null) {
-                    try {
-                        presetReverb = PresetReverb(0, session)
-                    } catch (e: Exception) {
-                        presetReverb = PresetReverb(0, 0)
+                synchronized(effectsLock) {
+                    if (mediaPlayer !== player || isSwitchingTrack) return@synchronized
+                    if (presetReverb == null) {
+                        try {
+                            presetReverb = PresetReverb(0, session)
+                        } catch (e: Exception) {
+                            presetReverb = PresetReverb(0, 0)
+                        }
                     }
+                    val reverbPreset: Short = when (presetIndex) {
+                        0.toShort() -> PresetReverb.PRESET_SMALLROOM
+                        1.toShort() -> PresetReverb.PRESET_LARGEHALL
+                        2.toShort() -> PresetReverb.PRESET_PLATE
+                        3.toShort() -> PresetReverb.PRESET_MEDIUMHALL
+                        else -> PresetReverb.PRESET_MEDIUMHALL
+                    }
+                    presetReverb?.preset = reverbPreset
+                    presetReverb?.enabled = isEnabled
                 }
-                val reverbPreset: Short = when (presetIndex) {
-                    0.toShort() -> PresetReverb.PRESET_SMALLROOM
-                    1.toShort() -> PresetReverb.PRESET_LARGEHALL
-                    2.toShort() -> PresetReverb.PRESET_PLATE
-                    3.toShort() -> PresetReverb.PRESET_MEDIUMHALL
-                    else -> PresetReverb.PRESET_MEDIUMHALL
-                }
-                presetReverb?.preset = reverbPreset
-                presetReverb?.enabled = isEnabled
 
                 val sendLevel = if (isEnabled) {
                     _state.value.reverbWetDryMix.coerceIn(0.1f, 1.0f)
@@ -1604,23 +2028,27 @@ class AudioPlayerManager(
                     0.0f
                 }
                 withContext(Dispatchers.Main.immediate) {
-                    try { player.setAuxEffectSendLevel(sendLevel) } catch (_: Exception) {}
+                    if (mediaPlayer === player && !isSwitchingTrack) {
+                        try { player.setAuxEffectSendLevel(sendLevel) } catch (_: Exception) {}
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Reverb update failed safely: ${e.message}")
             }
 
-            if (!isAutoRotating) {
+            if (!isAutoRotating && mediaPlayer === player && !isSwitchingTrack) {
                 delay(10)
                 withContext(Dispatchers.Main.immediate) {
-                    try {
-                        val currentPan = if (_state.value.manualPan != 0f) {
-                            _state.value.manualPan
-                        } else {
-                            0.0f
-                        }
-                        applyVolumePan(currentPan)
-                    } catch (_: Exception) {}
+                    if (mediaPlayer === player && !isSwitchingTrack) {
+                        try {
+                            val currentPan = if (_state.value.manualPan != 0f) {
+                                _state.value.manualPan
+                            } else {
+                                0.0f
+                            }
+                            applyVolumePan(currentPan)
+                        } catch (_: Exception) {}
+                    }
                 }
             }
         }
@@ -1651,77 +2079,86 @@ class AudioPlayerManager(
     }
 
     private fun applySpatialSettings() {
-        if (currentAttachedAudioSessionId <= 0 && mediaPlayer != null && _state.value.isPlaying) {
-            val sessionId = try { mediaPlayer?.audioSessionId ?: 0 } catch (t: Throwable) { 0 }
+        if (isSwitchingTrack) return
+        val player = mediaPlayer
+        if (currentAttachedAudioSessionId <= 0 && player != null && _state.value.isPlaying) {
+            val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
             if (sessionId > 0) {
                 initAudioEffects(sessionId)
             }
         }
 
         val s = _state.value
+        val isReverbActive = s.reverbMasterEnabled && s.spatialEnvironment != SpatialEnvironment.STUDIO_DRY
+        var shouldSendReverbAux = false
+
         try {
-            virtualizer?.let {
-                it.enabled = s.virtualizerEnabled
-                if (it.strengthSupported && s.virtualizerEnabled) {
-                    it.setStrength(s.virtualizerStrength.toShort())
-                }
-                try {
-                    val mode = if (s.virtualizerMode == "External Speakers") {
-                        Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
-                    } else {
-                        Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+            synchronized(effectsLock) {
+                if (isSwitchingTrack || mediaPlayer == null) return@synchronized
+                virtualizer?.let {
+                    it.enabled = s.virtualizerEnabled
+                    if (it.strengthSupported && s.virtualizerEnabled) {
+                        it.setStrength(s.virtualizerStrength.toShort())
                     }
-                    it.forceVirtualizationMode(mode)
-                } catch (t: Throwable) {}
-            }
-
-            bassBoost?.let {
-                val effectiveBass = if (s.dpsEnabled) {
-                    s.dpsProfile.bassGain.toInt()
-                } else if (s.bassBoostEnabled) {
-                    s.bassBoostStrength
-                } else 0
-                val shouldEnable = s.dpsEnabled || s.bassBoostEnabled
-                it.enabled = shouldEnable
-                if (it.strengthSupported && shouldEnable) {
-                    it.setStrength(effectiveBass.toShort())
+                    try {
+                        val mode = if (s.virtualizerMode == "External Speakers") {
+                            Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
+                        } else {
+                            Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+                        }
+                        it.forceVirtualizationMode(mode)
+                    } catch (t: Throwable) {}
                 }
-            }
 
-            val isReverbActive = s.reverbMasterEnabled && s.spatialEnvironment != SpatialEnvironment.STUDIO_DRY
-            if (isReverbActive || lastAcousticActive) {
-                applyAcousticEnvironment(mapEnvironmentToPresetIndex(s.spatialEnvironment), isReverbActive)
+                bassBoost?.let {
+                    val effectiveBass = if (s.dpsEnabled) {
+                        s.dpsProfile.bassGain.toInt()
+                    } else if (s.bassBoostEnabled) {
+                        s.bassBoostStrength
+                    } else 0
+                    val shouldEnable = s.dpsEnabled || s.bassBoostEnabled
+                    it.enabled = shouldEnable
+                    if (it.strengthSupported && shouldEnable) {
+                        it.setStrength(effectiveBass.toShort())
+                    }
+                }
+
                 if (isReverbActive) {
                     environmentalReverb?.let {
                         try {
                             it.decayTime = (s.spatialEnvironment.decaySeconds * 1000f).toInt().coerceIn(100, 20000)
                         } catch (t: Throwable) {}
                     }
-                    presetReverb?.let {
-                        try {
-                            mediaPlayer?.setAuxEffectSendLevel(s.spatialEnvironment.wetMix.coerceIn(0.0f, 1.0f))
-                        } catch (t: Throwable) {}
+                    shouldSendReverbAux = presetReverb != null
+                }
+
+                loudnessEnhancer?.let {
+                    it.enabled = s.dpsEnabled
+                    if (s.dpsEnabled) {
+                        it.setTargetGain(s.dpsProfile.loudnessTarget)
                     }
                 }
-            }
 
-            loudnessEnhancer?.let {
-                it.enabled = s.dpsEnabled
-                if (s.dpsEnabled) {
-                    it.setTargetGain(s.dpsProfile.loudnessTarget)
-                }
-            }
-
-            if (isDpsSupported) {
-                try {
-                    dynamicsProcessing?.enabled = s.dpsEnabled
-                } catch (e: Throwable) {
-                    dynamicsProcessing = null
-                    isDpsSupported = false
+                if (isDpsSupported) {
+                    try {
+                        dynamicsProcessing?.enabled = s.dpsEnabled
+                    } catch (e: Throwable) {
+                        dynamicsProcessing = null
+                        isDpsSupported = false
+                    }
                 }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Could not apply hardware effects: ${t.message}")
+        }
+
+        if (isReverbActive || lastAcousticActive) {
+            applyAcousticEnvironment(mapEnvironmentToPresetIndex(s.spatialEnvironment), isReverbActive)
+            if (isReverbActive && shouldSendReverbAux && !isSwitchingTrack) {
+                try {
+                    mediaPlayer?.setAuxEffectSendLevel(s.spatialEnvironment.wetMix.coerceIn(0.0f, 1.0f))
+                } catch (t: Throwable) {}
+            }
         }
 
         // Apply volume pan and preAmpFactor consistently
@@ -1755,136 +2192,186 @@ class AudioPlayerManager(
     }
 
     private fun applyEqualizerBandsInternal() {
-        if (currentAttachedAudioSessionId <= 0 && mediaPlayer != null && _state.value.isPlaying) {
-            val sessionId = try { mediaPlayer?.audioSessionId ?: 0 } catch (t: Throwable) { 0 }
+        if (isSwitchingTrack) return
+        val player = mediaPlayer ?: return
+        if (currentAttachedAudioSessionId <= 0 && _state.value.isPlaying) {
+            val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
             if (sessionId > 0) {
                 initAudioEffects(sessionId)
             }
         }
 
-        val eqState = _state.value.equalizerState
+        val currentState = _state.value
+        val eqState = currentState.equalizerState
 
-        // 1. Hardware Equalizer multi-band mapping
-        val eq = hardwareEqualizer
-        if (eq != null) {
-            try {
-                val isEqActive = eqState.isEnabled || _state.value.dpsEnabled
-                eq.enabled = isEqActive
-                if (isEqActive) {
-                    val numBands = eq.numberOfBands.toInt()
-                    val minLevel = eq.bandLevelRange[0]
-                    val maxLevel = eq.bandLevelRange[1]
+        synchronized(effectsLock) {
+            if (mediaPlayer !== player || isSwitchingTrack) return@synchronized
 
-                    for (b in 0 until numBands) {
-                        val centerFreqMhz = eq.getCenterFreq(b.toShort())
-                        val centerFreqHz = (centerFreqMhz / 1000).coerceAtLeast(20)
-                        val freqRange = try { eq.getBandFreqRange(b.toShort()) } catch (t: Throwable) { null }
-                        val minHz = if (freqRange != null) freqRange[0] / 1000 else (centerFreqHz / 2)
-                        val maxHz = if (freqRange != null) freqRange[1] / 1000 else (centerFreqHz * 2)
+            // 1. Hardware Equalizer multi-band mapping
+            val eq = hardwareEqualizer
+            if (eq != null) {
+                try {
+                    val isEqActive = eqState.isEnabled || currentState.dpsEnabled
+                    eq.enabled = isEqActive
+                    if (isEqActive) {
+                        val numBands = eq.numberOfBands.toInt()
+                        val minLevel = eq.bandLevelRange[0]
+                        val maxLevel = eq.bandLevelRange[1]
 
-                        val matchingIndices = EqualizerFrequencies.FREQ_HZ.mapIndexedNotNull { idx, freqHz ->
-                            if (freqHz in minHz..maxHz) idx else null
-                        }
+                        for (b in 0 until numBands) {
+                            val centerFreqMhz = eq.getCenterFreq(b.toShort())
+                            val centerFreqHz = (centerFreqMhz / 1000).coerceAtLeast(20)
+                            val freqRange = try { eq.getBandFreqRange(b.toShort()) } catch (t: Throwable) { null }
+                            val minHz = if (freqRange != null) freqRange[0] / 1000 else (centerFreqHz / 2)
+                            val maxHz = if (freqRange != null) freqRange[1] / 1000 else (centerFreqHz * 2)
 
-                        var bandGainDb = if (matchingIndices.isNotEmpty()) {
-                            matchingIndices.map { eqState.bandGains.getOrElse(it) { 0f } }.average().toFloat()
-                        } else {
-                            val closestIdx = EqualizerFrequencies.FREQ_HZ.indices.minByOrNull {
-                                kotlin.math.abs(EqualizerFrequencies.FREQ_HZ[it] - centerFreqHz)
-                            } ?: 0
-                            eqState.bandGains.getOrElse(closestIdx) { 0f }
-                        }
+                            val matchingIndices = EqualizerFrequencies.FREQ_HZ.mapIndexedNotNull { idx, freqHz ->
+                                if (freqHz in minHz..maxHz) idx else null
+                            }
 
-                        if (_state.value.dpsEnabled) {
-                            val profile = _state.value.dpsProfile
-                            val clarityBoost = profile.clarityBoostDb.toFloat()
-                            when (profile) {
-                                DpsProfile.MUSIC -> {
-                                    if (centerFreqHz >= 4000) bandGainDb += clarityBoost
-                                    if (centerFreqHz <= 150) bandGainDb += 2.0f
-                                }
-                                DpsProfile.MOVIE -> {
-                                    if (centerFreqHz in 1000..4000) bandGainDb += clarityBoost
-                                    if (centerFreqHz <= 150) bandGainDb += 3.5f
-                                }
-                                DpsProfile.VOICE -> {
-                                    if (centerFreqHz in 500..5000) bandGainDb += clarityBoost
-                                    if (centerFreqHz <= 150) bandGainDb -= 2.0f
-                                }
-                                DpsProfile.GAMING -> {
-                                    if (centerFreqHz in 1500..8000) bandGainDb += clarityBoost
-                                    if (centerFreqHz <= 150) bandGainDb += 2.5f
+                            var bandGainDb = if (matchingIndices.isNotEmpty()) {
+                                matchingIndices.map { eqState.bandGains.getOrElse(it) { 0f } }.average().toFloat()
+                            } else {
+                                val closestIdx = EqualizerFrequencies.FREQ_HZ.indices.minByOrNull {
+                                    kotlin.math.abs(EqualizerFrequencies.FREQ_HZ[it] - centerFreqHz)
+                                } ?: 0
+                                eqState.bandGains.getOrElse(closestIdx) { 0f }
+                            }
+
+                            if (currentState.dpsEnabled) {
+                                val profile = currentState.dpsProfile
+                                val clarityBoost = profile.clarityBoostDb.toFloat()
+                                when (profile) {
+                                    DpsProfile.MUSIC -> {
+                                        if (centerFreqHz >= 4000) bandGainDb += clarityBoost
+                                        if (centerFreqHz <= 150) bandGainDb += 2.0f
+                                    }
+                                    DpsProfile.MOVIE -> {
+                                        if (centerFreqHz in 1000..4000) bandGainDb += clarityBoost
+                                        if (centerFreqHz <= 150) bandGainDb += 3.5f
+                                    }
+                                    DpsProfile.VOICE -> {
+                                        if (centerFreqHz in 500..5000) bandGainDb += clarityBoost
+                                        if (centerFreqHz <= 150) bandGainDb -= 2.0f
+                                    }
+                                    DpsProfile.GAMING -> {
+                                        if (centerFreqHz in 1500..8000) bandGainDb += clarityBoost
+                                        if (centerFreqHz <= 150) bandGainDb += 2.5f
+                                    }
                                 }
                             }
-                        }
 
-                        // 1 dB = 100 millibels in Android OpenSL/Equalizer API
-                        val targetMb = (bandGainDb * 100f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt())
-                        eq.setBandLevel(b.toShort(), targetMb.toShort())
+                            // Naasir 3D Acoustic Equalizer Coloration (distinct spectral curves for each preset + knob modulation)
+                            val n3d = currentState.naasir3dState
+                            if (n3d.isEnabled) {
+                                val filterMod = (n3d.filter - 0.5f) * 6.0f // -3dB to +3dB brightness modulation
+                                val dampMod = (1.0f - n3d.damp) * 4.0f // Low damp = brighter high air
+                                when (n3d.selectedPreset) {
+                                    Naasir3dPreset.AUDITORIUM -> {
+                                        if (centerFreqHz <= 125) bandGainDb += 4.5f
+                                        else if (centerFreqHz in 400..1200) bandGainDb -= 2.0f
+                                        else if (centerFreqHz >= 3000) bandGainDb += (5.5f + filterMod + dampMod).coerceIn(0f, 10f)
+                                    }
+                                    Naasir3dPreset.ECHO -> {
+                                        if (centerFreqHz <= 150) bandGainDb -= 2.5f
+                                        else if (centerFreqHz in 2000..8000) bandGainDb += (6.5f + filterMod).coerceIn(1f, 10f)
+                                    }
+                                    Naasir3dPreset.GREAT_HALL -> {
+                                        if (centerFreqHz <= 150) bandGainDb += 6.0f
+                                        else if (centerFreqHz in 250..800) bandGainDb += 2.5f
+                                        else if (centerFreqHz >= 8000) bandGainDb -= 1.5f
+                                    }
+                                    Naasir3dPreset.STADIUM -> {
+                                        if (centerFreqHz <= 125) bandGainDb += 8.0f
+                                        else if (centerFreqHz in 500..2000) bandGainDb -= 3.0f
+                                        else if (centerFreqHz >= 4000) bandGainDb += (5.0f + filterMod).coerceIn(0f, 9f)
+                                    }
+                                    Naasir3dPreset.SCENE -> {
+                                        if (centerFreqHz in 60..250) bandGainDb += 4.0f
+                                        else if (centerFreqHz in 1000..3500) bandGainDb += 3.5f
+                                    }
+                                    Naasir3dPreset.SMALL_ROOM -> {
+                                        if (centerFreqHz <= 100) bandGainDb -= 1.5f
+                                        else if (centerFreqHz in 500..1500) bandGainDb += 3.5f
+                                        else if (centerFreqHz >= 6000) bandGainDb -= 2.0f
+                                    }
+                                    Naasir3dPreset.STUDIO -> {
+                                        if (centerFreqHz >= 8000) bandGainDb += (1.5f + filterMod * 0.5f).coerceIn(-2f, 4f)
+                                    }
+                                    Naasir3dPreset.LIGHT_REVERB -> {
+                                        if (centerFreqHz >= 4000) bandGainDb += 2.0f
+                                    }
+                                }
+                            }
+
+                            // 1 dB = 100 millibels in Android OpenSL/Equalizer API
+                            val targetMb = (bandGainDb * 100f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt())
+                            eq.setBandLevel(b.toShort(), targetMb.toShort())
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "applyEqualizerBands hardware error: ${t.message}")
+                }
+            }
+
+            // 2. Hybrid DSP Audio Enhancer (Dynamic Bass and Treble enhancement)
+            try {
+                val bassBoostFromEq = if (eqState.isEnabled) {
+                    val bassAvg = (0..3).map { eqState.bandGains.getOrElse(it) { 0f } }.average().toFloat()
+                    if (bassAvg > 0f) (bassAvg / 12f * 800f).toInt() else 0
+                } else 0
+                val dpsBassVal = if (currentState.dpsEnabled) {
+                    val mult = when (currentState.dpsProfile) {
+                        DpsProfile.MOVIE -> 1.25f
+                        DpsProfile.GAMING -> 1.10f
+                        DpsProfile.MUSIC -> 1.0f
+                        DpsProfile.VOICE -> 0.35f
+                    }
+                    (currentState.dpsBassBoost * 10f * mult).toInt().coerceIn(0, 1000)
+                } else 0
+                val effectiveBass = if (currentState.bassBoostEnabled) {
+                    maxOf(currentState.bassBoostStrength, maxOf(bassBoostFromEq, dpsBassVal))
+                } else maxOf(bassBoostFromEq, dpsBassVal)
+
+                bassBoost?.let {
+                    val shouldEnable = effectiveBass > 0 || currentState.bassBoostEnabled || currentState.dpsEnabled
+                    it.enabled = shouldEnable
+                    if (it.strengthSupported && shouldEnable) {
+                        it.setStrength(effectiveBass.coerceIn(0, 1000).toShort())
+                    }
+                }
+
+                val trebleBoostFromEq = if (eqState.isEnabled) {
+                    val trebleAvg = (8..12).map { eqState.bandGains.getOrElse(it) { 0f } }.average().toFloat()
+                    if (trebleAvg > 0f) (trebleAvg / 12f * 800f).toInt() else 0
+                } else 0
+                val dpsClarityBoost = if (currentState.dpsEnabled) {
+                    (currentState.dpsClarity / 100f * 400f).toInt()
+                } else 0
+                val effectiveVirt = if (currentState.virtualizerEnabled) {
+                    maxOf(currentState.virtualizerStrength, trebleBoostFromEq + dpsClarityBoost)
+                } else (trebleBoostFromEq + dpsClarityBoost)
+
+                virtualizer?.let {
+                    val shouldEnable = effectiveVirt > 0 || currentState.virtualizerEnabled
+                    it.enabled = shouldEnable
+                    if (it.strengthSupported && shouldEnable) {
+                        it.setStrength(effectiveVirt.coerceIn(0, 1000).toShort())
                     }
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "applyEqualizerBands hardware error: ${t.message}")
+                Log.w(TAG, "applyEqualizerBands hybrid DSP error: ${t.message}")
             }
-        }
-
-        // 2. Hybrid DSP Audio Enhancer (Dynamic Bass and Treble enhancement)
-        try {
-            val bassBoostFromEq = if (eqState.isEnabled) {
-                val bassAvg = (0..3).map { eqState.bandGains.getOrElse(it) { 0f } }.average().toFloat()
-                if (bassAvg > 0f) (bassAvg / 12f * 800f).toInt() else 0
-            } else 0
-            val dpsBassVal = if (_state.value.dpsEnabled) {
-                val mult = when (_state.value.dpsProfile) {
-                    DpsProfile.MOVIE -> 1.25f
-                    DpsProfile.GAMING -> 1.10f
-                    DpsProfile.MUSIC -> 1.0f
-                    DpsProfile.VOICE -> 0.35f
-                }
-                (_state.value.dpsBassBoost * 10f * mult).toInt().coerceIn(0, 1000)
-            } else 0
-            val effectiveBass = if (_state.value.bassBoostEnabled) {
-                maxOf(_state.value.bassBoostStrength, maxOf(bassBoostFromEq, dpsBassVal))
-            } else maxOf(bassBoostFromEq, dpsBassVal)
-
-            bassBoost?.let {
-                val shouldEnable = effectiveBass > 0 || _state.value.bassBoostEnabled || _state.value.dpsEnabled
-                it.enabled = shouldEnable
-                if (it.strengthSupported && shouldEnable) {
-                    it.setStrength(effectiveBass.coerceIn(0, 1000).toShort())
-                }
-            }
-
-            val trebleBoostFromEq = if (eqState.isEnabled) {
-                val trebleAvg = (8..12).map { eqState.bandGains.getOrElse(it) { 0f } }.average().toFloat()
-                if (trebleAvg > 0f) (trebleAvg / 12f * 800f).toInt() else 0
-            } else 0
-            val dpsClarityBoost = if (_state.value.dpsEnabled) {
-                (_state.value.dpsClarity / 100f * 400f).toInt()
-            } else 0
-            val effectiveVirt = if (_state.value.virtualizerEnabled) {
-                maxOf(_state.value.virtualizerStrength, trebleBoostFromEq + dpsClarityBoost)
-            } else (trebleBoostFromEq + dpsClarityBoost)
-
-            virtualizer?.let {
-                val shouldEnable = effectiveVirt > 0 || _state.value.virtualizerEnabled
-                it.enabled = shouldEnable
-                if (it.strengthSupported && shouldEnable) {
-                    it.setStrength(effectiveVirt.coerceIn(0, 1000).toShort())
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "applyEqualizerBands hybrid DSP error: ${t.message}")
         }
 
         // Apply updated volume pan with pre-amp factor (only when auto rotate is not active)
-        if (!_state.value.autoRotateEnabled) {
+        if (!currentState.autoRotateEnabled && mediaPlayer === player && !isSwitchingTrack) {
             val preAmpFactor = if (eqState.isEnabled && eqState.preAmpGainDb != 0f) {
                 10.0.pow(eqState.preAmpGainDb.toDouble() / 20.0).toFloat()
             } else 1.0f
 
-            val curPan = if (_state.value.manualPan != 0f) {
-                _state.value.manualPan
+            val curPan = if (currentState.manualPan != 0f) {
+                currentState.manualPan
             } else {
                 0.0f
             }
@@ -2104,6 +2591,432 @@ class AudioPlayerManager(
         applySpatialSettings()
     }
 
+    // --- 64-BIT AUDIO ENGINE & DIRECT VOLUME CONTROL (DVC) ---
+
+    fun setDvcEnabled(enabled: Boolean) {
+        _state.update { it.copy(isDvcEnabled = enabled) }
+        customAudioEngine64Bit.isDvcEnabled = enabled
+        if (enabled) {
+            customAudioEngine64Bit.calibrateHardwareStreamVolume()
+        }
+        applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
+    }
+
+    fun setDvcHeadroomDb(headroomDb: Float) {
+        val clamped = headroomDb.coerceIn(-12.0f, 0.0f)
+        _state.update { it.copy(dvcHeadroomDb = clamped) }
+        customAudioEngine64Bit.dvcHeadroomDb = clamped.toDouble()
+        applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
+    }
+
+    fun set64BitAudioEngineEnabled(enabled: Boolean) {
+        _state.update { it.copy(is64BitAudioEngine = enabled) }
+        customAudioEngine64Bit.isEngineEnabled = enabled
+        applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
+    }
+
+    // --- AAUDIO / OBOE LOW-LATENCY NATIVE ENGINE CONTROLS ---
+
+    fun setAaudioEngineEnabled(enabled: Boolean) {
+        aaudioNativeEngine.isAaudioEnabled = enabled
+        val telemetry = aaudioNativeEngine.getTelemetry()
+        _state.update {
+            it.copy(
+                isAaudioEngineEnabled = enabled,
+                aaudioTelemetry = telemetry
+            )
+        }
+        applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
+    }
+
+    fun setBypassMixer(bypass: Boolean) {
+        aaudioNativeEngine.isMixerBypassed = bypass
+        val telemetry = aaudioNativeEngine.getTelemetry()
+        _state.update {
+            it.copy(
+                isMixerBypassed = bypass,
+                aaudioTelemetry = telemetry
+            )
+        }
+        applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
+    }
+
+    fun setAaudioBufferMultiplier(multiplier: Int) {
+        val clamped = multiplier.coerceIn(2, 6)
+        aaudioNativeEngine.bufferMultiplier = clamped
+        val telemetry = aaudioNativeEngine.getTelemetry()
+        _state.update {
+            it.copy(
+                aaudioBufferMultiplier = clamped,
+                aaudioTelemetry = telemetry
+            )
+        }
+    }
+
+    fun setOboeExclusiveMode(enabled: Boolean) {
+        aaudioNativeEngine.isExclusiveMode = enabled
+        val telemetry = aaudioNativeEngine.getTelemetry()
+        _state.update {
+            it.copy(
+                isOboeExclusiveMode = enabled,
+                aaudioTelemetry = telemetry
+            )
+        }
+    }
+
+    fun setBitPerfectOutput(enabled: Boolean) {
+        aaudioNativeEngine.isBitPerfectEnabled = enabled
+        customAudioEngine64Bit.isBitPerfectOutputEnabled = enabled
+        val telemetry = aaudioNativeEngine.getTelemetry()
+        _state.update {
+            it.copy(
+                isBitPerfectOutput = enabled,
+                aaudioTelemetry = telemetry
+            )
+        }
+    }
+
+    fun getAaudioTelemetry(): AudioEngineTelemetry {
+        return aaudioNativeEngine.getTelemetry()
+    }
+
+    // --- NAASIR 3D AUDIO EFFECT CONTROLS & DSP ENGINE ---
+
+    fun setNaasir3dEnabled(enabled: Boolean) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(isEnabled = enabled)) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dPreset(preset: Naasir3dPreset) {
+        _state.update {
+            it.copy(
+                naasir3dState = it.naasir3dState.copy(
+                    selectedPreset = preset,
+                    damp = preset.defaultDamp,
+                    filter = preset.defaultFilter,
+                    fade = preset.defaultFade,
+                    preDelay = preset.defaultPreDelay,
+                    preDelayMix = preset.defaultPreDelayMix,
+                    size = preset.defaultSize,
+                    mix = preset.defaultMix
+                )
+            )
+        }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setReverbPreset(preset: ReverbPreset) {
+        val matchingPreset = Naasir3dPreset.entries.find { it.displayName.equals(preset.name, ignoreCase = true) }
+            ?: Naasir3dPreset.ECHO
+        _state.update {
+            it.copy(
+                naasir3dState = it.naasir3dState.copy(
+                    selectedPreset = matchingPreset,
+                    damp = preset.damp,
+                    filter = preset.filter,
+                    fade = preset.fade,
+                    preDelay = preset.preDelay,
+                    preDelayMix = preset.preDelayMix,
+                    size = preset.size,
+                    mix = preset.mix
+                )
+            )
+        }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dDamp(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(damp = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dFilter(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(filter = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dFade(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(fade = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dPreDelay(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(preDelay = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dPreDelayMix(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(preDelayMix = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dSize(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(size = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun setNaasir3dMix(value: Float) {
+        _state.update { it.copy(naasir3dState = it.naasir3dState.copy(mix = value.coerceIn(0f, 1f))) }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun resetNaasir3dDefaults() {
+        val currentPreset = _state.value.naasir3dState.selectedPreset
+        _state.update {
+            it.copy(
+                naasir3dState = it.naasir3dState.copy(
+                    damp = currentPreset.defaultDamp,
+                    filter = currentPreset.defaultFilter,
+                    fade = currentPreset.defaultFade,
+                    preDelay = currentPreset.defaultPreDelay,
+                    preDelayMix = currentPreset.defaultPreDelayMix,
+                    size = currentPreset.defaultSize,
+                    mix = currentPreset.defaultMix
+                )
+            )
+        }
+        applyNaasir3dAudioEffect()
+    }
+
+    fun applyNaasir3dAudioEffect() {
+        val s = _state.value.naasir3dState
+        if (isSwitchingTrack) return
+        val player = mediaPlayer ?: return
+        val session = try { player.audioSessionId } catch (_: Throwable) { 0 }
+        if (session <= 0) return
+
+        scope.launch(Dispatchers.Default) {
+            try {
+                if (mediaPlayer !== player || isSwitchingTrack) return@launch
+                if (s.isEnabled) {
+                    // 1. Hardware Reverb (PresetReverb priority for 100% device compatibility and massive acoustic impact)
+                    val reverbId: Int? = synchronized(effectsLock) {
+                        if (mediaPlayer !== player || isSwitchingTrack) return@synchronized null
+                        if (presetReverb == null) {
+                            try {
+                                presetReverb = PresetReverb(0, 0)
+                            } catch (_: Throwable) {
+                                try {
+                                    presetReverb = PresetReverb(0, session)
+                                } catch (_: Throwable) {}
+                            }
+                        }
+
+                        val prPreset: Short = when (s.selectedPreset) {
+                            Naasir3dPreset.AUDITORIUM -> PresetReverb.PRESET_LARGEHALL
+                            Naasir3dPreset.ECHO -> PresetReverb.PRESET_PLATE
+                            Naasir3dPreset.GREAT_HALL -> PresetReverb.PRESET_LARGEHALL
+                            Naasir3dPreset.LIGHT_REVERB -> PresetReverb.PRESET_SMALLROOM
+                            Naasir3dPreset.SCENE -> PresetReverb.PRESET_MEDIUMHALL
+                            Naasir3dPreset.SMALL_ROOM -> PresetReverb.PRESET_SMALLROOM
+                            Naasir3dPreset.STADIUM -> PresetReverb.PRESET_LARGEROOM
+                            Naasir3dPreset.STUDIO -> PresetReverb.PRESET_MEDIUMROOM
+                        }
+
+                        var idOut: Int? = null
+                        presetReverb?.let { prRev ->
+                            try {
+                                prRev.preset = prPreset
+                                prRev.enabled = true
+                                idOut = prRev.id
+                            } catch (_: Throwable) {}
+                        }
+                        idOut
+                    }
+
+                    if (reverbId != null && mediaPlayer === player && !isSwitchingTrack) {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (mediaPlayer === player && !isSwitchingTrack) {
+                                try {
+                                    player.attachAuxEffect(reverbId)
+                                    isReverbAuxAttached = true
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+
+                    val basePresetSend = when (s.selectedPreset) {
+                        Naasir3dPreset.AUDITORIUM -> 0.95f
+                        Naasir3dPreset.GREAT_HALL -> 0.90f
+                        Naasir3dPreset.STADIUM -> 0.85f
+                        Naasir3dPreset.ECHO -> 0.75f
+                        Naasir3dPreset.SCENE -> 0.65f
+                        Naasir3dPreset.LIGHT_REVERB -> 0.45f
+                        Naasir3dPreset.SMALL_ROOM -> 0.40f
+                        Naasir3dPreset.STUDIO -> 0.25f
+                    }
+                    val knobSendMod = (s.mix * 0.40f) + (s.fade * 0.20f) + (s.size * 0.20f)
+                    val effectiveSendLevel = if (s.mix <= 0.005f) 0.0f else {
+                        (basePresetSend * (0.6f + knobSendMod)).coerceIn(0.15f, 1.0f)
+                    }
+                    if (mediaPlayer === player && !isSwitchingTrack) {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (mediaPlayer === player && !isSwitchingTrack) {
+                                try {
+                                    player.setAuxEffectSendLevel(effectiveSendLevel)
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+
+                    synchronized(effectsLock) {
+                        if (mediaPlayer !== player || isSwitchingTrack) return@synchronized
+
+                        // 2. Hardware 3D Binaural Virtualizer: Radically differentiated soundstage width
+                        if (virtualizer == null) {
+                            try {
+                                virtualizer = Virtualizer(0, session)
+                            } catch (_: Throwable) {}
+                        }
+                        virtualizer?.let { virt ->
+                            try {
+                                virt.enabled = true
+                                if (virt.strengthSupported) {
+                                    val baseVirtStrength = when (s.selectedPreset) {
+                                        Naasir3dPreset.AUDITORIUM -> 1000
+                                        Naasir3dPreset.STADIUM -> 1000
+                                        Naasir3dPreset.GREAT_HALL -> 950
+                                        Naasir3dPreset.ECHO -> 800
+                                        Naasir3dPreset.SCENE -> 650
+                                        Naasir3dPreset.LIGHT_REVERB -> 450
+                                        Naasir3dPreset.SMALL_ROOM -> 300
+                                        Naasir3dPreset.STUDIO -> 150
+                                    }
+                                    val virtWithKnobs = (baseVirtStrength + (s.size * 200f) - (s.damp * 100f)).toInt().coerceIn(100, 1000)
+                                    virt.setStrength(virtWithKnobs.toShort())
+                                }
+                                try {
+                                    virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_BINAURAL)
+                                } catch (_: Throwable) {}
+                            } catch (_: Throwable) {}
+                        }
+
+                        // 3. Resonant Sub-Bass & Physical Room Presence: Radically differentiated per preset
+                        if (bassBoost == null) {
+                            try {
+                                bassBoost = BassBoost(0, session)
+                            } catch (_: Throwable) {}
+                        }
+                        bassBoost?.let { bb ->
+                            try {
+                                bb.enabled = true
+                                if (bb.strengthSupported) {
+                                    val spatialBass = when (s.selectedPreset) {
+                                        Naasir3dPreset.STADIUM -> 1000
+                                        Naasir3dPreset.AUDITORIUM -> 950
+                                        Naasir3dPreset.GREAT_HALL -> 880
+                                        Naasir3dPreset.SCENE -> 750
+                                        Naasir3dPreset.SMALL_ROOM -> 400
+                                        Naasir3dPreset.ECHO -> 300
+                                        Naasir3dPreset.LIGHT_REVERB -> 350
+                                        Naasir3dPreset.STUDIO -> 150
+                                    }
+                                    val bassWithFilter = (spatialBass + ((1.0f - s.filter) * 150f)).toInt().coerceIn(100, 1000)
+                                    val effectiveBass = maxOf(_state.value.bassBoostStrength, bassWithFilter)
+                                    bb.setStrength(effectiveBass.toShort())
+                                }
+                            } catch (_: Throwable) {}
+                        }
+
+                        // 4. Acoustic Dynamic Presence & Clarity (LoudnessEnhancer): Preset-specific gain targets
+                        if (loudnessEnhancer == null) {
+                            try {
+                                loudnessEnhancer = LoudnessEnhancer(session)
+                            } catch (_: Throwable) {}
+                        }
+                        loudnessEnhancer?.let { le ->
+                            try {
+                                le.enabled = true
+                                val baseGainMb = when (s.selectedPreset) {
+                                    Naasir3dPreset.AUDITORIUM -> 1000
+                                    Naasir3dPreset.STADIUM -> 1050
+                                    Naasir3dPreset.GREAT_HALL -> 800
+                                    Naasir3dPreset.ECHO -> 600
+                                    Naasir3dPreset.SCENE -> 650
+                                    Naasir3dPreset.LIGHT_REVERB -> 400
+                                    Naasir3dPreset.SMALL_ROOM -> 300
+                                    Naasir3dPreset.STUDIO -> 150
+                                }
+                                val targetGain = (baseGainMb + (s.mix * 300f)).toInt().coerceIn(100, 1150)
+                                le.setTargetGain(targetGain)
+                            } catch (_: Throwable) {}
+                        }
+                    }
+
+                    if (mediaPlayer !== player || isSwitchingTrack) return@launch
+
+                    // 5. Stereo Cross-Feed / Spatial Ping-Pong Delay Line (Quad-Wall Dimension):
+                    stereoDelayProcessor.isEnabled = true
+                    stereoDelayProcessor.isAuditoriumQuadMode = (s.selectedPreset == Naasir3dPreset.AUDITORIUM)
+                    stereoDelayProcessor.delayTimeMs = when (s.selectedPreset) {
+                        Naasir3dPreset.AUDITORIUM -> (240 + (s.preDelay * 160f)).toInt().coerceIn(200, 480)
+                        Naasir3dPreset.ECHO -> (360 + (s.preDelay * 280f)).toInt().coerceIn(300, 750)
+                        Naasir3dPreset.GREAT_HALL -> (480 + (s.preDelay * 200f)).toInt().coerceIn(400, 800)
+                        Naasir3dPreset.STADIUM -> (520 + (s.preDelay * 300f)).toInt().coerceIn(450, 900)
+                        Naasir3dPreset.SCENE -> (180 + (s.preDelay * 120f)).toInt().coerceIn(140, 350)
+                        Naasir3dPreset.SMALL_ROOM -> (70 + (s.preDelay * 60f)).toInt().coerceIn(50, 160)
+                        Naasir3dPreset.STUDIO -> (50 + (s.preDelay * 40f)).toInt().coerceIn(40, 120)
+                        Naasir3dPreset.LIGHT_REVERB -> (120 + (s.preDelay * 80f)).toInt().coerceIn(90, 240)
+                    }
+                    stereoDelayProcessor.feedbackPercent = when (s.selectedPreset) {
+                        Naasir3dPreset.AUDITORIUM -> (50 + (s.fade * 30f)).toInt().coerceIn(35, 80)
+                        Naasir3dPreset.ECHO -> (60 + (s.fade * 25f)).toInt().coerceIn(40, 85)
+                        Naasir3dPreset.GREAT_HALL -> (45 + (s.fade * 25f)).toInt().coerceIn(30, 75)
+                        Naasir3dPreset.STADIUM -> (55 + (s.fade * 25f)).toInt().coerceIn(35, 80)
+                        Naasir3dPreset.SCENE -> (35 + (s.fade * 20f)).toInt().coerceIn(20, 60)
+                        Naasir3dPreset.SMALL_ROOM -> (20 + (s.fade * 15f)).toInt().coerceIn(10, 45)
+                        Naasir3dPreset.STUDIO -> (10 + (s.fade * 10f)).toInt().coerceIn(5, 30)
+                        Naasir3dPreset.LIGHT_REVERB -> (25 + (s.fade * 15f)).toInt().coerceIn(15, 50)
+                    }
+                    stereoDelayProcessor.mixPercent = when (s.selectedPreset) {
+                        Naasir3dPreset.AUDITORIUM -> (70 + (s.mix * 25f)).toInt().coerceIn(45, 95)
+                        Naasir3dPreset.ECHO -> (75 + (s.mix * 20f)).toInt().coerceIn(50, 95)
+                        Naasir3dPreset.GREAT_HALL -> (60 + (s.mix * 25f)).toInt().coerceIn(40, 88)
+                        Naasir3dPreset.STADIUM -> (65 + (s.mix * 25f)).toInt().coerceIn(40, 90)
+                        Naasir3dPreset.SCENE -> (45 + (s.mix * 25f)).toInt().coerceIn(25, 75)
+                        Naasir3dPreset.SMALL_ROOM -> (30 + (s.mix * 20f)).toInt().coerceIn(15, 60)
+                        Naasir3dPreset.STUDIO -> (15 + (s.mix * 15f)).toInt().coerceIn(5, 40)
+                        Naasir3dPreset.LIGHT_REVERB -> (35 + (s.mix * 20f)).toInt().coerceIn(20, 65)
+                    }
+
+                    // 6. Update Hardware Equalizer to immediately apply the acoustic spectral transformation
+                    applyEqualizerBandsInternal()
+
+                } else {
+                    try {
+                        synchronized(effectsLock) {
+                            if (mediaPlayer !== player || isSwitchingTrack) return@synchronized
+                            presetReverb?.enabled = false
+                            environmentalReverb?.enabled = false
+                            if (!_state.value.virtualizerEnabled) {
+                                virtualizer?.enabled = false
+                            }
+                            if (!_state.value.bassBoostEnabled && !_state.value.dpsEnabled) {
+                                bassBoost?.enabled = false
+                            }
+                            if (!_state.value.dpsEnabled) {
+                                loudnessEnhancer?.enabled = false
+                            }
+                        }
+                        if (!_state.value.delayEnabled) {
+                            stereoDelayProcessor.isEnabled = false
+                        }
+                        if (mediaPlayer === player && !isSwitchingTrack) {
+                            withContext(Dispatchers.Main.immediate) {
+                                if (mediaPlayer === player && !isSwitchingTrack) {
+                                    try { player.setAuxEffectSendLevel(0.0f) } catch (_: Throwable) {}
+                                    applyVolumePan(pan = _state.value.manualPan, depth = 1.0f, immediate = true)
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "applyNaasir3dAudioEffect failed safely: ${t.message}")
+            }
+        }
+    }
+
     // --- 3D 360° ROTATION CONTROLS ---
     fun setRotationSpeedMultiplier(multiplier: Float) {
         _state.update { it.copy(rotationSpeedMultiplier = multiplier.coerceIn(0.1f, 5.0f)) }
@@ -2113,23 +3026,27 @@ class AudioPlayerManager(
     fun setDpsMaster(enabled: Boolean) {
         _state.update { it.copy(dpsEnabled = enabled) }
         scope.launch(Dispatchers.Default) {
-            if (isDpsSupported) {
-                try {
-                    dynamicsProcessing?.enabled = enabled
-                } catch (e: Throwable) {
-                    dynamicsProcessing = null
-                    isDpsSupported = false
-                }
-            }
-            try {
-                loudnessEnhancer?.let {
-                    it.enabled = enabled
-                    if (enabled) {
-                        it.setTargetGain(_state.value.dpsProfile.loudnessTarget)
+            if (isSwitchingTrack) return@launch
+            synchronized(effectsLock) {
+                if (isSwitchingTrack || mediaPlayer == null) return@synchronized
+                if (isDpsSupported) {
+                    try {
+                        dynamicsProcessing?.enabled = enabled
+                    } catch (e: Throwable) {
+                        dynamicsProcessing = null
+                        isDpsSupported = false
                     }
                 }
-            } catch (e: Exception) {
-                Log.e("DPS", "LoudnessEnhancer update failed", e)
+                try {
+                    loudnessEnhancer?.let {
+                        it.enabled = enabled
+                        if (enabled) {
+                            it.setTargetGain(_state.value.dpsProfile.loudnessTarget)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("DPS", "LoudnessEnhancer update failed", e)
+                }
             }
             applyEqualizerBandsInternal()
         }
@@ -2138,9 +3055,13 @@ class AudioPlayerManager(
     fun setDpsProfile(profile: DpsProfile) {
         _state.update { it.copy(dpsProfile = profile) }
         scope.launch(Dispatchers.Default) {
-            try {
-                loudnessEnhancer?.setTargetGain(profile.loudnessTarget)
-            } catch (t: Throwable) {}
+            if (isSwitchingTrack) return@launch
+            synchronized(effectsLock) {
+                if (isSwitchingTrack || mediaPlayer == null) return@synchronized
+                try {
+                    loudnessEnhancer?.setTargetGain(profile.loudnessTarget)
+                } catch (t: Throwable) {}
+            }
             applyEqualizerBandsInternal()
         }
     }
@@ -2401,14 +3322,27 @@ class AudioPlayerManager(
                                 immediate = false
                             )
                         }
-                    } else if (currentState.delayEnabled) {
+                    } else if (currentState.delayEnabled || currentState.naasir3dState.isEnabled) {
                         val player = mediaPlayer
                         val isPlaying = try { player?.isPlaying == true } catch (_: Throwable) { false }
                         if (player != null && (isPlaying || currentState.isPlaying) && !isSwitchingTrack) {
                             val curPosMs = try { player.currentPosition.toLong() } catch (e: Throwable) { 0L }
-                            val pingPongOffset = stereoDelayProcessor.calculatePingPongPanOffset(curPosMs)
-                            val effectivePan = (currentState.manualPan + pingPongOffset).coerceIn(-1.0f, 1.0f)
-                            applyVolumePan(pan = effectivePan, depth = 1.0f, immediate = false)
+                            val s = currentState.naasir3dState
+                            val isAuditorium = s.isEnabled && s.selectedPreset == Naasir3dPreset.AUDITORIUM
+                            val isEcho = s.isEnabled && s.selectedPreset == Naasir3dPreset.ECHO
+                            val isHall = s.isEnabled && s.selectedPreset == Naasir3dPreset.GREAT_HALL
+
+                            val (effectivePan, depth) = stereoDelayProcessor.calculateQuadReflection(
+                                curPosMs = curPosMs,
+                                isAuditorium = isAuditorium,
+                                isEcho = isEcho,
+                                isHall = isHall,
+                                size = s.size,
+                                fade = s.fade,
+                                preDelay = s.preDelay,
+                                manualPan = currentState.manualPan
+                            )
+                            applyVolumePan(pan = effectivePan, depth = depth, immediate = false)
                         }
                     }
 
@@ -2436,22 +3370,26 @@ class AudioPlayerManager(
         if (isSwitchingTrack) return
         val clampedPan = pan.coerceIn(-1.0f, 1.0f)
 
-        // Equal-power Sine/Cosine Pan Law with center normalization:
-        val gainL: Float
-        val gainR: Float
-        if (clampedPan == 0.0f) {
-            gainL = 1.0f
-            gainR = 1.0f
+        val appVol = _state.value.appVolume
+        val dvcGain64 = customAudioEngine64Bit.calculateDvcGain(appVol)
+
+        // Balanced Dry Gain when Naasir 3D effect is active:
+        // Allows the 3D reverb tail and ping-pong reflections to stand out with 100% full presence
+        val naasir3dDryFactor = if (_state.value.naasir3dState.isEnabled) {
+            (1.0 - (_state.value.naasir3dState.mix * 0.35)).coerceIn(0.60, 1.0)
         } else {
-            val theta = ((clampedPan + 1.0f) * 0.5f) * HALF_PI
-            val norm = 1.4142135f // sqrt(2) so center is 1.0
-            gainL = (cos(theta) * norm).coerceIn(0f, 1f)
-            gainR = (sin(theta) * norm).coerceIn(0f, 1f)
+            1.0
         }
 
-        val appVol = _state.value.appVolume
-        val finalTargetLeft = (gainL * depth * appVol * factor).coerceIn(0.1f, 1f)
-        val finalTargetRight = (gainR * depth * appVol * factor).coerceIn(0.1f, 1f)
+        // 64-bit Constant-Power Stereo Panning & DVC Gain
+        val (gainL64, gainR64) = customAudioEngine64Bit.computeStereoGains64(
+            pan = clampedPan,
+            masterGain = dvcGain64 * naasir3dDryFactor,
+            factor = (depth * factor).toDouble()
+        )
+
+        val finalTargetLeft = if (appVol <= 0.001f) 0.0f else gainL64.toFloat().coerceIn(0.0f, 1.0f)
+        val finalTargetRight = if (appVol <= 0.001f) 0.0f else gainR64.toFloat().coerceIn(0.0f, 1.0f)
 
         targetLeftGain = finalTargetLeft
         targetRightGain = finalTargetRight
@@ -2546,6 +3484,9 @@ class AudioPlayerManager(
                             lastPartyBroadcastTime = now
                             try {
                                 com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostProgress(realIsPlaying, pos, dur)
+                            } catch (_: Throwable) {}
+                            try {
+                                com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyHostProgress(realIsPlaying, pos)
                             } catch (_: Throwable) {}
                         }
                     }
@@ -2646,50 +3587,44 @@ class AudioPlayerManager(
         virtualProgressJob = null
     }
 
-    private fun releaseEffects() {
-        try {
-            virtualizer?.enabled = false
-            virtualizer?.release()
-        } catch (t: Throwable) {}
+    private fun detachEffectsLocked(): List<AudioEffect> {
+        val list = mutableListOf<AudioEffect>()
+        virtualizer?.let { list.add(it) }
         virtualizer = null
-
-        try {
-            bassBoost?.enabled = false
-            bassBoost?.release()
-        } catch (t: Throwable) {}
+        bassBoost?.let { list.add(it) }
         bassBoost = null
-
-        try {
-            presetReverb?.enabled = false
-            presetReverb?.release()
-        } catch (t: Throwable) {}
+        presetReverb?.let { list.add(it) }
         presetReverb = null
         isReverbAuxAttached = false
-
-        try {
-            environmentalReverb?.enabled = false
-            environmentalReverb?.release()
-        } catch (t: Throwable) {}
+        environmentalReverb?.let { list.add(it) }
         environmentalReverb = null
-
-        try {
-            hardwareEqualizer?.enabled = false
-            hardwareEqualizer?.release()
-        } catch (t: Throwable) {}
+        hardwareEqualizer?.let { list.add(it) }
         hardwareEqualizer = null
-
-        try {
-            loudnessEnhancer?.enabled = false
-            loudnessEnhancer?.release()
-        } catch (t: Throwable) {}
+        loudnessEnhancer?.let { list.add(it) }
         loudnessEnhancer = null
-
-        try {
-            dynamicsProcessing?.enabled = false
-            dynamicsProcessing?.release()
-        } catch (t: Throwable) {}
+        dynamicsProcessing?.let { list.add(it) }
         dynamicsProcessing = null
         currentAttachedAudioSessionId = -1
+        return list
+    }
+
+    private fun releaseDetachedEffects(effects: List<AudioEffect>) {
+        effects.forEach { fx ->
+            try { fx.enabled = false } catch (_: Throwable) {}
+            try { fx.release() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun releaseEffects() {
+        val detached = synchronized(effectsLock) {
+            detachEffectsLocked()
+        }
+        releaseDetachedEffects(detached)
+    }
+
+    private fun releaseEffectsLocked() {
+        val detached = detachEffectsLocked()
+        releaseDetachedEffects(detached)
     }
 
     fun applyAllEffects() {
@@ -2703,20 +3638,22 @@ class AudioPlayerManager(
             instance = null
         }
         unregisterAudioBecomingNoisyReceiver()
+        abandonAudioFocus()
         try {
             MediaPlaybackService.stop(context)
         } catch (t: Throwable) {}
         progressJob?.cancel()
         autoRotateJob?.cancel()
         rewindJob?.cancel()
-        releaseEffects()
-        try {
-            mediaPlayer?.stop()
-        } catch (t: Throwable) {}
-        try {
-            mediaPlayer?.release()
-        } catch (t: Throwable) {}
+        val oldPlayer = mediaPlayer
         mediaPlayer = null
+        releaseEffects()
+        if (oldPlayer != null) {
+            try { oldPlayer.setOnErrorListener(null) } catch (_: Throwable) {}
+            try { oldPlayer.setOnCompletionListener(null) } catch (_: Throwable) {}
+            try { oldPlayer.stop() } catch (_: Throwable) {}
+            try { oldPlayer.release() } catch (_: Throwable) {}
+        }
         try {
             scope.cancel()
         } catch (_: Throwable) {}

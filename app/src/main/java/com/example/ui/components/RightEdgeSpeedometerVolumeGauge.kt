@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,8 +62,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AppTextFontStyle
 import com.example.model.VolumeGaugePosition
 import com.example.model.VolumeGaugeSettings
+import com.example.model.VolumeGaugeTheme
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -183,12 +187,29 @@ private fun CurvedSpeedometerVolumeHud(
         else -> Icons.Default.VolumeUp
     }
 
+    val appTextEdit = LocalAppTextEditSettings.current
+    val customFontStyle = AppTextFontStyle.fromIndex(appTextEdit.fontStyleIndex)
+    val customTypeface = remember(context, appTextEdit.isEnabled, customFontStyle.fontResId, appTextEdit.isItalic) {
+        val loaded = if (appTextEdit.isEnabled && customFontStyle.fontResId != null) {
+            try {
+                androidx.core.content.res.ResourcesCompat.getFont(context, customFontStyle.fontResId)
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        val base = loaded ?: Typeface.MONOSPACE
+        val styleFlag = if (appTextEdit.isEnabled && appTextEdit.isItalic) Typeface.BOLD_ITALIC else Typeface.BOLD
+        Typeface.create(base, styleFlag)
+    }
+
     // Pre-create paint for native canvas text rendering
-    val textPaint = remember(density) {
+    val textPaint = remember(density, customTypeface) {
         Paint().apply {
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = customTypeface
             textSize = with(density) { 9.5.sp.toPx() }
         }
     }
@@ -216,17 +237,26 @@ private fun CurvedSpeedometerVolumeHud(
         )
     }
 
-    val themePrimary = settings.theme.primaryColor
-    val themeGlow = settings.theme.glowColor
+    val colorScheme = MaterialTheme.colorScheme
+    val isLightTheme = colorScheme.background.luminance() > 0.5f
+    val isAppMatched = settings.theme == VolumeGaugeTheme.APP_THEME
+
+    val themePrimary = if (isAppMatched) colorScheme.primary else settings.theme.primaryColor
+    val themeGlow = if (isAppMatched) colorScheme.secondary else settings.theme.glowColor
+    val effectiveGradientColors = if (isAppMatched) {
+        listOf(themePrimary, themeGlow)
+    } else {
+        settings.theme.gradientColors
+    }
+    val hasMultiStopGradient = !isAppMatched && effectiveGradientColors.size > 2
 
     fun getThemeColorForValue(value: Float, alpha: Float = 1.0f): Color {
-        val colors = settings.theme.gradientColors
-        if (colors.size <= 1) return themePrimary.copy(alpha = alpha)
-        val norm = (value / 100f).coerceIn(0f, 1f) * (colors.size - 1)
-        val idx = norm.toInt().coerceIn(0, colors.size - 2)
+        if (effectiveGradientColors.size <= 1) return themePrimary.copy(alpha = alpha)
+        val norm = (value / 100f).coerceIn(0f, 1f) * (effectiveGradientColors.size - 1)
+        val idx = norm.toInt().coerceIn(0, effectiveGradientColors.size - 2)
         val fraction = norm - idx
-        val c1 = colors[idx]
-        val c2 = colors[idx + 1]
+        val c1 = effectiveGradientColors[idx]
+        val c2 = effectiveGradientColors[idx + 1]
         return Color(
             red = c1.red + fraction * (c2.red - c1.red),
             green = c1.green + fraction * (c2.green - c1.green),
@@ -235,22 +265,35 @@ private fun CurvedSpeedometerVolumeHud(
         )
     }
 
-    val focalColor = if (settings.theme.gradientColors.size > 2) {
+    val focalColor = if (hasMultiStopGradient) {
         getThemeColorForValue(animatedVolume, alpha = 1f)
     } else {
         themePrimary
     }
 
-    val focalGlow = if (settings.theme.gradientColors.size > 2) {
-        getThemeColorForValue(animatedVolume, alpha = 0.85f)
+    val focalGlow = if (hasMultiStopGradient) {
+        getThemeColorForValue(animatedVolume, alpha = 0.92f)
     } else {
         themeGlow
     }
 
-    // Razor-sharp 1.4dp contour outline stroke with rich theme gradient
+    // High-contrast ink color for light/dark HUD surfaces (keeps even bright neon presets crisp in Light mode)
+    val highContrastAccent = if (isLightTheme && focalColor.luminance() > 0.42f) {
+        lerp(focalColor, colorScheme.onSurface, 0.45f)
+    } else {
+        focalColor
+    }
+
+    val hudSurfaceColor = if (isLightTheme) {
+        colorScheme.surface.copy(alpha = 0.97f)
+    } else {
+        colorScheme.surface.copy(alpha = 0.95f)
+    }
+
+    // Razor-sharp contour outline stroke synchronized with theme accent
     val contourBorder = BorderStroke(
-        1.4.dp,
-        Brush.verticalGradient(settings.theme.gradientColors)
+        width = if (isLightTheme) 1.8.dp else 1.6.dp,
+        brush = Brush.verticalGradient(effectiveGradientColors)
     )
 
     // Dynamic Fitted Speedometer HUD Container
@@ -262,11 +305,11 @@ private fun CurvedSpeedometerVolumeHud(
             .shadow(
                 elevation = 12.dp,
                 shape = contourShape,
-                ambientColor = focalGlow.copy(alpha = 0.45f),
-                spotColor = focalColor.copy(alpha = 0.5f)
+                ambientColor = if (isLightTheme) themePrimary.copy(alpha = 0.25f) else focalGlow.copy(alpha = 0.45f),
+                spotColor = if (isLightTheme) themePrimary.copy(alpha = 0.35f) else focalColor.copy(alpha = 0.55f)
             )
             .clip(contourShape)
-            .background(Color(0xEE0D1117))
+            .background(hudSurfaceColor)
             .border(border = contourBorder, shape = contourShape)
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -328,7 +371,7 @@ private fun CurvedSpeedometerVolumeHud(
             // Angular step per 10 volume units
             val angleStepRad = 0.145f
 
-            // 1a. Draw subtle base arc track guideline
+            // 1a. Draw clear base arc track guideline
             val baselineAngleSpan = 0.74f
             for (step in -20..20) {
                 val th1 = (step / 20f) * baselineAngleSpan
@@ -338,10 +381,10 @@ private fun CurvedSpeedometerVolumeHud(
                 val x2 = if (isLeft) arcCenterX + arcRadius * cos(th2) else arcCenterX - arcRadius * cos(th2)
                 val y2 = centerY - arcRadius * sin(th2)
                 drawLine(
-                    color = themePrimary.copy(alpha = 0.28f),
+                    color = highContrastAccent.copy(alpha = if (isLightTheme) 0.38f else 0.34f),
                     start = Offset(x1, y1),
                     end = Offset(x2, y2),
-                    strokeWidth = 1.5.dp.toPx()
+                    strokeWidth = 2.dp.toPx()
                 )
             }
 
@@ -352,7 +395,7 @@ private fun CurvedSpeedometerVolumeHud(
 
                 // Visible range: |theta| <= 0.72 rad
                 if (kotlin.math.abs(theta) <= 0.72f) {
-                    val fadeFactor = (1.0f - (kotlin.math.abs(theta) / 0.72f).pow(2f)).coerceIn(0.12f, 1.0f)
+                    val fadeFactor = (1.0f - (kotlin.math.abs(theta) / 0.72f).pow(2f)).coerceIn(0.22f, 1.0f)
 
                     val arcX = if (isLeft) arcCenterX + arcRadius * cos(theta) else arcCenterX - arcRadius * cos(theta)
                     val arcY = centerY - arcRadius * sin(theta)
@@ -364,27 +407,36 @@ private fun CurvedSpeedometerVolumeHud(
                     val isMedium = k % 5 == 0
 
                     val tickLength = when {
-                        isMajor -> 10.dp.toPx()
-                        isMedium -> 6.5.dp.toPx()
-                        else -> 4.dp.toPx()
+                        isMajor -> 10.5.dp.toPx()
+                        isMedium -> 7.dp.toPx()
+                        else -> 4.2.dp.toPx()
                     }
 
                     val tickStroke = when {
-                        isMajor -> 1.8.dp.toPx()
-                        isMedium -> 1.3.dp.toPx()
-                        else -> 1.dp.toPx()
+                        isMajor -> 2.2.dp.toPx()
+                        isMedium -> 1.5.dp.toPx()
+                        else -> 1.1.dp.toPx()
                     }
 
-                    val markColor = if (settings.theme.gradientColors.size > 2) {
+                    val rawMarkColor = if (hasMultiStopGradient) {
                         getThemeColorForValue(k.toFloat(), alpha = 1f)
                     } else {
                         themePrimary
                     }
+                    val markColor = if (isLightTheme && rawMarkColor.luminance() > 0.45f) {
+                        lerp(rawMarkColor, colorScheme.onSurface, 0.42f)
+                    } else {
+                        rawMarkColor
+                    }
 
                     val tickColor = when {
                         isMajor -> markColor.copy(alpha = fadeFactor)
-                        isMedium -> (if (settings.theme.gradientColors.size > 2) markColor else themeGlow).copy(alpha = fadeFactor * 0.85f)
-                        else -> (if (settings.theme.gradientColors.size > 2) markColor.copy(alpha = fadeFactor * 0.5f) else Color(0xFF64748B).copy(alpha = fadeFactor * 0.5f))
+                        isMedium -> (if (hasMultiStopGradient) markColor else themeGlow).let { base ->
+                            if (isLightTheme && base.luminance() > 0.45f) lerp(base, colorScheme.onSurface, 0.35f) else base
+                        }.copy(alpha = (fadeFactor * 0.92f).coerceIn(0.25f, 1f))
+                        else -> colorScheme.onSurfaceVariant.copy(
+                            alpha = (fadeFactor * if (isLightTheme) 0.58f else 0.65f).coerceIn(0.18f, 0.75f)
+                        )
                     }
 
                     drawLine(
@@ -402,20 +454,24 @@ private fun CurvedSpeedometerVolumeHud(
                 val theta = (stepNum - animatedVolume) / 10f * angleStepRad
 
                 if (kotlin.math.abs(theta) in 0.12f..0.70f) {
-                    val fadeFactor = (1.0f - (kotlin.math.abs(theta) / 0.70f).pow(1.6f)).coerceIn(0.15f, 1.0f)
+                    val fadeFactor = (1.0f - (kotlin.math.abs(theta) / 0.70f).pow(1.6f)).coerceIn(0.32f, 1.0f)
 
                     // Positioned snugly on the inner radial lane
                     val numberDistance = arcRadius + 18.dp.toPx()
                     val numX = if (isLeft) arcCenterX + numberDistance * cos(theta) else arcCenterX - numberDistance * cos(theta)
                     val numY = centerY - numberDistance * sin(theta)
 
-                    val numColor = if (settings.theme.gradientColors.size > 2) {
-                        getThemeColorForValue(stepNum.toFloat(), alpha = 1f)
-                    } else {
-                        Color(148, 163, 184)
+                    val numColor = when {
+                        appTextEdit.isEnabled && appTextEdit.useCustomTextColor -> Color(appTextEdit.textColorHex)
+                        hasMultiStopGradient -> {
+                            val raw = getThemeColorForValue(stepNum.toFloat(), alpha = 1f)
+                            if (isLightTheme && raw.luminance() > 0.45f) lerp(raw, colorScheme.onSurface, 0.48f) else raw
+                        }
+                        else -> colorScheme.onSurface
                     }
 
-                    val alphaByte = (fadeFactor * 220).roundToInt().coerceIn(35, 220)
+                    val effectiveAlpha = if (appTextEdit.isEnabled) fadeFactor * appTextEdit.opacity else fadeFactor
+                    val alphaByte = (effectiveAlpha * 245).roundToInt().coerceIn(60, 245)
                     textPaint.color = android.graphics.Color.argb(
                         alphaByte,
                         (numColor.red * 255).roundToInt(),
@@ -423,7 +479,7 @@ private fun CurvedSpeedometerVolumeHud(
                         (numColor.blue * 255).roundToInt()
                     )
                     textPaint.isFakeBoldText = true
-                    textPaint.textSize = with(density) { 9.5.sp.toPx() }
+                    textPaint.textSize = with(density) { 10.sp.toPx() }
 
                     drawContext.canvas.nativeCanvas.drawText(
                         "$stepNum",
@@ -434,19 +490,24 @@ private fun CurvedSpeedometerVolumeHud(
                 }
             }
 
-            // 1d. Subtle focal baseline indicator needle on the arc with glowing dot
+            // 1d. Crisp focal baseline indicator needle on the arc with high-contrast dot
             val focalArcX = if (isLeft) arcCenterX + arcRadius else arcCenterX - arcRadius
-            val needleLen = 6.dp.toPx()
+            val needleLen = 7.dp.toPx()
             val needleStart = if (isLeft) focalArcX + needleLen else focalArcX - needleLen
             drawLine(
-                color = focalColor,
+                color = highContrastAccent,
                 start = Offset(needleStart, centerY),
                 end = Offset(focalArcX, centerY),
-                strokeWidth = 2.5.dp.toPx()
+                strokeWidth = 3.dp.toPx()
             )
             drawCircle(
-                color = focalColor,
-                radius = 3.dp.toPx(),
+                color = highContrastAccent,
+                radius = 3.6.dp.toPx(),
+                center = Offset(focalArcX, centerY)
+            )
+            drawCircle(
+                color = colorScheme.surface,
+                radius = 1.4.dp.toPx(),
                 center = Offset(focalArcX, centerY)
             )
         }
@@ -466,7 +527,7 @@ private fun CurvedSpeedometerVolumeHud(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // Docked Volume Icon & "VOL" label neatly centered just above the theme box
+                // Docked Volume Icon & "VOL" label neatly centered just above the theme badge
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
@@ -474,54 +535,73 @@ private fun CurvedSpeedometerVolumeHud(
                     Icon(
                         imageVector = volumeIcon,
                         contentDescription = "Volume Icon",
-                        tint = focalColor,
-                        modifier = Modifier.size(12.dp)
+                        tint = highContrastAccent,
+                        modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = "VOL",
-                        color = focalColor,
+                        color = highContrastAccent,
                         fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         letterSpacing = 0.8.sp
                     )
                 }
 
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
-                // Magnifier Lens Capsule: theme border, theme translucent fill, centered numeric value
-                val capsuleBorderBrush = if (settings.theme.gradientColors.size > 2) {
-                    Brush.horizontalGradient(settings.theme.gradientColors)
+                // Magnifier Lens Capsule: solid high-contrast theme badge for instant readability
+                val capsuleBorderBrush = if (hasMultiStopGradient) {
+                    Brush.horizontalGradient(effectiveGradientColors)
                 } else {
-                    SolidColor(focalGlow)
+                    SolidColor(themeGlow.copy(alpha = 0.65f))
+                }
+
+                val capsuleFillBrush = if (hasMultiStopGradient) {
+                    Brush.verticalGradient(
+                        listOf(
+                            colorScheme.surfaceVariant,
+                            colorScheme.surfaceContainerHigh
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(
+                            focalColor,
+                            lerp(focalColor, focalGlow, 0.35f)
+                        )
+                    )
+                }
+
+                val readoutTextColor = if (hasMultiStopGradient) {
+                    colorScheme.onSurface
+                } else if (focalColor.luminance() > 0.45f) {
+                    Color(0xFF04101A)
+                } else {
+                    Color.White
                 }
 
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(width = 50.dp, height = 32.dp)
+                        .size(width = 50.dp, height = 34.dp)
                         .shadow(
-                            elevation = 8.dp,
-                            shape = RoundedCornerShape(9.dp),
-                            ambientColor = focalGlow,
-                            spotColor = focalColor
+                            elevation = 6.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            ambientColor = focalGlow.copy(alpha = 0.4f),
+                            spotColor = focalColor.copy(alpha = 0.45f)
                         )
                         .background(
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    focalGlow.copy(alpha = 0.30f),
-                                    focalGlow.copy(alpha = 0.12f)
-                                )
-                            ),
-                            shape = RoundedCornerShape(9.dp)
+                            brush = capsuleFillBrush,
+                            shape = RoundedCornerShape(10.dp)
                         )
-                        .border(1.5.dp, capsuleBorderBrush, RoundedCornerShape(9.dp))
-                        .clip(RoundedCornerShape(9.dp))
+                        .border(1.5.dp, capsuleBorderBrush, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(10.dp))
                 ) {
                     Text(
                         text = "$percentageInt",
-                        color = focalColor,
+                        color = readoutTextColor,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,

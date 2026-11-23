@@ -1,105 +1,53 @@
 package com.example.audio
 
-import android.annotation.SuppressLint
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
-import android.os.PowerManager
-import android.support.v4.media.MediaMetadataCompat
+import android.os.Looper
 import android.support.v4.media.session.MediaSessionCompat
-import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
-import com.example.MainActivity
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.media.session.MediaButtonReceiver
 import com.example.model.RepeatMode
 import com.example.model.Song
 import com.example.storage.SettingsPreferencesManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import java.io.InputStream
+import kotlinx.coroutines.withContext
 
-/**
- * Foreground Service for persistent background audio playback and Android MediaStyle
- * notification controls with full lock-screen and system media widget support.
- */
 class MediaPlaybackService : Service() {
-
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    private var mediaSession: MediaSessionCompat? = null
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var isForeground = false
-    private var isNoisyReceiverRegistered = false
-
-    // Stored playback state for instantaneous notification re-issues on dynamic theme changes
-    private var lastTitle: String = "Naasir Music Pro"
-    private var lastArtist: String = "Unknown Artist"
-    private var lastAlbum: String = "Audio Library"
-    private var lastUriString: String? = null
-    private var lastAlbumArtUriString: String? = null
-    private var lastSongPath: String? = null
-    private var lastIsPlaying: Boolean = false
-    private var lastPositionMs: Long = 0L
-    private var lastDurationMs: Long = 1L
-    private var lastAccentColor: Int? = null
-    private var lastShuffleEnabled: Boolean = false
-    private var lastRepeatMode: RepeatMode = RepeatMode.OFF
-
-    private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "key_selected_theme" || key == "key_custom_color_map" || key == "key_theme_palette_id" || key == "key_edge_enabled" || key == "key_edge_notification_border") {
-            Log.d(TAG, "Theme or edge lighting preference changed ($key), refreshing notification colors immediately")
-            val prefs = SettingsPreferencesManager(applicationContext)
-            val activeTheme = prefs.loadTheme()
-            updateNotificationThemeInternal(activeTheme.primaryColorInt)
-        }
-    }
-
-    private val noisyAudioReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                val prefs = SettingsPreferencesManager(applicationContext)
-                val shouldAutoPause = prefs.loadAutoPauseHeadset()
-                Log.d(TAG, "MediaPlaybackService: ACTION_AUDIO_BECOMING_NOISY received. autoPauseHeadset=$shouldAutoPause")
-                if (shouldAutoPause) {
-                    AudioPlayerManager.instance?.pause()
-                }
-            }
-        }
-    }
 
     companion object {
         private const val TAG = "MediaPlaybackService"
-        const val NOTIFICATION_ID = 9101
-        const val CHANNEL_ID = "naasir_music_playback_channel_v2"
+        const val NOTIFICATION_ID = MediaNotificationManager.NOTIFICATION_ID
+        const val CHANNEL_ID = MediaNotificationManager.CHANNEL_ID
 
-        const val ACTION_PLAY_PAUSE = "com.example.audio.ACTION_PLAY_PAUSE"
-        const val ACTION_NEXT = "com.example.audio.ACTION_NEXT"
-        const val ACTION_PREVIOUS = "com.example.audio.ACTION_PREVIOUS"
-        const val ACTION_STOP = "com.example.audio.ACTION_STOP"
-        const val ACTION_UPDATE = "com.example.audio.ACTION_UPDATE"
-        const val ACTION_UPDATE_THEME = "com.example.audio.ACTION_UPDATE_THEME"
+        const val ACTION_PLAY_PAUSE = MediaNotificationManager.ACTION_PLAY_PAUSE
+        const val ACTION_NEXT = MediaNotificationManager.ACTION_NEXT
+        const val ACTION_PREVIOUS = MediaNotificationManager.ACTION_PREVIOUS
+        const val ACTION_STOP = MediaNotificationManager.ACTION_STOP
+        const val ACTION_UPDATE = MediaNotificationManager.ACTION_UPDATE
+        const val ACTION_UPDATE_THEME = MediaNotificationManager.ACTION_UPDATE_THEME
         const val ACTION_TOGGLE_SHUFFLE = MediaNotificationManager.ACTION_TOGGLE_SHUFFLE
         const val ACTION_TOGGLE_REPEAT = MediaNotificationManager.ACTION_TOGGLE_REPEAT
         const val ACTION_SEEK_TO = MediaNotificationManager.ACTION_SEEK_TO
@@ -114,48 +62,70 @@ class MediaPlaybackService : Service() {
         const val EXTRA_IS_PLAYING = "extra_is_playing"
         const val EXTRA_POSITION_MS = "extra_position_ms"
         const val EXTRA_DURATION_MS = "extra_duration_ms"
-        const val EXTRA_THEME_ACCENT_COLOR = "extra_theme_accent_color"
         const val EXTRA_SHUFFLE_ENABLED = "extra_shuffle_enabled"
         const val EXTRA_REPEAT_MODE = "extra_repeat_mode"
+        const val EXTRA_THEME_ACCENT_COLOR = "extra_theme_accent_color"
 
         @Volatile
-        var isServiceRunning = false
+        var isServiceRunning: Boolean = false
             private set
 
         fun startOrUpdate(
             context: Context,
-            song: Song?,
+            song: Song,
             isPlaying: Boolean,
-            positionMs: Long,
-            durationMs: Long
+            positionMs: Long = 0L,
+            durationMs: Long = song.durationMs
         ) {
             try {
                 val playerState = AudioPlayerManager.instance?.state?.value
+                val prefs = SettingsPreferencesManager(context)
+                val themeAccent = prefs.loadTheme().primaryColorInt
                 val intent = Intent(context, MediaPlaybackService::class.java).apply {
                     action = ACTION_UPDATE
-                    putExtra(EXTRA_SONG_TITLE, song?.title ?: "Naasir Music Pro")
-                    putExtra(EXTRA_SONG_ARTIST, song?.artist ?: "Unknown Artist")
-                    putExtra(EXTRA_SONG_ALBUM, song?.album ?: "Audio Library")
-                    putExtra(EXTRA_SONG_URI, song?.uri?.toString())
-                    putExtra(EXTRA_SONG_ALBUM_ART_URI, song?.albumArtUri?.toString())
-                    putExtra(EXTRA_SONG_PATH, song?.path)
+                    putExtra(EXTRA_SONG_TITLE, song.title)
+                    putExtra(EXTRA_SONG_ARTIST, song.artist)
+                    putExtra(EXTRA_SONG_ALBUM, song.album)
+                    putExtra(EXTRA_SONG_URI, song.uri.toString())
+                    putExtra(EXTRA_SONG_ALBUM_ART_URI, song.albumArtUri?.toString())
+                    putExtra(EXTRA_SONG_PATH, song.path)
                     putExtra(EXTRA_IS_PLAYING, isPlaying)
                     putExtra(EXTRA_POSITION_MS, positionMs)
-                    putExtra(EXTRA_DURATION_MS, durationMs.coerceAtLeast(1L))
+                    putExtra(EXTRA_DURATION_MS, durationMs)
                     putExtra(EXTRA_SHUFFLE_ENABLED, playerState?.shuffleEnabled ?: false)
-                    putExtra(EXTRA_REPEAT_MODE, playerState?.repeatMode?.name ?: "OFF")
+                    putExtra(EXTRA_REPEAT_MODE, (playerState?.repeatMode ?: RepeatMode.OFF).name)
+                    putExtra(EXTRA_THEME_ACCENT_COLOR, themeAccent)
                 }
+
+                if (isServiceRunning) {
+                    try {
+                        context.startService(intent)
+                        return
+                    } catch (_: Throwable) {}
+                }
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
+                    ContextCompat.startForegroundService(context, intent)
                 } else {
                     context.startService(intent)
                 }
             } catch (t: Throwable) {
-                Log.e(TAG, "Error starting/updating MediaPlaybackService: ${t.message}")
+                Log.w(TAG, "startOrUpdate skipped safely: ${t.message}")
+            }
+        }
+
+        fun stop(context: Context) {
+            if (!isServiceRunning) return
+            try {
+                isServiceRunning = false
+                context.stopService(Intent(context, MediaPlaybackService::class.java))
+            } catch (t: Throwable) {
+                Log.w(TAG, "stop service failed safely: ${t.message}")
             }
         }
 
         fun updateNotificationTheme(context: Context, accentColor: Int? = null) {
+            if (!isServiceRunning) return
             try {
                 val intent = Intent(context, MediaPlaybackService::class.java).apply {
                     action = ACTION_UPDATE_THEME
@@ -163,24 +133,59 @@ class MediaPlaybackService : Service() {
                         putExtra(EXTRA_THEME_ACCENT_COLOR, accentColor)
                     }
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error updating notification theme in MediaPlaybackService: ${t.message}")
-            }
-        }
-
-        fun stop(context: Context) {
-            try {
-                val intent = Intent(context, MediaPlaybackService::class.java).apply {
-                    action = ACTION_STOP
-                }
                 context.startService(intent)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error stopping MediaPlaybackService: ${t.message}")
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var mediaSession: MediaSessionCompat? = null
+    private val twsQuadTapDetector = TwsQuadTapDetector()
+    private var artworkLoadJob: Job? = null
+    private var noisyReceiverRegistered = false
+
+    private var currentTitle: String = "Naasir Music"
+    private var currentArtist: String = "Naasir Audio"
+    private var currentAlbum: String = ""
+    private var currentUriString: String? = null
+    private var currentAlbumArtUriString: String? = null
+    private var currentSongPath: String? = null
+    private var currentIsPlaying: Boolean = false
+    private var currentPositionMs: Long = 0L
+    private var currentDurationMs: Long = 0L
+    private var currentShuffleEnabled: Boolean = false
+    private var currentRepeatMode: RepeatMode = RepeatMode.OFF
+    private var currentThemeAccentColor: Int = 0
+
+    private val notificationRelevantKeys = setOf(
+        "key_selected_theme",
+        "key_theme_palette_id",
+        "key_custom_theme_enabled",
+        "key_custom_color_map",
+        "key_edge_enabled",
+        "key_edge_notification_border",
+        "key_use_system_media_notification",
+        "key_notification_controls"
+    )
+
+    private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (isServiceRunning && (key == null || key in notificationRelevantKeys)) {
+            updateNotification(allowAsyncArtworkRefresh = false)
+        }
+    }
+
+    private val noisyAudioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                val autoPauseHeadset = try {
+                    SettingsPreferencesManager(applicationContext).loadAutoPauseHeadset()
+                } catch (_: Throwable) {
+                    true
+                }
+                Log.d(TAG, "MediaPlaybackService: ACTION_AUDIO_BECOMING_NOISY received. autoPauseHeadset=$autoPauseHeadset")
+                if (autoPauseHeadset) {
+                    AudioPlayerManager.instance?.pause()
+                }
             }
         }
     }
@@ -188,142 +193,140 @@ class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
-        createNotificationChannel()
+        MediaNotificationManager.createNotificationChannel(applicationContext)
         initMediaSession()
-        acquireWakeLock()
         registerNoisyReceiver()
-        try {
-            val sharedPrefs = applicationContext.getSharedPreferences("naasir_music_user_settings", Context.MODE_PRIVATE)
-            sharedPrefs.registerOnSharedPreferenceChangeListener(prefChangeListener)
-        } catch (t: Throwable) {
-            Log.w(TAG, "Error registering prefChangeListener: ${t.message}")
-        }
 
-        // Collect player state (shuffle, repeat, playing) to instantly refresh notification
-        serviceScope.launch {
-            try {
-                AudioPlayerManager.instance?.state
-                    ?.map { Triple(it.shuffleEnabled, it.repeatMode, it.isPlaying) }
-                    ?.distinctUntilChanged()
-                    ?.collect { (shuffle, repeat, isPlaying) ->
-                        lastShuffleEnabled = shuffle
-                        lastRepeatMode = repeat
-                        lastIsPlaying = isPlaying
-                        updateNotification()
+        try {
+            getSharedPreferences("naasir_music_user_settings", Context.MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(prefChangeListener)
+        } catch (_: Throwable) {}
+
+        val player = AudioPlayerManager.instance
+        if (player != null) {
+            serviceScope.launch {
+                player.state
+                    .let { stateFlow ->
+                        kotlinx.coroutines.flow.FlowCollector<PlayerState> { s ->
+                            val song = s.currentSong
+                            if (song != null) {
+                                currentTitle = song.title
+                                currentArtist = song.artist
+                                currentAlbum = song.album
+                                currentUriString = song.uri.toString()
+                                currentAlbumArtUriString = song.albumArtUri?.toString()
+                                currentSongPath = song.path
+                                currentIsPlaying = s.isPlaying
+                                currentPositionMs = s.currentPositionMs
+                                currentDurationMs = s.durationMs
+                                currentShuffleEnabled = s.shuffleEnabled
+                                currentRepeatMode = s.repeatMode
+                                if (isServiceRunning) {
+                                    updateNotification(allowAsyncArtworkRefresh = true)
+                                }
+                            }
+                        }.let { collector ->
+                            stateFlow
+                                .let {
+                                    var prevKey = ""
+                                    it.collect { s ->
+                                        val key = "${s.currentSong?.id}|${s.isPlaying}|${s.shuffleEnabled}|${s.repeatMode}"
+                                        if (key != prevKey) {
+                                            prevKey = key
+                                            collector.emit(s)
+                                        }
+                                    }
+                                }
+                        }
                     }
-            } catch (t: Throwable) {
-                Log.w(TAG, "Error in state collector: ${t.message}")
             }
         }
-    }
-
-    /**
-     * Immediately re-issues notification with latest toggle states (shuffle & repeat)
-     */
-    fun updateNotification() {
-        val playerState = AudioPlayerManager.instance?.state?.value
-        val curSong = playerState?.currentSong
-        updateNotificationAndSession(
-            title = curSong?.title ?: lastTitle,
-            artist = curSong?.artist ?: lastArtist,
-            album = curSong?.album ?: lastAlbum,
-            uriString = curSong?.uri?.toString() ?: lastUriString,
-            albumArtUriString = curSong?.albumArtUri?.toString() ?: lastAlbumArtUriString,
-            songPath = curSong?.path ?: lastSongPath,
-            isPlaying = playerState?.isPlaying ?: lastIsPlaying,
-            positionMs = playerState?.currentPositionMs ?: lastPositionMs,
-            durationMs = playerState?.durationMs ?: lastDurationMs
-        )
     }
 
     private fun registerNoisyReceiver() {
-        if (!isNoisyReceiverRegistered) {
-            try {
-                androidx.core.content.ContextCompat.registerReceiver(
-                    this,
-                    noisyAudioReceiver,
-                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
-                )
-                isNoisyReceiverRegistered = true
-                Log.d(TAG, "MediaPlaybackService: Registered ACTION_AUDIO_BECOMING_NOISY receiver")
-            } catch (t: Throwable) {
-                Log.w(TAG, "MediaPlaybackService: Error registering noisy receiver: ${t.message}")
+        if (noisyReceiverRegistered) return
+        try {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(noisyAudioReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(noisyAudioReceiver, filter)
             }
-        }
+            noisyReceiverRegistered = true
+            Log.d(TAG, "MediaPlaybackService: Registered ACTION_AUDIO_BECOMING_NOISY receiver")
+        } catch (_: Throwable) {}
     }
 
     private fun unregisterNoisyReceiver() {
-        if (isNoisyReceiverRegistered) {
-            try {
-                unregisterReceiver(noisyAudioReceiver)
-                isNoisyReceiverRegistered = false
-                Log.d(TAG, "MediaPlaybackService: Unregistered ACTION_AUDIO_BECOMING_NOISY receiver")
-            } catch (t: Throwable) {
-                Log.w(TAG, "MediaPlaybackService: Error unregistering noisy receiver: ${t.message}")
-            }
-        }
-    }
-
-    private fun acquireWakeLock() {
+        if (!noisyReceiverRegistered) return
         try {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NaasirMusic:MediaWakeLock")?.apply {
-                setReferenceCounted(false)
-                acquire(12 * 60 * 60 * 1000L) // 12 hours max safety
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Could not acquire WakeLock: ${t.message}")
-        }
-    }
-
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Error releasing WakeLock: ${t.message}")
-        }
-        wakeLock = null
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Naasir Music Playback",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Naasir Music Pro background playback & media controls"
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(null, null)
-                enableVibration(false)
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
-        }
+            unregisterReceiver(noisyAudioReceiver)
+            noisyReceiverRegistered = false
+            Log.d(TAG, "MediaPlaybackService: Unregistered ACTION_AUDIO_BECOMING_NOISY receiver")
+        } catch (_: Throwable) {}
     }
 
     private fun initMediaSession() {
-        mediaSession = MediaSessionCompat(this, "NaasirMusicSession").apply {
-            isActive = true
-            val initialActions = PlaybackStateCompat.ACTION_PLAY or
-                    PlaybackStateCompat.ACTION_PAUSE or
-                    PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                    PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                    PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                    PlaybackStateCompat.ACTION_SEEK_TO or
-                    PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
-                    PlaybackStateCompat.ACTION_SET_REPEAT_MODE
-            setPlaybackState(
-                PlaybackStateCompat.Builder()
-                    .setActions(initialActions)
-                    .setState(PlaybackStateCompat.STATE_PAUSED, 0L, 0.0f)
-                    .build()
-            )
+        val mbrComponent = ComponentName(this, MediaButtonReceiver::class.java)
+        val mbrIntent = Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(mbrComponent)
+        val mbrPendingIntent = PendingIntent.getBroadcast(
+            this,
+            0,
+            mbrIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        mediaSession = MediaSessionCompat(this, "NaasirMusicMediaSession", mbrComponent, mbrPendingIntent).apply {
             setCallback(object : MediaSessionCompat.Callback() {
+                private fun activateRepeatOneFromTws(restorePlaying: Boolean) {
+                    val player = AudioPlayerManager.instance ?: return
+                    player.enableRepeatOne()
+                    if (restorePlaying) {
+                        player.play()
+                    } else {
+                        player.pause()
+                    }
+                    Log.d(TAG, "TWS 4x tap detected -> Repeat 1 enabled (restorePlaying=$restorePlaying)")
+                    serviceScope.launch {
+                        delay(80L)
+                        if (restorePlaying) {
+                            player.play()
+                        }
+                        withContext(Dispatchers.Main) {
+                            try {
+                                Toast.makeText(applicationContext, "Repeat 1 Enabled", Toast.LENGTH_SHORT).show()
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                }
+
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                    val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN) {
+                        when (keyEvent.keyCode) {
+                            KeyEvent.KEYCODE_HEADSETHOOK,
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                                val connected = TwsAudioDeviceHelper.isExternalHeadsetOrTwsConnected(applicationContext)
+                                val currentlyPlaying = AudioPlayerManager.instance?.state?.value?.isPlaying == true
+                                val result = twsQuadTapDetector.registerTap(
+                                    isExternalAudioConnected = connected,
+                                    currentlyPlaying = currentlyPlaying
+                                )
+                                if (result.triggered) {
+                                    activateRepeatOneFromTws(result.restorePlayingState)
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonEvent)
+                }
+
                 override fun onPlay() {
                     AudioPlayerManager.instance?.play()
                 }
@@ -344,321 +347,275 @@ class MediaPlaybackService : Service() {
                     AudioPlayerManager.instance?.seekTo(pos)
                 }
 
-                override fun onSetShuffleMode(shuffleMode: Int) {
-                    AudioPlayerManager.instance?.toggleShuffle()
-                    val currentShuffle = AudioPlayerManager.instance?.state?.value?.shuffleEnabled ?: !lastShuffleEnabled
-                    lastShuffleEnabled = currentShuffle
-                    updateNotificationAndSession(
-                        title = lastTitle,
-                        artist = lastArtist,
-                        album = lastAlbum,
-                        uriString = lastUriString,
-                        albumArtUriString = lastAlbumArtUriString,
-                        songPath = lastSongPath,
-                        isPlaying = lastIsPlaying,
-                        positionMs = lastPositionMs,
-                        durationMs = lastDurationMs
-                    )
-                }
-
                 override fun onSetRepeatMode(repeatMode: Int) {
-                    AudioPlayerManager.instance?.cycleRepeatMode()
-                    val currentRepeat = AudioPlayerManager.instance?.state?.value?.repeatMode ?: lastRepeatMode.next()
-                    lastRepeatMode = currentRepeat
-                    updateNotificationAndSession(
-                        title = lastTitle,
-                        artist = lastArtist,
-                        album = lastAlbum,
-                        uriString = lastUriString,
-                        albumArtUriString = lastAlbumArtUriString,
-                        songPath = lastSongPath,
-                        isPlaying = lastIsPlaying,
-                        positionMs = lastPositionMs,
-                        durationMs = lastDurationMs
-                    )
+                    val mapped = when (repeatMode) {
+                        android.support.v4.media.session.PlaybackStateCompat.REPEAT_MODE_ONE -> RepeatMode.ONE
+                        android.support.v4.media.session.PlaybackStateCompat.REPEAT_MODE_ALL,
+                        android.support.v4.media.session.PlaybackStateCompat.REPEAT_MODE_GROUP -> RepeatMode.ALL
+                        else -> RepeatMode.OFF
+                    }
+                    AudioPlayerManager.instance?.setRepeatMode(mapped)
                 }
 
-                override fun onCustomAction(action: String?, extras: Bundle?) {
-                    when (action) {
-                        ACTION_TOGGLE_SHUFFLE -> {
-                            AudioPlayerManager.instance?.toggleShuffle()
-                            val currentShuffle = AudioPlayerManager.instance?.state?.value?.shuffleEnabled ?: !lastShuffleEnabled
-                            lastShuffleEnabled = currentShuffle
-                            updateNotificationAndSession(
-                                title = lastTitle,
-                                artist = lastArtist,
-                                album = lastAlbum,
-                                uriString = lastUriString,
-                                albumArtUriString = lastAlbumArtUriString,
-                                songPath = lastSongPath,
-                                isPlaying = lastIsPlaying,
-                                positionMs = lastPositionMs,
-                                durationMs = lastDurationMs
-                            )
-                        }
-                        ACTION_TOGGLE_REPEAT -> {
-                            AudioPlayerManager.instance?.cycleRepeatMode()
-                            val currentRepeat = AudioPlayerManager.instance?.state?.value?.repeatMode ?: lastRepeatMode.next()
-                            lastRepeatMode = currentRepeat
-                            updateNotificationAndSession(
-                                title = lastTitle,
-                                artist = lastArtist,
-                                album = lastAlbum,
-                                uriString = lastUriString,
-                                albumArtUriString = lastAlbumArtUriString,
-                                songPath = lastSongPath,
-                                isPlaying = lastIsPlaying,
-                                positionMs = lastPositionMs,
-                                durationMs = lastDurationMs
-                            )
-                        }
+                override fun onSetShuffleMode(shuffleMode: Int) {
+                    val target = shuffleMode != android.support.v4.media.session.PlaybackStateCompat.SHUFFLE_MODE_NONE
+                    val player = AudioPlayerManager.instance ?: return
+                    if (player.state.value.shuffleEnabled != target) {
+                        player.toggleShuffle()
                     }
                 }
 
                 override fun onStop() {
-                    AudioPlayerManager.instance?.pause()
-                    stopSelf()
+                    stopSelfSafely()
+                }
+
+                override fun onCustomAction(action: String?, extras: Bundle?) {
+                    when (action) {
+                        ACTION_TOGGLE_SHUFFLE -> AudioPlayerManager.instance?.toggleShuffle()
+                        ACTION_TOGGLE_REPEAT -> AudioPlayerManager.instance?.cycleRepeatMode()
+                    }
                 }
             })
+            isActive = true
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action
+        if (intent == null) {
+            postForegroundSafe(buildNonBlockingNotification())
+            return START_NOT_STICKY
+        }
 
-        when (action) {
+        if (intent.action == Intent.ACTION_MEDIA_BUTTON) {
+            postForegroundSafe(buildNonBlockingNotification())
+            try {
+                MediaButtonReceiver.handleIntent(mediaSession, intent)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Error forwarding ACTION_MEDIA_BUTTON: ${t.message}")
+            }
+            return START_NOT_STICKY
+        }
+
+        when (intent.action) {
+            ACTION_STOP -> {
+                stopSelfSafely()
+                return START_NOT_STICKY
+            }
             ACTION_PLAY_PAUSE -> {
                 AudioPlayerManager.instance?.togglePlayPause()
+                updateNotification(allowAsyncArtworkRefresh = false)
             }
             ACTION_NEXT -> {
                 AudioPlayerManager.instance?.playNext()
+                updateNotification(allowAsyncArtworkRefresh = true)
             }
             ACTION_PREVIOUS -> {
                 AudioPlayerManager.instance?.playPrevious()
-            }
-            ACTION_STOP -> {
-                AudioPlayerManager.instance?.pause()
-                VolumeOverlayManager.getInstance(applicationContext).onPlaybackStateChanged(false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_UPDATE_THEME -> {
-                val accentColor = intent.getIntExtra(EXTRA_THEME_ACCENT_COLOR, 0)
-                updateNotificationThemeInternal(if (accentColor != 0) accentColor else null)
+                updateNotification(allowAsyncArtworkRefresh = true)
             }
             ACTION_TOGGLE_SHUFFLE -> {
                 AudioPlayerManager.instance?.toggleShuffle()
-                val currentShuffle = AudioPlayerManager.instance?.state?.value?.shuffleEnabled ?: !lastShuffleEnabled
-                lastShuffleEnabled = currentShuffle
-                updateNotificationAndSession(
-                    title = lastTitle,
-                    artist = lastArtist,
-                    album = lastAlbum,
-                    uriString = lastUriString,
-                    albumArtUriString = lastAlbumArtUriString,
-                    songPath = lastSongPath,
-                    isPlaying = lastIsPlaying,
-                    positionMs = lastPositionMs,
-                    durationMs = lastDurationMs
-                )
+                updateNotification(allowAsyncArtworkRefresh = false)
             }
             ACTION_TOGGLE_REPEAT -> {
                 AudioPlayerManager.instance?.cycleRepeatMode()
-                val currentRepeat = AudioPlayerManager.instance?.state?.value?.repeatMode ?: lastRepeatMode.next()
-                lastRepeatMode = currentRepeat
-                updateNotificationAndSession(
-                    title = lastTitle,
-                    artist = lastArtist,
-                    album = lastAlbum,
-                    uriString = lastUriString,
-                    albumArtUriString = lastAlbumArtUriString,
-                    songPath = lastSongPath,
-                    isPlaying = lastIsPlaying,
-                    positionMs = lastPositionMs,
-                    durationMs = lastDurationMs
-                )
+                updateNotification(allowAsyncArtworkRefresh = false)
             }
             ACTION_SEEK_TO -> {
-                val pos = intent.getLongExtra(EXTRA_SEEK_POSITION, 0L)
-                AudioPlayerManager.instance?.seekTo(pos)
-                updateNotificationThemeInternal(null)
+                val seekPos = intent.getLongExtra(EXTRA_SEEK_POSITION, 0L)
+                AudioPlayerManager.instance?.seekTo(seekPos)
+                currentPositionMs = seekPos
+                updateNotification(allowAsyncArtworkRefresh = false)
             }
-            ACTION_UPDATE -> {
-                val title = intent.getStringExtra(EXTRA_SONG_TITLE) ?: "Naasir Music"
-                val artist = intent.getStringExtra(EXTRA_SONG_ARTIST) ?: "Unknown Artist"
-                val album = intent.getStringExtra(EXTRA_SONG_ALBUM) ?: "Audio Library"
-                val uriString = intent.getStringExtra(EXTRA_SONG_URI)
-                val albumArtUriString = intent.getStringExtra(EXTRA_SONG_ALBUM_ART_URI)
-                val songPath = intent.getStringExtra(EXTRA_SONG_PATH)
-                val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
-                val positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
-                val durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 1L)
-                val shuffleEnabled = intent.getBooleanExtra(
-                    EXTRA_SHUFFLE_ENABLED,
-                    AudioPlayerManager.instance?.state?.value?.shuffleEnabled ?: lastShuffleEnabled
-                )
-                val repeatModeStr = intent.getStringExtra(EXTRA_REPEAT_MODE)
-                val repeatMode = repeatModeStr?.let {
-                    try { RepeatMode.valueOf(it) } catch (_: Throwable) { null }
-                } ?: AudioPlayerManager.instance?.state?.value?.repeatMode ?: lastRepeatMode
-
-                lastShuffleEnabled = shuffleEnabled
-                lastRepeatMode = repeatMode
-
-                VolumeOverlayManager.getInstance(applicationContext).onPlaybackStateChanged(isPlaying)
-
-                updateNotificationAndSession(
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    uriString = uriString,
-                    albumArtUriString = albumArtUriString,
-                    songPath = songPath,
-                    isPlaying = isPlaying,
-                    positionMs = positionMs,
-                    durationMs = durationMs
-                )
+            ACTION_UPDATE_THEME -> {
+                if (intent.hasExtra(EXTRA_THEME_ACCENT_COLOR)) {
+                    currentThemeAccentColor = intent.getIntExtra(EXTRA_THEME_ACCENT_COLOR, 0)
+                }
+                updateNotification(allowAsyncArtworkRefresh = false)
+            }
+            ACTION_UPDATE, null -> {
+                intent.getStringExtra(EXTRA_SONG_TITLE)?.let { currentTitle = it }
+                intent.getStringExtra(EXTRA_SONG_ARTIST)?.let { currentArtist = it }
+                intent.getStringExtra(EXTRA_SONG_ALBUM)?.let { currentAlbum = it }
+                if (intent.hasExtra(EXTRA_SONG_URI)) {
+                    currentUriString = intent.getStringExtra(EXTRA_SONG_URI)
+                }
+                if (intent.hasExtra(EXTRA_SONG_ALBUM_ART_URI)) {
+                    currentAlbumArtUriString = intent.getStringExtra(EXTRA_SONG_ALBUM_ART_URI)
+                }
+                if (intent.hasExtra(EXTRA_SONG_PATH)) {
+                    currentSongPath = intent.getStringExtra(EXTRA_SONG_PATH)
+                }
+                if (intent.hasExtra(EXTRA_IS_PLAYING)) {
+                    currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
+                }
+                if (intent.hasExtra(EXTRA_POSITION_MS)) {
+                    currentPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
+                }
+                if (intent.hasExtra(EXTRA_DURATION_MS)) {
+                    currentDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L)
+                }
+                if (intent.hasExtra(EXTRA_SHUFFLE_ENABLED)) {
+                    currentShuffleEnabled = intent.getBooleanExtra(EXTRA_SHUFFLE_ENABLED, false)
+                }
+                intent.getStringExtra(EXTRA_REPEAT_MODE)?.let { rep ->
+                    currentRepeatMode = try {
+                        RepeatMode.valueOf(rep)
+                    } catch (_: Throwable) {
+                        RepeatMode.OFF
+                    }
+                }
+                if (intent.hasExtra(EXTRA_THEME_ACCENT_COLOR)) {
+                    currentThemeAccentColor = intent.getIntExtra(EXTRA_THEME_ACCENT_COLOR, 0)
+                }
+                updateNotification(allowAsyncArtworkRefresh = true)
             }
         }
-
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        super.onTaskRemoved(rootIntent)
-        val isPlaying = AudioPlayerManager.instance?.state?.value?.isPlaying ?: lastIsPlaying
-        Log.d(TAG, "onTaskRemoved: Recents task removed. isPlaying=$isPlaying")
-        if (isPlaying) {
-            // Keep playback and foreground service alive! Do NOT stop service when song is playing.
-            Log.d(TAG, "onTaskRemoved: Music is playing, maintaining foreground playback.")
-        } else {
-            // Only stop if music is stopped or paused
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+    private fun buildNonBlockingNotification(): Notification {
+        val prefs = try {
+            SettingsPreferencesManager(applicationContext)
+        } catch (_: Throwable) {
+            null
         }
-    }
-
-    private fun updateNotificationThemeInternal(forcedAccentColor: Int?) {
-        updateNotificationAndSession(
-            title = lastTitle,
-            artist = lastArtist,
-            album = lastAlbum,
-            uriString = lastUriString,
-            albumArtUriString = lastAlbumArtUriString,
-            songPath = lastSongPath,
-            isPlaying = lastIsPlaying,
-            positionMs = lastPositionMs,
-            durationMs = lastDurationMs,
-            forcedAccentColor = forcedAccentColor
+        val edge = try {
+            prefs?.loadEdgeLighting()
+        } catch (_: Throwable) {
+            null
+        }
+        val useSystem = try {
+            prefs?.loadUseSystemMediaNotification() ?: true
+        } catch (_: Throwable) {
+            true
+        }
+        return MediaNotificationManager.buildNotification(
+            context = applicationContext,
+            title = currentTitle,
+            artist = currentArtist,
+            album = currentAlbum,
+            uriString = currentUriString,
+            albumArtUriString = currentAlbumArtUriString,
+            songPath = currentSongPath,
+            isPlaying = currentIsPlaying,
+            positionMs = currentPositionMs,
+            durationMs = currentDurationMs,
+            shuffleEnabled = currentShuffleEnabled,
+            repeatMode = currentRepeatMode,
+            themeAccentColor = currentThemeAccentColor,
+            isEdgeLightingEnabled = edge?.isEnabled ?: false,
+            isNotificationEdgeLightingEnabled = edge?.isNotificationBorderEnabled ?: false,
+            mediaSession = mediaSession,
+            useSystemMediaNotification = useSystem,
+            allowBlockingArtworkLoad = false
         )
     }
 
-    private fun updateNotificationAndSession(
-        title: String,
-        artist: String,
-        album: String,
-        uriString: String?,
-        albumArtUriString: String? = lastAlbumArtUriString,
-        songPath: String? = lastSongPath,
-        isPlaying: Boolean,
-        positionMs: Long,
-        durationMs: Long,
-        forcedAccentColor: Int? = null
-    ) {
-        lastTitle = title
-        lastArtist = artist
-        lastAlbum = album
-        lastUriString = uriString
-        lastAlbumArtUriString = albumArtUriString
-        lastSongPath = songPath
-        lastIsPlaying = isPlaying
-        lastPositionMs = positionMs
-        lastDurationMs = durationMs
-        if (forcedAccentColor != null) {
-            lastAccentColor = forcedAccentColor
-        }
+    private fun updateNotification(allowAsyncArtworkRefresh: Boolean) {
+        if (!isServiceRunning) return
+        val notification = buildNonBlockingNotification()
+        postForegroundSafe(notification)
 
-        val session = mediaSession
-
-        val prefs = SettingsPreferencesManager(applicationContext)
-        val activeTheme = prefs.loadTheme()
-        val themePrimaryArgb = forcedAccentColor ?: lastAccentColor ?: activeTheme.primaryColorInt
-
-        val edgeSettings = prefs.loadEdgeLighting()
-        val playerState = AudioPlayerManager.instance?.state?.value
-
-        val effectiveShuffle = playerState?.shuffleEnabled ?: lastShuffleEnabled
-        val effectiveRepeat = playerState?.repeatMode ?: lastRepeatMode
-
-        val notification = try {
-            MediaNotificationManager.buildNotification(
-                context = this,
-                title = title,
-                artist = artist,
-                album = album,
-                uriString = uriString,
-                albumArtUriString = albumArtUriString,
-                songPath = songPath,
-                isPlaying = isPlaying,
-                positionMs = positionMs,
-                durationMs = durationMs,
-                shuffleEnabled = effectiveShuffle,
-                repeatMode = effectiveRepeat,
-                themeAccentColor = themePrimaryArgb,
-                isEdgeLightingEnabled = false,
-                isNotificationEdgeLightingEnabled = false,
-                mediaSession = session,
-                useSystemMediaNotification = true
-            )
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error building notification: ${t.message}", t)
-            return
-        }
-
-        try {
-            if (!isForeground || isPlaying) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ServiceCompat.startForeground(
-                        this,
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        if (allowAsyncArtworkRefresh) {
+            val expectedKey = "${currentAlbumArtUriString ?: ""}|${currentSongPath ?: ""}|${currentUriString ?: ""}"
+            artworkLoadJob?.cancel()
+            artworkLoadJob = serviceScope.launch(Dispatchers.IO) {
+                val loaded = try {
+                    MediaNotificationManager.loadArtworkBitmap(
+                        context = applicationContext,
+                        albumArtUriString = currentAlbumArtUriString,
+                        audioUriString = currentUriString,
+                        filePath = currentSongPath
                     )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                } catch (_: Throwable) {
+                    null
                 }
-                isForeground = true
+                if (loaded != null && isServiceRunning) {
+                    val curKey = "${currentAlbumArtUriString ?: ""}|${currentSongPath ?: ""}|${currentUriString ?: ""}"
+                    if (curKey == expectedKey) {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (isServiceRunning) {
+                                postForegroundSafe(buildNonBlockingNotification())
+                            }
+                        }
+                    }
+                }
             }
-
-            // Direct re-issue via NotificationManager ensures instant live update on status bar
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.notify(NOTIFICATION_ID, notification)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to startForeground/notify: ${t.message}", t)
         }
+    }
+
+    private fun postForegroundSafe(notification: Notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "startForeground failed safely: ${t.message}")
+            try {
+                val nm = getSystemService(android.app.NotificationManager::class.java)
+                nm?.notify(NOTIFICATION_ID, notification)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun stopSelfSafely() {
+        isServiceRunning = false
+        artworkLoadJob?.cancel()
+        try {
+            VolumeOverlayManager.getInstance(applicationContext).dismissImmediate()
+        } catch (_: Throwable) {}
+        try {
+            if (!FloatingPlayerService.isPreviewMode) {
+                FloatingPlayerService.stop(applicationContext)
+            }
+        } catch (_: Throwable) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {}
+        try {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            nm?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {}
+        stopSelf()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (AudioPlayerManager.instance?.state?.value?.isPlaying != true) {
+            stopSelfSafely()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        serviceScope.cancel()
-        VolumeOverlayManager.getInstance(applicationContext).onPlaybackStateChanged(false)
         isServiceRunning = false
-        isForeground = false
-        try {
-            val sharedPrefs = applicationContext.getSharedPreferences("naasir_music_user_settings", Context.MODE_PRIVATE)
-            sharedPrefs.unregisterOnSharedPreferenceChangeListener(prefChangeListener)
-        } catch (t: Throwable) {
-            Log.w(TAG, "Error unregistering prefChangeListener: ${t.message}")
-        }
+        artworkLoadJob?.cancel()
         unregisterNoisyReceiver()
-        releaseWakeLock()
-        mediaSession?.apply {
-            isActive = false
-            release()
-        }
+        try {
+            getSharedPreferences("naasir_music_user_settings", Context.MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(prefChangeListener)
+        } catch (_: Throwable) {}
+        try {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+        } catch (_: Throwable) {}
         mediaSession = null
+        try {
+            serviceScope.cancel()
+        } catch (_: Throwable) {}
     }
 }

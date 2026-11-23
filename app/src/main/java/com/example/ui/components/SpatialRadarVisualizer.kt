@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -37,16 +36,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AutoRotateDirection
 import com.example.ui.theme.AmberGlow
-import com.example.ui.theme.CardDark
-import com.example.ui.theme.CyanGlow
-import com.example.ui.theme.CyanNeon
-import com.example.ui.theme.PurpleNeon
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -59,23 +55,31 @@ fun SpatialRadarVisualizer(
     direction: AutoRotateDirection,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "radarPulse"
+    val lifecycleActive = rememberIsLifecycleActive()
+    val pulseScale by rememberCappedOscillation(
+        isActive = isPlaying && isRotating && lifecycleActive,
+        minValue = 0.95f,
+        maxValue = 1.05f,
+        halfCycleMs = 1200,
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS,
+        pausedValue = 1.0f
     )
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val manualAmber = if (isLightTheme) Color(0xFFD97706) else AmberGlow
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            .border(1.dp, outlineColor, RoundedCornerShape(20.dp))
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -88,7 +92,7 @@ fun SpatialRadarVisualizer(
             Text(
                 text = "360° SOUNDSTAGE RADAR",
                 style = MaterialTheme.typography.labelSmall,
-                color = CyanGlow,
+                color = primaryColor,
                 letterSpacing = 1.5.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -99,7 +103,7 @@ fun SpatialRadarVisualizer(
                     "Manual Balance"
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isRotating) CyanNeon else AmberGlow,
+                color = if (isRotating) primaryColor else manualAmber,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -119,19 +123,19 @@ fun SpatialRadarVisualizer(
 
                 // Background grid rings
                 drawCircle(
-                    color = Color(0xFF1E293B),
+                    color = outlineColor,
                     radius = radius,
                     center = center,
                     style = Stroke(width = 1.5.dp.toPx())
                 )
                 drawCircle(
-                    color = Color(0xFF1E293B).copy(alpha = 0.6f),
+                    color = outlineColor.copy(alpha = 0.65f),
                     radius = radius * 0.66f,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
                 )
                 drawCircle(
-                    color = Color(0xFF1E293B).copy(alpha = 0.3f),
+                    color = outlineColor.copy(alpha = 0.35f),
                     radius = radius * 0.33f,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
@@ -139,13 +143,13 @@ fun SpatialRadarVisualizer(
 
                 // Crosshairs
                 drawLine(
-                    color = Color(0xFF334155).copy(alpha = 0.4f),
+                    color = outlineColor.copy(alpha = 0.5f),
                     start = Offset(center.x - radius, center.y),
                     end = Offset(center.x + radius, center.y),
                     strokeWidth = 1.dp.toPx()
                 )
                 drawLine(
-                    color = Color(0xFF334155).copy(alpha = 0.4f),
+                    color = outlineColor.copy(alpha = 0.5f),
                     start = Offset(center.x, center.y - radius),
                     end = Offset(center.x, center.y + radius),
                     strokeWidth = 1.dp.toPx()
@@ -155,7 +159,7 @@ fun SpatialRadarVisualizer(
                 if (isPlaying) {
                     drawArc(
                         brush = Brush.sweepGradient(
-                            colors = listOf(CyanNeon, PurpleNeon, CyanNeon)
+                            colors = listOf(primaryColor, secondaryColor, primaryColor)
                         ),
                         startAngle = angleDegrees - 40f,
                         sweepAngle = 80f,
@@ -175,7 +179,7 @@ fun SpatialRadarVisualizer(
                 // Glow trail
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(CyanNeon.copy(alpha = 0.7f), Color.Transparent),
+                        colors = listOf(primaryColor.copy(alpha = 0.65f), Color.Transparent),
                         center = Offset(orbX, orbY),
                         radius = 24.dp.toPx() * (if (isPlaying) pulseScale else 1.0f)
                     ),
@@ -185,13 +189,13 @@ fun SpatialRadarVisualizer(
 
                 // Solid audio orb
                 drawCircle(
-                    color = CyanNeon,
+                    color = primaryColor,
                     radius = 8.dp.toPx(),
                     center = Offset(orbX, orbY)
                 )
                 drawCircle(
                     color = Color.White,
-                    radius = 4.dp.toPx(),
+                    radius = 3.5.dp.toPx(),
                     center = Offset(orbX, orbY)
                 )
             }
@@ -201,14 +205,14 @@ fun SpatialRadarVisualizer(
                 modifier = Modifier
                     .size(56.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF0F172A))
-                    .border(2.dp, PurpleNeon, CircleShape),
+                    .background(surfaceVariantColor)
+                    .border(2.dp, secondaryColor, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Headphones,
                     contentDescription = "Listener Head",
-                    tint = Color.White,
+                    tint = onSurfaceColor,
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -237,13 +241,13 @@ fun SpatialRadarVisualizer(
                     Text(
                         text = "LEFT EAR",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (panValue < -0.2f) CyanNeon else Color.White,
+                        color = if (panValue < -0.2f) primaryColor else onSurfaceColor,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "${(leftPower * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8)
+                        color = onSurfaceVariantColor
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -253,8 +257,8 @@ fun SpatialRadarVisualizer(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = CyanNeon,
-                    trackColor = Color(0xFF1E293B)
+                    color = primaryColor,
+                    trackColor = surfaceVariantColor
                 )
             }
 
@@ -269,13 +273,13 @@ fun SpatialRadarVisualizer(
                     Text(
                         text = "RIGHT EAR",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (panValue > 0.2f) CyanNeon else Color.White,
+                        color = if (panValue > 0.2f) secondaryColor else onSurfaceColor,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "${(rightPower * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8)
+                        color = onSurfaceVariantColor
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -285,8 +289,8 @@ fun SpatialRadarVisualizer(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = PurpleNeon,
-                    trackColor = Color(0xFF1E293B)
+                    color = secondaryColor,
+                    trackColor = surfaceVariantColor
                 )
             }
         }

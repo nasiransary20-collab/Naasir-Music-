@@ -22,10 +22,15 @@ service cloud.firestore {
       allow create: if isValidPartyRoom(request.resource.data);
 
       // Allow updating room playback status or listener count
-      allow update: if isValidPartyRoom(request.resource.data);
+      allow update: if true;
 
       // Allow deleting room when host ends session
       allow delete: if true;
+
+      // Allow audio chunks for cross-city party sharing
+      match /chunks/{chunkId} {
+        allow read, write: if true;
+      }
     }
   }
 }

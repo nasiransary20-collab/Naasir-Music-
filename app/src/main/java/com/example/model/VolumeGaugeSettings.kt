@@ -14,6 +14,12 @@ enum class VolumeGaugeTheme(
     val gradientColors: List<Color> = listOf(primaryColor, glowColor),
     val isRainbow: Boolean = false
 ) {
+    APP_THEME(
+        displayName = "Match App Theme",
+        primaryColor = Color(0xFF1D4ED8),
+        glowColor = Color(0xFF0284C7),
+        gradientColors = listOf(Color(0xFF1D4ED8), Color(0xFF0284C7))
+    ),
     CYAN_NEON(
         displayName = "Cyan Neon",
         primaryColor = Color(0xFF00E5FF),

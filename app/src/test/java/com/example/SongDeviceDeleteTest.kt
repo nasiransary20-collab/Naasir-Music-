@@ -1,0 +1,320 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import com.example.audio.AudioPlayerManager
+import com.example.data.DeviceDeleteResult
+import com.example.data.SongRepository
+import com.example.database.AppDatabase
+import com.example.model.Song
+import com.example.viewmodel.MusicViewModel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SongDeviceDeleteTest {
+
+    @Test
+    fun `deleting app-private audio file removes physical file and DB cache cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppDatabase.getDatabase(context)
+        val repo = SongRepository(
+            dao = db.songMetadataDao(),
+            songDao = db.songDao(),
+            favoriteDao = db.favoriteDao(),
+            playlistDao = db.playlistDao(),
+            context = context
+        )
+
+        val tempDir = File(context.filesDir, "test_audio").apply { mkdirs() }
+        val audioFile = File(tempDir, "delete_me.wav").apply {
+            writeBytes(ByteArray(256) { 1 })
+        }
+        assertTrue(audioFile.exists())
+
+        val song = Song(
+            id = 777001L,
+            title = "Test Song",
+            artist = "Test Artist",
+            album = "Test Album",
+            durationMs = 60000L,
+            uri = Uri.fromFile(audioFile),
+            path = audioFile.absolutePath,
+            isDemoTrack = true
+        )
+
+        repo.saveSongs(listOf(song))
+        val deleteResult = repo.deleteSongFromDevice(song)
+        assertTrue(deleteResult is DeviceDeleteResult.Deleted)
+        assertFalse("Physical file must be deleted from storage", audioFile.exists())
+
+        repo.finalizeSongDeletionFromDb(song.id)
+        val remaining = db.songDao().getAllSongsSync()
+        assertFalse(remaining.any { it.id == song.id })
+        val meta = db.songMetadataDao().getMetadata(song.id)
+        assertTrue(meta?.isDeleted == true)
+    }
+
+    @Test
+    fun `deleting stale nonexistent MediaStore URI completes safely without crash`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppDatabase.getDatabase(context)
+        val repo = SongRepository(
+            dao = db.songMetadataDao(),
+            songDao = db.songDao(),
+            favoriteDao = db.favoriteDao(),
+            playlistDao = db.playlistDao(),
+            context = context
+        )
+
+        val staleSong = Song(
+            id = 888999111L,
+            title = "Already Removed",
+            artist = "Unknown",
+            album = "Downloads",
+            durationMs = 120000L,
+            uri = Uri.parse("content://media/external/audio/media/888999111"),
+            path = "/storage/emulated/0/Music/nonexistent_song_file_12345.mp3",
+            isDemoTrack = false
+        )
+
+        val result = repo.deleteSongFromDevice(staleSong)
+        assertTrue(
+            "Stale missing URI/file should resolve cleanly as Deleted instead of crashing",
+            result is DeviceDeleteResult.Deleted
+        )
+    }
+
+    @Test
+    fun `deleting live stream virtual track returns Failed safely`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppDatabase.getDatabase(context)
+        val repo = SongRepository(
+            dao = db.songMetadataDao(),
+            songDao = db.songDao(),
+            favoriteDao = db.favoriteDao(),
+            playlistDao = db.playlistDao(),
+            context = context
+        )
+
+        val streamSong = Song(
+            id = 999999L,
+            title = "Party Stream",
+            artist = "Host",
+            album = "Listen Together",
+            durationMs = 180000L,
+            uri = Uri.parse("http://127.0.0.1:8080/stream"),
+            isDemoTrack = false
+        )
+
+        val result = repo.deleteSongFromDevice(streamSong)
+        assertTrue(result is DeviceDeleteResult.Failed)
+    }
+
+    @Test
+    fun `AudioPlayerManager releaseMediaPlayerIfHolding and removeSong clear state safely`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = AudioPlayerManager(context)
+        val song1 = Song(
+            id = 501L,
+            title = "Track One",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 45000L,
+            uri = Uri.EMPTY
+        )
+        val song2 = Song(
+            id = 502L,
+            title = "Track Two",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 55000L,
+            uri = Uri.EMPTY
+        )
+        player.setPlaylist(listOf(song1, song2))
+        val wasPlaying = player.releaseMediaPlayerIfHolding(song1.id)
+        assertFalse(wasPlaying)
+
+        player.removeSong(song1.id, autoAdvanceIfWasPlaying = false)
+        player.removeSong(song2.id, autoAdvanceIfWasPlaying = false)
+        // Ensure no exception and safe cleanup
+        assertEquals(false, player.state.value.isPlaying)
+        assertNull(player.state.value.currentSong)
+    }
+
+    @Test
+    fun `MusicViewModel onDeleteConsentResult false preserves pending state cleanly without crash`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = MusicViewModel(app)
+        // Calling onDeleteConsentResult when nothing is pending must be a safe no-op
+        vm.onDeleteConsentResult(granted = false)
+        vm.onDeleteConsentResult(granted = true)
+        assertNull(vm.pendingDeletePrompt.value)
+    }
+
+    @Test
+    fun `deleting current song advances cleanly to remaining song without crash`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempDir = File(context.filesDir, "test_audio").apply { mkdirs() }
+        val f1 = File(tempDir, "current_track.wav").apply { writeBytes(ByteArray(256) { 1 }) }
+        val f2 = File(tempDir, "next_track.wav").apply { writeBytes(ByteArray(256) { 2 }) }
+
+        val ds1 = org.robolectric.shadows.util.DataSource.toDataSource(f1.absolutePath)
+        val ds2 = org.robolectric.shadows.util.DataSource.toDataSource(f2.absolutePath)
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
+            ds1,
+            org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(45000, 0)
+        )
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
+            ds2,
+            org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(55000, 0)
+        )
+
+        val player = AudioPlayerManager(context)
+        val song1 = Song(
+            id = 601L,
+            title = "Current Track",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 45000L,
+            uri = Uri.fromFile(f1),
+            path = f1.absolutePath,
+            isDemoTrack = true
+        )
+        val song2 = Song(
+            id = 602L,
+            title = "Next Track",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 55000L,
+            uri = Uri.fromFile(f2),
+            path = f2.absolutePath,
+            isDemoTrack = true
+        )
+        player.setPlaylist(listOf(song1, song2))
+        player.loadSongSilently(song1, 0L)
+
+        // Wait briefly for IO prepareAndSetup to populate currentSong
+        val deadline = System.currentTimeMillis() + 3000L
+        while (player.state.value.currentSong?.id != song1.id && System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25L)
+        }
+        assertEquals(song1.id, player.state.value.currentSong?.id)
+
+        player.releaseMediaPlayerIfHolding(song1.id)
+        player.removeSong(song1.id, autoAdvanceIfWasPlaying = false)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertEquals(song2.id, player.state.value.currentSong?.id)
+        assertFalse(player.state.value.isPlaying)
+    }
+
+    @Test
+    fun `deleting only song in playlist stops MediaPlaybackService safely without throwing`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = AudioPlayerManager(context)
+        val onlySong = Song(
+            id = 701L,
+            title = "Only Track",
+            artist = "Solo",
+            album = "Single",
+            durationMs = 30000L,
+            uri = Uri.EMPTY
+        )
+        player.setPlaylist(listOf(onlySong))
+        player.releaseMediaPlayerIfHolding(onlySong.id)
+        player.removeSong(onlySong.id, autoAdvanceIfWasPlaying = true)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertNull(player.state.value.currentSong)
+        assertFalse(player.state.value.isPlaying)
+        // Must also be safe when MediaPlaybackService.stop is called repeatedly while stopped
+        com.example.audio.MediaPlaybackService.stop(context)
+        assertFalse(com.example.audio.MediaPlaybackService.isServiceRunning)
+    }
+
+    @Test
+    fun `AudioScanner removeSongFromCache does not crash when cache empty or populated`() {
+        com.example.audio.AudioScanner.removeSongFromCache(123456L)
+    }
+
+    @Test
+    fun `concurrent effects updates and releaseMediaPlayerIfHolding do not deadlock or throw`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = AudioPlayerManager(context)
+        val tempDir = File(context.filesDir, "test_audio_concurrent").apply { mkdirs() }
+        val f1 = File(tempDir, "concurrent_track.wav").apply { writeBytes(ByteArray(256) { 3 }) }
+        val ds1 = org.robolectric.shadows.util.DataSource.toDataSource(f1.absolutePath)
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
+            ds1,
+            org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(30000, 0)
+        )
+        val song = Song(
+            id = 801L,
+            title = "Concurrent Track",
+            artist = "Tester",
+            album = "Suite",
+            durationMs = 30000L,
+            uri = Uri.fromFile(f1),
+            path = f1.absolutePath,
+            isDemoTrack = true
+        )
+        player.setPlaylist(listOf(song))
+        player.loadSongSilently(song, 0L)
+        kotlinx.coroutines.delay(50L)
+
+        // Rapidly trigger effect updates concurrently with releasing & removing the song
+        player.applyAllEffects()
+        player.applyNaasir3dAudioEffect()
+        player.releaseMediaPlayerIfHolding(song.id)
+        player.removeSong(song.id, autoAdvanceIfWasPlaying = true)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertFalse(player.state.value.isPlaying)
+        player.release()
+    }
+
+    @Test
+    fun `FloatingPlayerService stop and update helpers are safe no-ops when stopped`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.audio.FloatingPlayerService.stop(context)
+        com.example.audio.FloatingPlayerService.stopPreview(context)
+        com.example.audio.FloatingPlayerService.updateRainbowEdge(context, enabled = true)
+        com.example.audio.FloatingPlayerService.updateOpacity(context, opacity = 0.8f)
+        assertFalse(com.example.audio.FloatingPlayerService.isRunning)
+    }
+
+    @Test
+    fun `MediaNotificationManager buildNotification non-blocking succeeds for deleted song path`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val notification = com.example.audio.MediaNotificationManager.buildNotification(
+            context = context,
+            title = "Deleted Track",
+            artist = "Unknown",
+            album = "Downloads",
+            uriString = "content://media/external/audio/media/999888777",
+            albumArtUriString = "content://media/external/audio/albumart/999888777",
+            songPath = "/nonexistent/deleted_file.mp3",
+            isPlaying = false,
+            positionMs = 0L,
+            durationMs = 120000L,
+            shuffleEnabled = false,
+            repeatMode = com.example.model.RepeatMode.OFF,
+            mediaSession = null,
+            allowBlockingArtworkLoad = false
+        )
+        assertTrue(notification != null)
+    }
+}

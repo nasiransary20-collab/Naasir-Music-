@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -19,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.LocalThemePalette
+import kotlin.math.PI
 
 @Composable
 fun EqualizerBars(
@@ -29,41 +24,35 @@ fun EqualizerBars(
     maxHeight: Dp = 18.dp
 ) {
     val resolvedBarColor = if (barColor != Color.Unspecified) barColor else LocalThemePalette.current.primaryAccent
-    val transition = rememberInfiniteTransition(label = "equalizer")
+    val lifecycleActive = rememberIsLifecycleActive()
+    val animActive = isPlaying && lifecycleActive
 
-    val h1 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "h1"
+    val currentH1 by rememberCappedOscillation(
+        isActive = animActive,
+        minValue = 0.25f,
+        maxValue = 0.95f,
+        halfCycleMs = 400,
+        targetFps = 45,
+        pausedValue = 0.3f
     )
-
-    val h2 by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 0.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(550, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "h2"
+    val currentH2 by rememberCappedOscillation(
+        isActive = animActive,
+        minValue = 0.35f,
+        maxValue = 0.85f,
+        halfCycleMs = 550,
+        targetFps = 45,
+        pausedValue = 0.6f,
+        initialPhaseRad = PI.toFloat() * 0.75f
     )
-
-    val h3 by transition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(450, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "h3"
+    val currentH3 by rememberCappedOscillation(
+        isActive = animActive,
+        minValue = 0.3f,
+        maxValue = 1.0f,
+        halfCycleMs = 450,
+        targetFps = 45,
+        pausedValue = 0.4f,
+        initialPhaseRad = PI.toFloat() * 1.4f
     )
-
-    val currentH1 = if (isPlaying) h1 else 0.3f
-    val currentH2 = if (isPlaying) h2 else 0.6f
-    val currentH3 = if (isPlaying) h3 else 0.4f
 
     Canvas(
         modifier = modifier

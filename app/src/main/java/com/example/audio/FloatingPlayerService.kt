@@ -16,12 +16,12 @@ import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import kotlin.math.roundToInt
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import com.example.ui.components.AnimationFramePacer
+import com.example.ui.components.rememberCappedAnimationPhase
+import com.example.ui.components.rememberIsLifecycleActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -58,8 +58,10 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.example.ui.components.LocalAppTextEditSettings
+import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,7 +84,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +104,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
+import com.example.R
 import com.example.model.RepeatMode as AppRepeatMode
 import com.example.storage.SettingsPreferencesManager
 import com.example.ui.components.AutoScrollText
@@ -209,11 +214,11 @@ class FloatingPlayerService : Service() {
         }
 
         fun stop(context: Context) {
+            if (!isRunning && !isPreviewMode) return
             try {
-                val intent = Intent(context, FloatingPlayerService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.startService(intent)
+                isRunning = false
+                isPreviewMode = false
+                context.stopService(Intent(context, FloatingPlayerService::class.java))
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed stopping FloatingPlayerService: ${t.message}")
             }
@@ -234,15 +239,15 @@ class FloatingPlayerService : Service() {
         }
 
         fun stopPreview(context: Context) {
+            if (!isPreviewMode && !isRunning) return
             try {
-                val intent = Intent(context, FloatingPlayerService::class.java).apply {
-                    action = ACTION_STOP_PREVIEW
-                }
-                context.startService(intent)
+                isPreviewMode = false
+                context.stopService(Intent(context, FloatingPlayerService::class.java))
             } catch (_: Throwable) {}
         }
 
         fun updateRainbowEdge(context: Context, enabled: Boolean, borderSize: Float = 5.0f, animSpeed: Float = 2.5f) {
+            if (!isRunning && !isPreviewMode) return
             try {
                 val intent = Intent(context, FloatingPlayerService::class.java).apply {
                     action = ACTION_UPDATE_RAINBOW
@@ -255,6 +260,7 @@ class FloatingPlayerService : Service() {
         }
 
         fun updateOpacity(context: Context, opacity: Float) {
+            if (!isRunning && !isPreviewMode) return
             try {
                 val intent = Intent(context, FloatingPlayerService::class.java).apply {
                     action = ACTION_UPDATE_OPACITY
@@ -377,7 +383,8 @@ class FloatingPlayerService : Service() {
                 layoutType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
@@ -497,45 +504,102 @@ fun FloatingDesktopPlayerContent(
     val shuffleEnabled = playerState?.shuffleEnabled ?: false
     val repeatMode = playerState?.repeatMode ?: AppRepeatMode.OFF
 
-    // Disc spinning animation
-    val rotationAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(isPlaying) {
-        if (isPlaying) {
-            while (true) {
-                rotationAnim.animateTo(
-                    targetValue = rotationAnim.value + 360f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 3800, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    )
-                )
+    val floatingContext = LocalContext.current
+    var isFloatingSeekBarWavy by remember {
+        mutableStateOf(SettingsPreferencesManager(floatingContext).loadSeekBarWavy())
+    }
+    var appTextEditSettings by remember {
+        mutableStateOf(SettingsPreferencesManager(floatingContext).loadAppTextEditSettings())
+    }
+    androidx.compose.runtime.DisposableEffect(floatingContext) {
+        val prefs = floatingContext.getSharedPreferences("naasir_music_user_settings", Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == "key_seekbar_wavy") {
+                isFloatingSeekBarWavy = sp.getBoolean("key_seekbar_wavy", true)
+            } else if (key?.startsWith("key_app_text_") == true) {
+                appTextEditSettings = SettingsPreferencesManager(floatingContext).loadAppTextEditSettings()
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val currentDensity = androidx.compose.ui.platform.LocalDensity.current
+    val scaledFloatingDensity = remember(currentDensity, appTextEditSettings.isEnabled, appTextEditSettings.textSizeScale) {
+        if (appTextEditSettings.isEnabled) {
+            androidx.compose.ui.unit.Density(
+                density = currentDensity.density,
+                fontScale = (currentDensity.fontScale * appTextEditSettings.textSizeScale).coerceIn(0.65f, 2.0f)
+            )
+        } else {
+            currentDensity
+        }
+    }
+    CompositionLocalProvider(
+        LocalAppTextEditSettings provides appTextEditSettings,
+        androidx.compose.ui.platform.LocalDensity provides scaledFloatingDensity
+    ) {
+
+    // Auto-suspend/dismiss overlay service when media becomes inactive outside preview mode
+    androidx.compose.runtime.LaunchedEffect(currentSong?.id, isPlaying) {
+        if (!FloatingPlayerService.isPreviewMode && currentSong == null && !isPlaying) {
+            onDismiss()
+        }
+    }
+
+    val lifecycleActive = rememberIsLifecycleActive()
+    val isMediaActive = isPlaying && lifecycleActive
+
+    // Disc spinning animation capped to 60 FPS & suspended completely when paused or backgrounded
+    var discAngle by remember { mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(isMediaActive) {
+        if (!isMediaActive) return@LaunchedEffect
+        var lastClockNs = 0L
+        var lastEmitNs = 0L
+        val degPerNano = 360f / 3_800_000_000f
+        while (coroutineContext.isActive) {
+            androidx.compose.runtime.withFrameNanos { frameNanos ->
+                if (lastClockNs == 0L) {
+                    lastClockNs = frameNanos
+                    lastEmitNs = frameNanos
+                    return@withFrameNanos
+                }
+                if (frameNanos - lastEmitNs >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
+                    val dtNs = (frameNanos - lastClockNs).coerceIn(0L, 100_000_000L)
+                    lastClockNs = frameNanos
+                    lastEmitNs = frameNanos
+                    discAngle = (discAngle + dtNs * degPerNano) % 360f
+                }
             }
         }
     }
 
-    // Dynamic rotating Rainbow Edge Lighting
-    val infiniteTransition = rememberInfiniteTransition(label = "floating_rainbow_edge")
+    // Dynamic rotating Rainbow Edge Lighting: ONLY active when enabled AND (playing or preview) AND visible
     val durationMsAnim = (animSpeedSec * 1000f).roundToInt().coerceIn(300, 10000)
-    val rainbowAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
+    val shouldAnimateRainbow = rainbowEdgeEnabled && (isPlaying || FloatingPlayerService.isPreviewMode) && lifecycleActive
+    val rainbowAngle by rememberCappedAnimationPhase(
+        isActive = shouldAnimateRainbow,
+        cycleDurationMs = durationMsAnim,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMsAnim, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rainbow_rotation"
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS
     )
 
-    val rainbowColors = listOf(
-        Color(0xFFFF0055), // Red
-        Color(0xFFFF7700), // Orange
-        Color(0xFFFFEE00), // Yellow
-        Color(0xFF00FF66), // Green
-        Color(0xFF00E5FF), // Cyan
-        Color(0xFF0066FF), // Blue
-        Color(0xFF9900FF), // Violet
-        Color(0xFFFF0055)  // Red
-    )
+    val rainbowIntColors = remember {
+        intArrayOf(
+            0xFFFF0055.toInt(), // Red
+            0xFFFF7700.toInt(), // Orange
+            0xFFFFEE00.toInt(), // Yellow
+            0xFF00FF66.toInt(), // Green
+            0xFF00E5FF.toInt(), // Cyan
+            0xFF0066FF.toInt(), // Blue
+            0xFF9900FF.toInt(), // Violet
+            0xFFFF0055.toInt()  // Red
+        )
+    }
+    val rainbowPositions = remember { floatArrayOf(0f, 0.14f, 0.28f, 0.42f, 0.57f, 0.71f, 0.85f, 1f) }
+    val rainbowMatrix = remember { Matrix() }
+    var cachedCardSize by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+    var cachedRainbowShader by remember { mutableStateOf<SweepGradient?>(null) }
+    var cachedRainbowBrush by remember { mutableStateOf<ShaderBrush?>(null) }
 
     // Outer Card Container with drag detection and configurable window opacity
     Box(
@@ -562,28 +626,24 @@ fun FloatingDesktopPlayerContent(
         // 2. Rainbow Edge Lighting Border (or static subtle cyan border if disabled)
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (rainbowEdgeEnabled) {
-                val rainbowIntColors = intArrayOf(
-                    0xFFFF0055.toInt(), // Red
-                    0xFFFF7700.toInt(), // Orange
-                    0xFFFFEE00.toInt(), // Yellow
-                    0xFF00FF66.toInt(), // Green
-                    0xFF00E5FF.toInt(), // Cyan
-                    0xFF0066FF.toInt(), // Blue
-                    0xFF9900FF.toInt(), // Violet
-                    0xFFFF0055.toInt()  // Red
-                )
-                val positions = floatArrayOf(0f, 0.14f, 0.28f, 0.42f, 0.57f, 0.71f, 0.85f, 1f)
-                val sweepShader = SweepGradient(center.x, center.y, rainbowIntColors, positions)
-                val matrix = Matrix()
-                matrix.postRotate(rainbowAngle, center.x, center.y)
-                sweepShader.setLocalMatrix(matrix)
-
-                drawRoundRect(
-                    brush = ShaderBrush(sweepShader),
-                    size = size,
-                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
-                    style = Stroke(width = borderSizeDp.dp.toPx())
-                )
+                if (cachedRainbowShader == null || cachedCardSize != size) {
+                    val shader = SweepGradient(center.x, center.y, rainbowIntColors, rainbowPositions)
+                    cachedRainbowShader = shader
+                    cachedRainbowBrush = ShaderBrush(shader)
+                    cachedCardSize = size
+                }
+                val sweepShader = cachedRainbowShader
+                val brush = cachedRainbowBrush
+                if (sweepShader != null && brush != null) {
+                    rainbowMatrix.setRotate(rainbowAngle, center.x, center.y)
+                    sweepShader.setLocalMatrix(rainbowMatrix)
+                    drawRoundRect(
+                        brush = brush,
+                        size = size,
+                        cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                        style = Stroke(width = borderSizeDp.dp.toPx())
+                    )
+                }
             } else {
                 drawRoundRect(
                     color = Color(0xFF00E5FF).copy(alpha = 0.2f),
@@ -616,7 +676,7 @@ fun FloatingDesktopPlayerContent(
                             .clip(CircleShape)
                             .background(Color(0xFF0C0E14))
                             .border(1.5.dp, Color(0xFF00E5FF), CircleShape)
-                            .rotate(rotationAnim.value)
+                            .rotate(discAngle)
                             .clickable { onOpenApp() }
                             .testTag("floating_player_disc_thumb"),
                         contentAlignment = Alignment.Center
@@ -632,28 +692,55 @@ fun FloatingDesktopPlayerContent(
                                 )
                             }
                         }
-                        // Center label with album art or neon cyan music note
+                        // Center label with album art or theme-tinted reference music note
+                        val floatingContext = LocalContext.current
+                        val activeThemeAccent = remember(currentSong?.id, isPlaying) {
+                            try {
+                                SettingsPreferencesManager(floatingContext).loadTheme().primaryColor
+                            } catch (_: Throwable) {
+                                Color(0xFF00E5FF)
+                            }
+                        }
+                        var floatingArtFailed by remember(currentSong?.id, currentSong?.albumArtUri) { mutableStateOf(false) }
+                        var floatingArtSucceeded by remember(currentSong?.id, currentSong?.albumArtUri) { mutableStateOf(false) }
+                        val hasFloatingArt = currentSong?.albumArtUri != null && !floatingArtFailed
                         Box(
                             modifier = Modifier
                                 .size(20.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF00E5FF).copy(alpha = 0.35f))
-                                .border(1.dp, Color(0xFF00E5FF), CircleShape),
+                                .background(Color.Transparent)
+                                .then(
+                                    if (floatingArtSucceeded) Modifier.border(1.dp, activeThemeAccent, CircleShape)
+                                    else Modifier
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (currentSong?.albumArtUri != null) {
+                            if (!floatingArtSucceeded) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_music_note_fallback),
+                                    contentDescription = null,
+                                    tint = activeThemeAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            if (hasFloatingArt) {
                                 AsyncImage(
-                                    model = currentSong.albumArtUri,
+                                    model = currentSong?.albumArtUri,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                    onSuccess = { result ->
+                                        val drawable = result.result.drawable
+                                        if (drawable.intrinsicWidth > 4 && drawable.intrinsicHeight > 4) {
+                                            floatingArtSucceeded = true
+                                        } else {
+                                            floatingArtFailed = true
+                                        }
+                                    },
+                                    onError = {
+                                        floatingArtSucceeded = false
+                                        floatingArtFailed = true
+                                    }
                                 )
                             }
                         }
@@ -674,6 +761,7 @@ fun FloatingDesktopPlayerContent(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = Color.White,
+                            enabled = isPlaying || FloatingPlayerService.isPreviewMode,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -750,7 +838,7 @@ fun FloatingDesktopPlayerContent(
 
                     Spacer(modifier = Modifier.width(6.dp))
 
-                    // Scrubbable Interactive Seekbar Canvas
+                    // Scrubbable Interactive Wavy Seekbar Canvas
                     var isScrubbing by remember { mutableStateOf(false) }
                     var scrubFraction by remember { mutableFloatStateOf(0f) }
 
@@ -760,10 +848,40 @@ fun FloatingDesktopPlayerContent(
                         (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     }
 
+                    var floatWavePhase by remember { mutableFloatStateOf(0f) }
+                    val floatWaveScale by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (isFloatingSeekBarWavy && isPlaying) 1.0f else 0f,
+                        animationSpec = tween(durationMillis = 320),
+                        label = "floating_wavy_amplitude"
+                    )
+                    androidx.compose.runtime.LaunchedEffect(isFloatingSeekBarWavy, isPlaying, lifecycleActive) {
+                        if (!isFloatingSeekBarWavy || !isPlaying || !lifecycleActive) return@LaunchedEffect
+                        var lastNanos = 0L
+                        var lastEmitNanos = 0L
+                        val twoPi = (2.0 * kotlin.math.PI).toFloat()
+                        val slowSpeed = 2.1f
+                        while (coroutineContext.isActive) {
+                            androidx.compose.runtime.withFrameNanos { frameNanos ->
+                                if (lastNanos == 0L) {
+                                    lastNanos = frameNanos
+                                    lastEmitNanos = frameNanos
+                                    return@withFrameNanos
+                                }
+                                if (frameNanos - lastEmitNanos >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
+                                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                                    lastNanos = frameNanos
+                                    lastEmitNanos = frameNanos
+                                    floatWavePhase = (floatWavePhase + slowSpeed * dt) % twoPi
+                                }
+                            }
+                        }
+                    }
+                    val floatWavePath = remember { androidx.compose.ui.graphics.Path() }
+
                     Canvas(
                         modifier = Modifier
                             .weight(1f)
-                            .height(18.dp)
+                            .height(22.dp)
                             .pointerInput(durationMs) {
                                 detectTapGestures { offset ->
                                     val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
@@ -795,48 +913,86 @@ fun FloatingDesktopPlayerContent(
                             }
                             .testTag("floating_player_seekbar")
                     ) {
-                        val trackHeight = 3.5.dp.toPx()
+                        val trackHeight = 3.2.dp.toPx()
                         val yCenter = size.height / 2f
                         val barWidth = size.width
+                        if (barWidth <= 2f) return@Canvas
                         val activeWidth = barWidth * activeFraction
+                        val amp = 3.2.dp.toPx() * floatWaveScale
 
-                        // Inactive track
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.18f),
-                            start = Offset(0f, yCenter),
-                            end = Offset(barWidth, yCenter),
-                            strokeWidth = trackHeight,
-                            cap = StrokeCap.Round
-                        )
-
-                        // Active Neon Cyan Progress
-                        if (activeWidth > 0f) {
+                        // Unplayed ahead track: always flat horizontal line
+                        if (activeWidth < barWidth - 0.5f) {
                             drawLine(
-                                brush = Brush.horizontalGradient(
-                                    listOf(Color(0xFF00B0FF), Color(0xFF00E5FF))
-                                ),
-                                start = Offset(0f, yCenter),
-                                end = Offset(activeWidth, yCenter),
-                                strokeWidth = trackHeight,
+                                color = Color.White.copy(alpha = 0.24f),
+                                start = Offset(activeWidth, yCenter),
+                                end = Offset(barWidth, yCenter),
+                                strokeWidth = trackHeight * 0.85f,
                                 cap = StrokeCap.Round
                             )
                         }
 
-                        // Glowing Slider Thumb
-                        drawCircle(
+                        // Active Played Progress: slow live wave while playing, flat when paused/Flat
+                        if (activeWidth > 1f) {
+                            if (amp > 0.25f && activeWidth > 5f) {
+                                val wl = 18.dp.toPx()
+                                val fadePx = minOf(6.dp.toPx(), activeWidth * 0.28f)
+                                val twoPi = (2.0 * kotlin.math.PI).toFloat()
+                                floatWavePath.reset()
+                                var x = 0f
+                                var first = true
+                                while (true) {
+                                    val cx = x.coerceAtMost(activeWidth)
+                                    val sEnv = if (cx < fadePx && fadePx > 0f) kotlin.math.sin((cx / fadePx) * (kotlin.math.PI / 2.0)).toFloat() else 1f
+                                    val eEnv = if (activeWidth - cx < fadePx && fadePx > 0f) kotlin.math.sin(((activeWidth - cx) / fadePx) * (kotlin.math.PI / 2.0)).toFloat() else 1f
+                                    val y = yCenter + amp * minOf(sEnv, eEnv) * kotlin.math.sin((cx / wl) * twoPi - floatWavePhase)
+                                    if (first) {
+                                        floatWavePath.moveTo(cx, y)
+                                        first = false
+                                    } else {
+                                        floatWavePath.lineTo(cx, y)
+                                    }
+                                    if (cx >= activeWidth) break
+                                    x += 1.5.dp.toPx()
+                                }
+                                drawPath(
+                                    path = floatWavePath,
+                                    brush = Brush.horizontalGradient(
+                                        listOf(Color(0xFF00B0FF), Color(0xFF00E5FF))
+                                    ),
+                                    style = Stroke(
+                                        width = trackHeight,
+                                        cap = StrokeCap.Round,
+                                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                    )
+                                )
+                            } else {
+                                drawLine(
+                                    brush = Brush.horizontalGradient(
+                                        listOf(Color(0xFF00B0FF), Color(0xFF00E5FF))
+                                    ),
+                                    start = Offset(0f, yCenter),
+                                    end = Offset(activeWidth, yCenter),
+                                    strokeWidth = trackHeight,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+
+                        // Vertically Stationary Pill Slider Stick at yCenter
+                        val pillW = 3.5.dp.toPx()
+                        val pillH = 12.dp.toPx()
+                        val tx = activeWidth.coerceIn(pillW / 2f, (barWidth - pillW / 2f).coerceAtLeast(pillW / 2f))
+                        drawRoundRect(
                             color = Color(0xFF00E5FF).copy(alpha = 0.35f),
-                            radius = 6.dp.toPx(),
-                            center = Offset(activeWidth, yCenter)
+                            topLeft = Offset(tx - pillW / 2f - 2.dp.toPx(), yCenter - pillH / 2f - 2.dp.toPx()),
+                            size = androidx.compose.ui.geometry.Size(pillW + 4.dp.toPx(), pillH + 4.dp.toPx()),
+                            cornerRadius = CornerRadius(pillW, pillW)
                         )
-                        drawCircle(
+                        drawRoundRect(
                             color = Color(0xFF00E5FF),
-                            radius = 4.dp.toPx(),
-                            center = Offset(activeWidth, yCenter)
-                        )
-                        drawCircle(
-                            color = Color.White,
-                            radius = 1.6.dp.toPx(),
-                            center = Offset(activeWidth, yCenter)
+                            topLeft = Offset(tx - pillW / 2f, yCenter - pillH / 2f),
+                            size = androidx.compose.ui.geometry.Size(pillW, pillH),
+                            cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
                         )
                     }
 
@@ -949,6 +1105,7 @@ fun FloatingDesktopPlayerContent(
                 }
             }
         }
+    }
     }
 }
 

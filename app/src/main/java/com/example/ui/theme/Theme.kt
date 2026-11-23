@@ -12,10 +12,11 @@ import com.example.model.AppThemePreset
 
 @Composable
 fun MyApplicationTheme(
-    naturalTheme: AppNaturalTheme = AppNaturalTheme.BLUE,
+    naturalTheme: AppNaturalTheme = AppNaturalTheme.WHITE,
     themePreset: AppThemePreset = naturalTheme,
     themeMode: AppThemeMode = if (naturalTheme.isDark) AppThemeMode.DARK_OLED else AppThemeMode.LIGHT_WHITE,
     isDarkTheme: Boolean = naturalTheme.isDark,
+    typography: androidx.compose.material3.Typography = Typography,
     content: @Composable () -> Unit
 ) {
     val activeTheme = themePreset
@@ -35,7 +36,7 @@ fun MyApplicationTheme(
 
     MaterialTheme(
         colorScheme = dynamicColorScheme,
-        typography = Typography,
+        typography = typography,
         content = content
     )
 }

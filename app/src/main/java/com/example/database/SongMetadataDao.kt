@@ -18,13 +18,13 @@ interface SongMetadataDao {
     suspend fun insertOrUpdate(metadata: SongMetadataEntity)
 
     @Query("UPDATE song_metadata SET playCount = playCount + 1, lastPlayedTimestamp = :timestamp WHERE songId = :songId")
-    suspend fun incrementPlayCount(songId: Long, timestamp: Long): Int
+    suspend fun incrementPlayCount(songId: Long, timestamp: Long = System.currentTimeMillis()): Int
 
     @Query("UPDATE song_metadata SET customTitle = :title, customArtist = :artist WHERE songId = :songId")
-    suspend fun updateTitleAndArtist(songId: Long, title: String?, artist: String?): Int
+    suspend fun updateTitleAndArtist(songId: Long, title: String, artist: String): Int
 
-    @Query("UPDATE song_metadata SET customAlbumArtUri = :uri, autoArtDownloaded = 1 WHERE songId = :songId")
-    suspend fun updateAlbumArt(songId: Long, uri: String?): Int
+    @Query("UPDATE song_metadata SET customAlbumArtUri = :artUri, autoArtDownloaded = 1 WHERE songId = :songId")
+    suspend fun updateAlbumArt(songId: Long, artUri: String?): Int
 
     @Query("UPDATE song_metadata SET isDeleted = 1 WHERE songId = :songId")
     suspend fun markDeleted(songId: Long): Int

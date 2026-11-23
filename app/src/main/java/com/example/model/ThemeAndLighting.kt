@@ -194,7 +194,7 @@ enum class ProgressBarAnimation(
 
 data class CustomThemeSettings(
     val isEnabled: Boolean = false,
-    val themePreset: AppThemePreset = AppThemePreset.BLUE,
+    val themePreset: AppThemePreset = AppThemePreset.WHITE,
     val progressColor: ProgressBarColorPreset = ProgressBarColorPreset.NEON_CYAN,
     val progressAnimation: ProgressBarAnimation = ProgressBarAnimation.GLOW_PULSE,
     val colorMap: MultiElementColorMap = MultiElementColorMap()
@@ -220,7 +220,10 @@ data class AppThemePalette(
     val primaryAccent: Color get() = c1Primary
     val secondaryAccent: Color get() = c2Secondary
     val seekBarActiveTrack: Color get() = c2Secondary
-    val seekBarInactiveTrack: Color get() = c4Accent.copy(alpha = 0.25f)
+    val seekBarInactiveTrack: Color get() = when {
+        id.equals("white", ignoreCase = true) -> Color(0xFFCBD5E1)
+        else -> c4Accent.copy(alpha = 0.25f)
+    }
     val seekBarThumbGlow: Color get() = c4Accent
     val edgeLightingColor: Color get() = c6SurfaceGlow
     val visualizerColor: Color get() = c1Primary
@@ -242,22 +245,25 @@ data class AppThemePalette(
         )
 
     val ambientBackdropBrush: Brush
-        get() = if (id.equals("cosmic_orbit", ignoreCase = true)) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFF3F5F9),
-                    Color(0xFFE8ECF2),
-                    Color(0xFFE2E7F0)
+        get() = when {
+            id.equals("white", ignoreCase = true) || id.equals("cosmic_orbit", ignoreCase = true) -> {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF4F6FA),
+                        Color(0xFFEEF2F8),
+                        Color(0xFFE7ECF5)
+                    )
                 )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    c6SurfaceGlow.copy(alpha = 0.22f),
-                    surface.copy(alpha = 0.85f),
-                    background
+            }
+            else -> {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        c6SurfaceGlow.copy(alpha = 0.30f),
+                        surface.copy(alpha = 0.88f),
+                        background
+                    )
                 )
-            )
+            }
         }
 
     val visualizerBrush: Brush
@@ -268,12 +274,10 @@ data class AppThemePalette(
 
 val CuratedThemePalettes: List<AppThemePalette> = listOf(
     getPaletteForPreset(AppNaturalTheme.WHITE),
-    getPaletteForPreset(AppNaturalTheme.DARK),
-    getPaletteForPreset(AppNaturalTheme.GREEN),
-    getPaletteForPreset(AppNaturalTheme.GOLDEN)
+    getPaletteForPreset(AppNaturalTheme.DARK)
 )
 
-val DEFAULT_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.DARK)
+val DEFAULT_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.WHITE)
 val LIGHT_THEME_PALETTE: AppThemePalette get() = getPaletteForPreset(AppNaturalTheme.WHITE)
 
 val LocalAppThemePalette = staticCompositionLocalOf { DEFAULT_PALETTE }
@@ -289,54 +293,28 @@ fun getPaletteForPreset(preset: AppNaturalTheme): AppThemePalette {
         AppNaturalTheme.WHITE -> AppThemePalette(
             id = "white",
             name = "White",
-            subtitle = "Clean modern Porcelain White with deep charcoal accents",
-            c1Primary = Color(0xFF0F172A),
-            c2Secondary = Color(0xFF2563EB),
-            c3Tertiary = Color(0xFF3B82F6),
-            c4Accent = Color(0xFF0F172A),
-            c5VinylRing = Color(0xFF94A3B8),
-            c6SurfaceGlow = Color(0xFFE2E8F0),
+            subtitle = "Porcelain Studio Light with royal cobalt buttons & crisp slate typography",
+            c1Primary = Color(0xFF1D4ED8),
+            c2Secondary = Color(0xFF0284C7),
+            c3Tertiary = Color(0xFF2563EB),
+            c4Accent = Color(0xFF1D4ED8),
+            c5VinylRing = Color(0xFF64748B),
+            c6SurfaceGlow = Color(0xFFCBD5E1),
             surface = Color(0xFFFFFFFF),
-            background = Color(0xFFF8FAFC)
+            background = Color(0xFFF4F6FA)
         )
         AppNaturalTheme.DARK -> AppThemePalette(
             id = "dark",
             name = "Dark",
-            subtitle = "AMOLED Pitch Black with high-contrast White & Neon accents",
+            subtitle = "AMOLED Pitch Black with precision cyan controls & snow-white typography",
             c1Primary = Color(0xFF00E5FF),
             c2Secondary = Color(0xFF38BDF8),
             c3Tertiary = Color(0xFF0284C7),
             c4Accent = Color(0xFF00E5FF),
             c5VinylRing = Color(0xFF0E7490),
-            c6SurfaceGlow = Color(0xFF0E192E),
-            surface = Color(0xFF0A0E17),
+            c6SurfaceGlow = Color(0xFF13223D),
+            surface = Color(0xFF0B101B),
             background = Color(0xFF000000)
-        )
-        AppNaturalTheme.GREEN -> AppThemePalette(
-            id = "green",
-            name = "Green",
-            subtitle = "Cyber Emerald & Matrix Green with vivid high-contrast accents",
-            c1Primary = Color(0xFF00E676),
-            c2Secondary = Color(0xFF10B981),
-            c3Tertiary = Color(0xFF059669),
-            c4Accent = Color(0xFF00E676),
-            c5VinylRing = Color(0xFF047857),
-            c6SurfaceGlow = Color(0xFF071F11),
-            surface = Color(0xFF071F11),
-            background = Color(0xFF031008)
-        )
-        AppNaturalTheme.GOLDEN -> AppThemePalette(
-            id = "golden",
-            name = "Golden",
-            subtitle = "Royal Luxury Gold with rich warm amber & obsidian accents",
-            c1Primary = Color(0xFFFFD700),
-            c2Secondary = Color(0xFFF59E0B),
-            c3Tertiary = Color(0xFFD97706),
-            c4Accent = Color(0xFFFFD700),
-            c5VinylRing = Color(0xFFB45309),
-            c6SurfaceGlow = Color(0xFF1A1408),
-            surface = Color(0xFF1A1408),
-            background = Color(0xFF0D0A04)
         )
     }
 }

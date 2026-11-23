@@ -12,6 +12,8 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,17 +30,14 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.example.model.VolumeGaugePosition
+import com.example.model.AppNaturalTheme
 import com.example.model.VolumeGaugeSettings
 import com.example.storage.SettingsPreferencesManager
 import com.example.ui.components.RightEdgeSpeedometerVolumeGauge
+import com.example.ui.theme.MyApplicationTheme
 import kotlin.math.roundToInt
 
-/**
- * Custom lifecycle and saved state registry owner to enable hosting Jetpack Compose ComposeView
- * inside Android WindowManager overlay outside of an Activity context without crashing.
- */
-private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val store = ViewModelStore()
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
@@ -60,262 +59,11 @@ private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, Saved
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
             store.clear()
-        } catch (t: Throwable) {
-            Log.e("VolumeOverlayManager", "Error destroying overlay lifecycle: ${t.message}")
-        }
+        } catch (_: Throwable) {}
     }
 }
 
-/**
- * Manages the floating Speedometer Volume HUD window overlay over other applications.
- *
- * Requirements:
- * 1. Shows floating borderless HUD on hardware volume key press ONLY when music is actively playing.
- * 2. When music is paused, stopped, or idle: instantly dismisses the HUD and leaves volume events
- *    to Android's native system volume slider.
- * 3. Supports direct touch dragging and auto-dismisses after 2 seconds of inactivity.
- * 4. Safe lifecycle and clean window removal with zero window leaks.
- */
 class VolumeOverlayManager private constructor(context: Context) {
-
-    private val appContext = context.applicationContext
-    private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val prefsManager = SettingsPreferencesManager(appContext)
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private var composeView: ComposeView? = null
-    private var lifecycleOwner: OverlayLifecycleOwner? = null
-    private var isViewAttached = false
-
-    private var volumeFractionState by mutableFloatStateOf(0.7f)
-    private var volumeGaugeSettingsState by mutableStateOf(VolumeGaugeSettings())
-
-    private var lastObservedVolume = -1
-    private var isDismissPending = false
-
-    private val dismissRunnable = Runnable {
-        dismissImmediate()
-    }
-
-    private val volumeObserver = object : ContentObserver(mainHandler) {
-        override fun onChange(selfChange: Boolean) {
-            super.onChange(selfChange)
-            val currentVol = try {
-                audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            } catch (t: Throwable) {
-                return
-            }
-
-            if (currentVol == lastObservedVolume) {
-                return
-            }
-            lastObservedVolume = currentVol
-
-            val isPlaying = isMusicPlaying()
-            if (!isPlaying) {
-                // When music is paused/stopped, immediately dismiss HUD and let native system volume handle it
-                mainHandler.post { dismissImmediate() }
-                return
-            }
-
-            // Music is playing: show custom speedometer HUD if overlay is allowed and enabled
-            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val fraction = if (maxVol > 0) currentVol.toFloat() / maxVol.toFloat() else 0.5f
-
-            mainHandler.post {
-                showOrUpdateOverlay(fraction)
-            }
-        }
-    }
-
-    init {
-        registerVolumeObserver()
-    }
-
-    fun registerVolumeObserver() {
-        try {
-            appContext.contentResolver.registerContentObserver(
-                Settings.System.CONTENT_URI,
-                true,
-                volumeObserver
-            )
-            lastObservedVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to register volume ContentObserver: ${t.message}")
-        }
-    }
-
-    fun unregisterVolumeObserver() {
-        try {
-            appContext.contentResolver.unregisterContentObserver(volumeObserver)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to unregister volume ContentObserver: ${t.message}")
-        }
-    }
-
-    private fun isMusicPlaying(): Boolean {
-        return AudioPlayerManager.instance?.state?.value?.isPlaying ?: false
-    }
-
-    /**
-     * Called whenever playback state changes (play, pause, stop).
-     * When playback is paused or stopped, immediately hides any active overlay.
-     */
-    fun onPlaybackStateChanged(isPlaying: Boolean) {
-        mainHandler.post {
-            if (!isPlaying) {
-                dismissImmediate()
-            }
-        }
-    }
-
-    /**
-     * Displays or refreshes the floating Speedometer HUD on the right edge.
-     */
-    fun showOrUpdateOverlay(fraction: Float) {
-        // Never show floating WindowManager overlay when app is in foreground!
-        // The in-app Compose hierarchy already shows RightEdgeSpeedometerVolumeGauge cleanly.
-        if (com.example.audio.FloatingPlayerService.isAppInForeground) {
-            dismissImmediate()
-            return
-        }
-
-        // Must have overlay permission and feature enabled
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appContext)) {
-            return
-        }
-
-        val settings = prefsManager.loadVolumeGaugeSettings()
-        if (!settings.floatingOverlayEnabled) {
-            return
-        }
-
-        volumeFractionState = fraction.coerceIn(0f, 1f)
-        volumeGaugeSettingsState = settings
-
-        if (!isViewAttached) {
-            attachOverlayView(settings)
-        }
-
-        scheduleAutoDismiss(settings.autoDismissDelaySec)
-    }
-
-    private fun attachOverlayView(settings: VolumeGaugeSettings) {
-        if (isViewAttached) return
-
-        try {
-            val owner = OverlayLifecycleOwner()
-            lifecycleOwner = owner
-
-            val view = ComposeView(appContext).apply {
-                setViewTreeLifecycleOwner(owner)
-                setViewTreeViewModelStoreOwner(owner)
-                setViewTreeSavedStateRegistryOwner(owner)
-
-                setContent {
-                    RightEdgeSpeedometerVolumeGauge(
-                        visible = true,
-                        volumeLevel = volumeFractionState,
-                        settings = volumeGaugeSettingsState,
-                        fillScreen = false,
-                        onVolumeChange = { newFraction ->
-                            onOverlayVolumeScrub(newFraction)
-                        },
-                        onTouchHold = {
-                            cancelAutoDismiss()
-                        },
-                        onTouchRelease = {
-                            scheduleAutoDismiss(volumeGaugeSettingsState.autoDismissDelaySec)
-                        }
-                    )
-                }
-            }
-            composeView = view
-
-            val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-
-            val gravity = if (settings.position == VolumeGaugePosition.LEFT) {
-                Gravity.START or Gravity.CENTER_VERTICAL
-            } else {
-                Gravity.END or Gravity.CENTER_VERTICAL
-            }
-
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                layoutType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                this.gravity = gravity
-            }
-
-            windowManager.addView(view, params)
-            isViewAttached = true
-            Log.d(TAG, "Floating Speedometer HUD successfully attached to WindowManager")
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to attach floating overlay: ${t.message}", t)
-            isViewAttached = false
-        }
-    }
-
-    private fun onOverlayVolumeScrub(newFraction: Float) {
-        val oldInt = (volumeFractionState * 100f).roundToInt()
-        val newInt = (newFraction.coerceIn(0f, 1f) * 100f).roundToInt()
-        volumeFractionState = newFraction.coerceIn(0f, 1f)
-        if (volumeGaugeSettingsState.hapticEnabled && newInt != oldInt) {
-            com.example.util.HapticFeedbackHelper.triggerTick(appContext)
-        }
-        try {
-            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val targetIndex = (volumeFractionState * max).roundToInt().coerceIn(0, max)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to set stream volume during overlay scrub: ${t.message}")
-        }
-        cancelAutoDismiss()
-    }
-
-    private fun scheduleAutoDismiss(delaySec: Float) {
-        cancelAutoDismiss()
-        val delayMs = (delaySec * 1000L).toLong().coerceAtLeast(1000L)
-        mainHandler.postDelayed(dismissRunnable, delayMs)
-    }
-
-    private fun cancelAutoDismiss() {
-        mainHandler.removeCallbacks(dismissRunnable)
-    }
-
-    /**
-     * Immediately dismisses and removes the floating HUD view cleanly without window leaks.
-     */
-    fun dismissImmediate() {
-        cancelAutoDismiss()
-        if (isViewAttached && composeView != null) {
-            try {
-                windowManager.removeView(composeView)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error removing overlay view: ${t.message}")
-            }
-        }
-        lifecycleOwner?.destroy()
-        lifecycleOwner = null
-        composeView = null
-        isViewAttached = false
-    }
-
-    fun cleanUp() {
-        unregisterVolumeObserver()
-        dismissImmediate()
-    }
 
     companion object {
         private const val TAG = "VolumeOverlayManager"
@@ -325,8 +73,233 @@ class VolumeOverlayManager private constructor(context: Context) {
 
         fun getInstance(context: Context): VolumeOverlayManager {
             return instance ?: synchronized(this) {
-                instance ?: VolumeOverlayManager(context).also { instance = it }
+                instance ?: VolumeOverlayManager(context.applicationContext).also {
+                    instance = it
+                }
             }
         }
+    }
+
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val prefsManager = SettingsPreferencesManager(appContext)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var composeView: ComposeView? = null
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
+    private var isViewAttached = false
+    private var isDismissPending = false
+
+    private val volumeFractionState: MutableFloatState = mutableFloatStateOf(0.5f)
+    private val volumeGaugeSettingsState: MutableState<VolumeGaugeSettings> = mutableStateOf(prefsManager.loadVolumeGaugeSettings())
+    private val activeAppThemeState: MutableState<AppNaturalTheme> = mutableStateOf(prefsManager.loadTheme())
+
+    private var lastObservedVolume: Int = try {
+        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    } catch (_: Throwable) {
+        0
+    }
+
+    private val dismissRunnable = Runnable {
+        dismissImmediate()
+    }
+
+    @Volatile
+    private var isObserverRegistered = false
+
+    private val volumeObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            super.onChange(selfChange)
+            try {
+                val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                if (cur == lastObservedVolume) return
+                lastObservedVolume = cur
+                if (!isMusicPlaying()) return
+                val settings = prefsManager.loadVolumeGaugeSettings()
+                if (settings.floatingOverlayEnabled) {
+                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val frac = (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+                    showOrUpdateOverlay(frac)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun isMusicPlaying(): Boolean {
+        val player = AudioPlayerManager.instance
+        if (player?.state?.value?.isPlaying == true) return true
+        return try {
+            audioManager.isMusicActive
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun registerVolumeObserver() {
+        if (isObserverRegistered) return
+        try {
+            appContext.contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeObserver
+            )
+            isObserverRegistered = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerVolumeObserver failed: ${t.message}")
+        }
+    }
+
+    fun unregisterVolumeObserver() {
+        if (!isObserverRegistered) return
+        try {
+            appContext.contentResolver.unregisterContentObserver(volumeObserver)
+            isObserverRegistered = false
+        } catch (_: Throwable) {}
+    }
+
+    fun onPlaybackStateChanged(isPlaying: Boolean) {
+        if (!isPlaying) {
+            dismissImmediate()
+        }
+    }
+
+    fun showOrUpdateOverlay(fraction: Float) {
+        val settings = prefsManager.loadVolumeGaugeSettings()
+        if (!settings.floatingOverlayEnabled) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appContext)) {
+            return
+        }
+
+        mainHandler.post {
+            try {
+                volumeFractionState.floatValue = fraction.coerceIn(0f, 1f)
+                volumeGaugeSettingsState.value = settings
+                activeAppThemeState.value = prefsManager.loadTheme()
+
+                if (!isViewAttached) {
+                    attachOverlayView(settings)
+                }
+                scheduleAutoDismiss(settings.autoDismissDelaySec)
+            } catch (t: Throwable) {
+                Log.w(TAG, "showOrUpdateOverlay failed safely: ${t.message}")
+            }
+        }
+    }
+
+    private fun attachOverlayView(settings: VolumeGaugeSettings) {
+        if (isViewAttached) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appContext)) {
+            return
+        }
+
+        try {
+            val owner = OverlayLifecycleOwner()
+            lifecycleOwner = owner
+
+            val density = appContext.resources.displayMetrics.density
+            val widthPx = (140 * density).roundToInt()
+            val heightPx = (320 * density).roundToInt()
+
+            val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+
+            val params = WindowManager.LayoutParams(
+                widthPx,
+                heightPx,
+                layoutType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = if (settings.position.name == "LEFT") {
+                    Gravity.START or Gravity.CENTER_VERTICAL
+                } else {
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                }
+            }
+
+            val view = ComposeView(appContext).apply {
+                setViewTreeLifecycleOwner(owner)
+                setViewTreeViewModelStoreOwner(owner)
+                setViewTreeSavedStateRegistryOwner(owner)
+                setContent {
+                    val activeTheme = activeAppThemeState.value
+                    MyApplicationTheme(naturalTheme = activeTheme, isDarkTheme = activeTheme.isDark) {
+                        RightEdgeSpeedometerVolumeGauge(
+                            visible = true,
+                            volumeLevel = volumeFractionState.floatValue,
+                            settings = volumeGaugeSettingsState.value,
+                            onVolumeChange = { frac -> onOverlayVolumeScrub(frac) },
+                            onTouchHold = { cancelAutoDismiss() },
+                            onTouchRelease = {
+                                scheduleAutoDismiss(volumeGaugeSettingsState.value.autoDismissDelaySec)
+                            }
+                        )
+                    }
+                }
+            }
+
+            composeView = view
+            windowManager.addView(view, params)
+            isViewAttached = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "attachOverlayView failed cleanly: ${t.message}")
+            composeView = null
+            lifecycleOwner?.destroy()
+            lifecycleOwner = null
+            isViewAttached = false
+        }
+    }
+
+    private fun onOverlayVolumeScrub(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        volumeFractionState.floatValue = clamped
+        cancelAutoDismiss()
+        try {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val targetVol = (clamped * max).roundToInt().coerceIn(0, max)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+            lastObservedVolume = targetVol
+        } catch (_: Throwable) {}
+    }
+
+    private fun cancelAutoDismiss() {
+        isDismissPending = false
+        mainHandler.removeCallbacks(dismissRunnable)
+    }
+
+    private fun scheduleAutoDismiss(delaySec: Float) {
+        cancelAutoDismiss()
+        val delayMs = (delaySec * 1000f).toLong().coerceIn(800L, 10_000L)
+        isDismissPending = true
+        mainHandler.postDelayed(dismissRunnable, delayMs)
+    }
+
+    fun dismissImmediate() {
+        mainHandler.post {
+            cancelAutoDismiss()
+            if (!isViewAttached) return@post
+            try {
+                composeView?.let { windowManager.removeView(it) }
+            } catch (_: Throwable) {
+            } finally {
+                composeView = null
+                lifecycleOwner?.destroy()
+                lifecycleOwner = null
+                isViewAttached = false
+            }
+        }
+    }
+
+    fun cleanUp() {
+        unregisterVolumeObserver()
+        dismissImmediate()
     }
 }

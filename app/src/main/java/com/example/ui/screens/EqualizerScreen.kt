@@ -50,7 +50,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
+import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -520,15 +520,15 @@ private fun BandSliderRow(
             modifier = Modifier.width(62.dp)
         )
 
-        // Fader Slider (-12 dB to +12 dB) with cyan glowing tracks
+        // Fader Slider (-12 dB to +12 dB) with theme primary tracks
         Slider(
             value = gainDb,
             onValueChange = onGainChange,
             valueRange = -12f..12f,
             enabled = enabledOrDim(isEnabled),
             colors = SliderDefaults.colors(
-                thumbColor = if (isEnabled) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurfaceVariant,
-                activeTrackColor = if (isEnabled) Color(0xFF00E5FF) else MaterialTheme.colorScheme.outline,
+                thumbColor = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                activeTrackColor = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
             ),
             modifier = Modifier
@@ -542,7 +542,7 @@ private fun BandSliderRow(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = if (isEnabled) {
-                if (gainDb != 0f) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurfaceVariant
+                if (gainDb != 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             } else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(52.dp)
         )

@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderSpecial
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -71,6 +70,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import androidx.compose.material3.Button
@@ -88,7 +88,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -100,9 +100,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import com.example.ui.components.ThemedMusicNoteIcon
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -159,7 +161,6 @@ fun LibraryScreen(
     sortOption: SongSortOption = SongSortOption.DATE_ADDED_DESC,
     onSortOptionSelected: (SongSortOption) -> Unit = {},
     onSelectCategory: (LibraryCategory) -> Unit = {},
-    onOpenDrawer: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSongClick: (Song) -> Unit,
     onShuffleAllClick: () -> Unit,
@@ -451,28 +452,12 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("library_hamburger_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Menu,
-                            contentDescription = "Open Drawer Menu",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "${filteredSongs.size} Songs",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Text(
+                    text = "${filteredSongs.size} Songs",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -573,7 +558,7 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(activeGroupList, key = { it.first }) { (groupName, songList) ->
+                    items(activeGroupList.distinctBy { it.first }, key = { it.first }) { (groupName, songList) ->
                         val groupIcon = when (currentCat) {
                             LibraryCategory.ARTISTS -> Icons.Default.Person
                             LibraryCategory.ALBUMS -> Icons.Default.Album
@@ -584,15 +569,16 @@ fun LibraryScreen(
                             LibraryCategory.COMPOSERS -> Icons.Default.AutoStories
                             else -> Icons.Default.Audiotrack
                         }
+                        val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
                         val groupColor = when (currentCat) {
-                            LibraryCategory.ARTISTS -> PurpleNeon
-                            LibraryCategory.ALBUMS -> Color(0xFF38BDF8)
-                            LibraryCategory.FOLDERS -> Color(0xFF10B981)
-                            LibraryCategory.GENRE -> Color(0xFFF59E0B)
-                            LibraryCategory.ALBUM_ARTISTS -> Color(0xFFA855F7)
-                            LibraryCategory.COMPILATIONS -> Color(0xFFEC4899)
-                            LibraryCategory.COMPOSERS -> Color(0xFF06B6D4)
-                            else -> CyanNeon
+                            LibraryCategory.ARTISTS -> if (isLightTheme) Color(0xFF7C3AED) else PurpleNeon
+                            LibraryCategory.ALBUMS -> if (isLightTheme) Color(0xFF0284C7) else Color(0xFF38BDF8)
+                            LibraryCategory.FOLDERS -> if (isLightTheme) Color(0xFF059669) else Color(0xFF10B981)
+                            LibraryCategory.GENRE -> if (isLightTheme) Color(0xFFD97706) else Color(0xFFF59E0B)
+                            LibraryCategory.ALBUM_ARTISTS -> if (isLightTheme) Color(0xFF9333EA) else Color(0xFFA855F7)
+                            LibraryCategory.COMPILATIONS -> if (isLightTheme) Color(0xFFDB2777) else Color(0xFFEC4899)
+                            LibraryCategory.COMPOSERS -> if (isLightTheme) Color(0xFF0891B2) else Color(0xFF06B6D4)
+                            else -> MaterialTheme.colorScheme.primary
                         }
 
                         Card(
@@ -603,7 +589,7 @@ fun LibraryScreen(
                                 .clickable { selectedGroupFilter = groupName }
                                 .testTag("${currentCat.name.lowercase()}_item_$groupName"),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
@@ -657,10 +643,13 @@ fun LibraryScreen(
         // View 2: Song Lists (Songs, Favorites, or drilled-down Group Filter)
         else {
 
-            val effectiveDisplaySongs = if (displaySongs.isEmpty() && deduplicatedSongs.isNotEmpty() && searchQuery.isBlank() && currentCat == LibraryCategory.SONGS) {
+            val rawDisplaySongs = if (displaySongs.isEmpty() && deduplicatedSongs.isNotEmpty() && searchQuery.isBlank() && currentCat == LibraryCategory.SONGS) {
                 deduplicatedSongs
             } else {
                 displaySongs
+            }
+            val effectiveDisplaySongs = remember(rawDisplaySongs) {
+                rawDisplaySongs.distinctBy { it.id }
             }
 
             var lastScrolledTrigger by remember { mutableLongStateOf(0L) }
@@ -754,13 +743,17 @@ fun LibraryScreen(
                     ) {
                         if (currentCat == LibraryCategory.MOST_PLAYED) {
                             item(key = "most_played_header") {
+                                val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                                val fireAccent = if (isLightTheme) Color(0xFFD97706) else Color(0xFFFF9100)
+                                val fireBtnFg = if (fireAccent.luminance() > 0.45f) Color(0xFF080B14) else Color.White
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFF9100).copy(alpha = 0.12f)),
+                                    colors = CardDefaults.cardColors(containerColor = fireAccent.copy(alpha = 0.12f).compositeOver(MaterialTheme.colorScheme.surface)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, Color(0xFFFF9100).copy(alpha = 0.35f))
+                                    border = BorderStroke(1.dp, fireAccent.copy(alpha = 0.35f))
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -773,7 +766,7 @@ fun LibraryScreen(
                                             Icon(
                                                 imageVector = Icons.Default.LocalFireDepartment,
                                                 contentDescription = null,
-                                                tint = Color(0xFFFF9100),
+                                                tint = fireAccent,
                                                 modifier = Modifier.size(24.dp)
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
@@ -782,7 +775,7 @@ fun LibraryScreen(
                                                     text = "Most Played Tracks",
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFFF9100)
+                                                    color = fireAccent
                                                 )
                                                 Text(
                                                     text = "${effectiveDisplaySongs.size} tracks ranked by play count",
@@ -795,20 +788,23 @@ fun LibraryScreen(
                                         if (effectiveDisplaySongs.isNotEmpty()) {
                                             Button(
                                                 onClick = { onSongClick(effectiveDisplaySongs.first()) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = fireAccent,
+                                                    contentColor = fireBtnFg
+                                                ),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                                 shape = RoundedCornerShape(8.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.PlayArrow,
                                                     contentDescription = null,
-                                                    tint = Color.Black,
+                                                    tint = fireBtnFg,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
                                                     text = "Play #1",
-                                                    color = Color.Black,
+                                                    color = fireBtnFg,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 12.sp
                                                 )
@@ -945,12 +941,12 @@ fun LibraryScreen(
                         tint = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Delete Song", fontWeight = FontWeight.Bold)
+                    Text("Delete from Device?", fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete \"${songToDelete?.title}\" from your library? It will be removed from your music lists.",
+                    text = "Are you sure you want to permanently delete \"${songToDelete?.title}\" from your device storage? This cannot be undone.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -958,10 +954,10 @@ fun LibraryScreen(
                 Button(
                     onClick = {
                         val target = songToDelete
+                        songToDelete = null
                         if (target != null) {
                             onDeleteSong(target.id)
                         }
-                        songToDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_delete_button")
@@ -987,6 +983,7 @@ private fun CategoryChip(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val selectedContentColor = if (activeColor.luminance() > 0.45f) Color(0xFF080B14) else Color.White
     FilterChip(
         selected = isSelected,
         onClick = onClick,
@@ -995,7 +992,7 @@ private fun CategoryChip(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isSelected) Color(0xFF080B14) else activeColor,
+                    tint = if (isSelected) selectedContentColor else activeColor,
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
@@ -1008,7 +1005,7 @@ private fun CategoryChip(
         },
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = activeColor,
-            selectedLabelColor = Color.Black,
+            selectedLabelColor = selectedContentColor,
             containerColor = MaterialTheme.colorScheme.surface,
             labelColor = MaterialTheme.colorScheme.onSurface
         ),
@@ -1113,17 +1110,34 @@ private fun SongItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Track Art Thumbnail or Equalizer animation
+            val artUri = song.albumArtUri
+            var artLoadFailed by remember(song.id, artUri) { mutableStateOf(false) }
+            var artLoadedSuccessfully by remember(song.id, artUri) { mutableStateOf(false) }
+            val hasDisplayableArt = artUri != null && !artLoadFailed
             Box(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
-                        if (isCurrentSong) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant
+                        if (!artLoadedSuccessfully) {
+                            Color.Transparent
+                        } else if (isCurrentSong) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                val artUri = song.albumArtUri
-                if (artUri != null) {
+                if (!artLoadedSuccessfully && !isPlaying) {
+                    ThemedMusicNoteIcon(
+                        size = 26.dp,
+                        tint = MaterialTheme.colorScheme.primary,
+                        contentDescription = "Track"
+                    )
+                }
+
+                if (hasDisplayableArt) {
                     val context = LocalContext.current
                     val imageLoader = remember(context) { AppImageLoader.get(context) }
                     val imageRequest = remember(artUri) {
@@ -1140,7 +1154,19 @@ private fun SongItemRow(
                         imageLoader = imageLoader,
                         contentDescription = song.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        onSuccess = { result ->
+                            val drawable = result.result.drawable
+                            if (drawable.intrinsicWidth > 4 && drawable.intrinsicHeight > 4) {
+                                artLoadedSuccessfully = true
+                            } else {
+                                artLoadFailed = true
+                            }
+                        },
+                        onError = {
+                            artLoadedSuccessfully = false
+                            artLoadFailed = true
+                        }
                     )
                 }
 
@@ -1148,18 +1174,18 @@ private fun SongItemRow(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.35f)),
+                            .background(
+                                if (artLoadedSuccessfully) Color.Black.copy(alpha = 0.42f)
+                                else Color.Transparent
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        EqualizerBars(isPlaying = true, barColor = Color.White, maxHeight = 18.dp)
+                        EqualizerBars(
+                            isPlaying = true,
+                            barColor = if (artLoadedSuccessfully) Color.White else MaterialTheme.colorScheme.primary,
+                            maxHeight = 18.dp
+                        )
                     }
-                } else if (song.albumArtUri == null) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = "Track",
-                        tint = if (isCurrentSong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
                 }
             }
 
@@ -1182,11 +1208,12 @@ private fun SongItemRow(
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (showPlayCount) {
+                        val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
                         Text(
                             text = "🔥 ${song.playCount} ${if (song.playCount == 1) "play" else "plays"}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFF9100)
+                            color = if (isLightTheme) Color(0xFFD97706) else Color(0xFFFF9100)
                         )
                         Text(
                             text = " • ",
@@ -1212,8 +1239,22 @@ private fun SongItemRow(
                 modifier = Modifier.padding(start = 8.dp)
             )
 
-            // Context Menu on Long-Press
+            // Three-Dots Option Menu Button (and Long-Press Context Menu)
             Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("song_more_options_${song.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Song options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
                 if (menuExpanded) {
                     DropdownMenu(
                         expanded = menuExpanded,
@@ -1260,7 +1301,7 @@ private fun SongItemRow(
                                 Icon(
                                     imageVector = Icons.Default.Edit,
                                     contentDescription = null,
-                                    tint = CyanNeon,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             },
@@ -1276,7 +1317,7 @@ private fun SongItemRow(
                                 Icon(
                                     imageVector = Icons.Default.Image,
                                     contentDescription = null,
-                                    tint = PurpleNeon,
+                                    tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             },
@@ -1432,20 +1473,20 @@ private fun SpeedScrollHandle(
                     .size(44.dp)
                     .shadow(6.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(Color(0xFF1E293B))
-                    .border(1.5.dp, CyanNeon, CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
             ) {
                 Text(
                     text = letterPreview,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 18.sp
                 )
             }
         }
 
-        // Circular Speed-Scroll Button (matching user's reference image)
+        // Circular Speed-Scroll Button adapted to current theme
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -1453,8 +1494,8 @@ private fun SpeedScrollHandle(
                 .size(buttonSizeDp)
                 .shadow(elevation = 4.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.45f))
                 .clip(CircleShape)
-                .background(Color(0xFFF6F7F9))
-                .border(BorderStroke(1.dp, Color(0xFFD1D5DB)), CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), CircleShape)
                 .testTag("speed_scroll_button")
         ) {
             // Visual elements: Up chevron, Dot, Down chevron
@@ -1466,7 +1507,7 @@ private fun SpeedScrollHandle(
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowUp,
                     contentDescription = "Scroll up",
-                    tint = Color(0xFF262626),
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.height(1.dp))
@@ -1474,13 +1515,13 @@ private fun SpeedScrollHandle(
                     modifier = Modifier
                         .size(3.5.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF262626))
+                        .background(MaterialTheme.colorScheme.primary)
                 )
                 Spacer(modifier = Modifier.height(1.dp))
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = "Scroll down",
-                    tint = Color(0xFF262626),
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1507,7 +1548,8 @@ private fun SpeedScrollHandle(
                     .align(Alignment.BottomCenter)
                     .clickable {
                         coroutineScope.launch {
-                            val target = (listState.firstVisibleItemIndex + 15).coerceAtMost(totalItems - 1)
+                            val maxIdx = (totalItems - 1).coerceAtLeast(0)
+                            val target = (listState.firstVisibleItemIndex + 15).coerceAtMost(maxIdx)
                             listState.animateScrollToItem(target)
                         }
                     }

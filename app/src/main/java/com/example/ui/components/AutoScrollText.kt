@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,19 +43,27 @@ fun AutoScrollText(
     fontWeight: FontWeight? = null,
     textAlign: TextAlign = TextAlign.Start,
     scrollSpeedPxPerSec: Float = 38f,
-    initialDelayMs: Long = 3000L
+    initialDelayMs: Long = 3000L,
+    enabled: Boolean = true
 ) {
     val density = LocalDensity.current
+    val textSettings = LocalAppTextEditSettings.current
     val textMeasurer = rememberTextMeasurer()
     val scrollState = rememberScrollState()
 
     var containerWidthPx by remember { mutableIntStateOf(0) }
 
+    val measuredText = if (textSettings.isEnabled && textSettings.isAllCaps) text.uppercase() else text
+    val resolvedStyle = remember(style, fontWeight, textSettings, density) {
+        val baseWithWeight = style.copy(fontWeight = fontWeight ?: style.fontWeight)
+        resolveAppMergedTextStyle(baseWithWeight, textSettings, density)
+    }
+
     // Measure intrinsic text width in pixels
-    val textLayoutResult = remember(text, style, density) {
+    val textLayoutResult = remember(measuredText, resolvedStyle, density) {
         textMeasurer.measure(
-            text = text,
-            style = style.copy(fontWeight = fontWeight ?: style.fontWeight)
+            text = measuredText,
+            style = resolvedStyle
         )
     }
     val textWidthPx = textLayoutResult.size.width
@@ -64,9 +71,11 @@ fun AutoScrollText(
     val isOverflowing = containerWidthPx > 0 && textWidthPx > containerWidthPx
     val maxScrollOffset = if (isOverflowing) (textWidthPx - containerWidthPx) else 0
 
-    // Auto-scroll loop: Start -> End -> Wait 3s -> Return to Start -> Wait 3s -> Repeat
-    LaunchedEffect(text, isOverflowing, maxScrollOffset, initialDelayMs) {
-        if (!isOverflowing || maxScrollOffset <= 0) {
+    val lifecycleActive = rememberIsLifecycleActive()
+
+    // Auto-scroll loop: Start -> End -> Wait 3s -> Return to Start -> Wait 3s -> Repeat (suspended when disabled or in background)
+    LaunchedEffect(text, isOverflowing, maxScrollOffset, initialDelayMs, lifecycleActive, enabled) {
+        if (!enabled || !isOverflowing || maxScrollOffset <= 0 || !lifecycleActive) {
             scrollState.scrollTo(0)
             return@LaunchedEffect
         }
@@ -81,18 +90,28 @@ fun AutoScrollText(
 
             if (!isActive) break
 
-            // 2. Smoothly scroll to the end
+            // 2. Smoothly scroll to the end capped at 60 FPS
             val durationMs = ((maxScrollOffset / scrollSpeedPxPerSec) * 1000).toInt().coerceAtLeast(1000)
-            val startTime = System.currentTimeMillis()
-
-            while (isActive) {
-                val elapsed = System.currentTimeMillis() - startTime
-                val fraction = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val targetScroll = (fraction * maxScrollOffset).toInt()
-                scrollState.scrollTo(targetScroll)
-
-                if (fraction >= 1f) break
-                delay(16L) // ~60 fps
+            var startNanos = 0L
+            var lastEmitNanos = 0L
+            var doneForward = false
+            while (isActive && !doneForward) {
+                androidx.compose.runtime.withFrameNanos { frameNanos ->
+                    if (startNanos == 0L) {
+                        startNanos = frameNanos
+                        lastEmitNanos = frameNanos
+                        return@withFrameNanos
+                    }
+                    if (frameNanos - lastEmitNanos < AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) return@withFrameNanos
+                    lastEmitNanos = frameNanos
+                    val elapsedMs = (frameNanos - startNanos) / 1_000_000f
+                    val fraction = (elapsedMs / durationMs.toFloat()).coerceIn(0f, 1f)
+                    val targetScroll = (fraction * maxScrollOffset).toInt()
+                    if (scrollState.value != targetScroll) {
+                        scrollState.dispatchRawDelta((targetScroll - scrollState.value).toFloat())
+                    }
+                    if (fraction >= 1f) doneForward = true
+                }
             }
 
             if (!isActive) break
@@ -102,22 +121,30 @@ fun AutoScrollText(
 
             if (!isActive) break
 
-            // 4. Smoothly or instantly return to the first text
-            // Smoothly return in 500ms
-            val returnDurationMs = 500
-            val returnStartTime = System.currentTimeMillis()
-            while (isActive) {
-                val elapsed = System.currentTimeMillis() - returnStartTime
-                val fraction = (elapsed.toFloat() / returnDurationMs.toFloat()).coerceIn(0f, 1f)
-                val targetScroll = ((1f - fraction) * maxScrollOffset).toInt()
-                scrollState.scrollTo(targetScroll)
-
-                if (fraction >= 1f) break
-                delay(16L)
+            // 4. Smoothly return to start in 500ms capped at 60 FPS
+            val returnDurationMs = 500f
+            var returnStartNanos = 0L
+            var returnLastEmit = 0L
+            var doneReturn = false
+            while (isActive && !doneReturn) {
+                androidx.compose.runtime.withFrameNanos { frameNanos ->
+                    if (returnStartNanos == 0L) {
+                        returnStartNanos = frameNanos
+                        returnLastEmit = frameNanos
+                        return@withFrameNanos
+                    }
+                    if (frameNanos - returnLastEmit < AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) return@withFrameNanos
+                    returnLastEmit = frameNanos
+                    val elapsedMs = (frameNanos - returnStartNanos) / 1_000_000f
+                    val fraction = (elapsedMs / returnDurationMs).coerceIn(0f, 1f)
+                    val targetScroll = ((1f - fraction) * maxScrollOffset).toInt()
+                    if (scrollState.value != targetScroll) {
+                        scrollState.dispatchRawDelta((targetScroll - scrollState.value).toFloat())
+                    }
+                    if (fraction >= 1f) doneReturn = true
+                }
             }
             scrollState.scrollTo(0)
-
-            // Will repeat and wait 3 seconds again at start!
         }
     }
 

@@ -63,49 +63,36 @@ fun NaasirMusicLogo(
     val coroutineScope = rememberCoroutineScope()
     val clickZoom = remember { Animatable(1.0f) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "NaasirLogoPulse")
+    val lifecycleActive = rememberIsLifecycleActive()
+    val isPulseActive = animatedWavePulse && lifecycleActive
 
-    val pulseScale by if (animatedWavePulse) {
-        infiniteTransition.animateFloat(
-            initialValue = 0.98f,
-            targetValue = 1.03f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pulseScale"
-        )
-    } else {
-        androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
-    }
+    val pulseScale by rememberCappedOscillation(
+        isActive = isPulseActive,
+        minValue = 0.98f,
+        maxValue = 1.03f,
+        halfCycleMs = 1600,
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS,
+        pausedValue = 1.0f
+    )
 
-    val waveAlpha1 by if (animatedWavePulse) {
-        infiniteTransition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "waveAlpha1"
-        )
-    } else {
-        androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
-    }
+    val waveAlpha1 by rememberCappedOscillation(
+        isActive = isPulseActive,
+        minValue = 0.4f,
+        maxValue = 1.0f,
+        halfCycleMs = 1200,
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS,
+        pausedValue = 1.0f
+    )
 
-    val waveAlpha2 by if (animatedWavePulse) {
-        infiniteTransition.animateFloat(
-            initialValue = 0.2f,
-            targetValue = 0.95f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1500, delayMillis = 250, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "waveAlpha2"
-        )
-    } else {
-        androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0.85f) }
-    }
+    val waveAlpha2 by rememberCappedOscillation(
+        isActive = isPulseActive,
+        minValue = 0.2f,
+        maxValue = 0.95f,
+        halfCycleMs = 1500,
+        targetFps = AnimationFramePacer.TARGET_MAX_FPS,
+        pausedValue = 0.85f,
+        initialPhaseRad = 0.5f
+    )
 
     val clickModifier = if (onClick != null) {
         Modifier.clickable(

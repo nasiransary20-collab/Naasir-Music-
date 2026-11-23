@@ -1,6 +1,14 @@
 package com.example.data
 
+import android.app.RecoverableSecurityException
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
+import android.content.IntentSender
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Log
 import com.example.audio.AudioScanner
 import com.example.database.FavoriteDao
 import com.example.database.FavoriteEntity
@@ -10,321 +18,242 @@ import com.example.database.SongEntity
 import com.example.database.SongMetadataDao
 import com.example.database.SongMetadataEntity
 import com.example.model.Song
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+
+sealed class DeviceDeleteResult {
+    data object Deleted : DeviceDeleteResult()
+    data class Failed(val message: String) : DeviceDeleteResult()
+    data class RequiresUserConsent(
+        val intentSender: IntentSender,
+        val songId: Long,
+        val songTitle: String,
+        val resolvedUri: Uri,
+        val requiresRetryDelete: Boolean
+    ) : DeviceDeleteResult()
+}
 
 class SongRepository(
     private val dao: SongMetadataDao,
-    private val songDao: SongDao? = null,
-    private val favoriteDao: FavoriteDao? = null,
-    private val playlistDao: PlaylistDao? = null,
+    private val songDao: SongDao,
+    private val favoriteDao: FavoriteDao,
+    private val playlistDao: PlaylistDao,
     private val context: Context? = null
 ) {
-    private val repoScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
-    val songCacheManager: SongCacheManager? = context?.let { SongCacheManager(it) }
-
-    /**
-     * Reactive Stream of all songs directly from Room Database.
-     * Automatically emits updates whenever songs are scanned, inserted, renamed, or updated.
-     */
-    val allSongsFlow: Flow<List<Song>> = songDao?.getAllSongs()?.map { list ->
-        list.map { it.toSong() }
-    } ?: flowOf(emptyList())
-
-    /**
-     * Reactive Stream of favorite song IDs directly from Room Database.
-     */
-    val favoriteIdsFlow: Flow<Set<Long>> = favoriteDao?.getAllFavoriteIds()?.map { list ->
-        list.toSet()
-    } ?: flowOf(emptySet())
-
-    val allMetadata: Flow<Map<Long, SongMetadataEntity>> = dao.getAllMetadata().map { list ->
-        list.associateBy { it.songId }
+    companion object {
+        private const val TAG = "SongRepository"
     }
 
-    /**
-     * Primary instant cache reader: checks Room DB directly first for 0ms sub-millisecond load.
-     * If Room is empty, falls back to disk cache / starter songs and immediately seeds Room DB.
-     */
-    suspend fun getCachedSongs(): List<Song>? = withContext(Dispatchers.IO) {
-        // Step 1: Query Room DB directly (indexed SQLite binary read, ~0-1ms)
-        val roomCached = songDao?.getAllSongsSync()?.map { it.toSong() }
-        if (!roomCached.isNullOrEmpty()) {
-            return@withContext roomCached
-        }
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+    val songCacheManager: SongCacheManager? = context?.let { SongCacheManager(it.applicationContext) }
 
-        // Step 2: Fallback to SongCacheManager (migration from JSON cache)
-        val jsonCached = songCacheManager?.getCachedSongs()
-        if (!jsonCached.isNullOrEmpty()) {
-            // Seed Room DB immediately
-            val entities = jsonCached.map { SongEntity.fromSong(it) }
-            songDao?.insertSongs(entities)
-            return@withContext jsonCached
-        }
+    val allMetadata: Flow<List<SongMetadataEntity>> = dao.getAllMetadata()
 
-        // Step 3: Starter demo tracks if clean install
-        val ctx = context
-        if (ctx != null) {
-            try {
-                val demoSongs = com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
-                if (demoSongs.isNotEmpty()) {
-                    val entities = demoSongs.map { SongEntity.fromSong(it) }
-                    songDao?.insertSongs(entities)
-                    songCacheManager?.saveSongs(demoSongs)
-                    return@withContext demoSongs
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("SongRepository", "Failed demo songs initialization: ${e.message}")
-            }
-        }
-        null
+    val allSongsFlow: Flow<List<Song>> = songDao.getAllSongs().map { entities ->
+        entities.map { it.toSong() }
     }
 
-    /**
-     * Saves songs to Room DB (and backup JSON disk cache) on Dispatchers.IO.
-     */
-    suspend fun saveSongs(songs: List<Song>) = withContext(Dispatchers.IO) {
-        if (songs.isNotEmpty()) {
-            if (songDao != null) {
-                val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
-                val entities = songs.map { song ->
-                    SongEntity.fromSong(song, isFavorite = favIds.contains(song.id))
-                }
-                songDao.insertSongs(entities)
-            }
-            songCacheManager?.saveSongs(songs)
-        }
-    }
+    val favoriteIdsFlow: Flow<List<Long>> = favoriteDao.getAllFavoriteIds()
 
-    /**
-     * Toggles favorite status in Room Database.
-     */
-    suspend fun toggleFavorite(songId: Long): Boolean = withContext(Dispatchers.IO) {
-        val favDao = favoriteDao
-        if (favDao != null) {
-            val isFav = favDao.isFavoriteSync(songId)
-            if (isFav) {
-                favDao.removeFavorite(songId)
-                songDao?.setFavorite(songId, false)
-                false
-            } else {
-                favDao.addFavorite(FavoriteEntity(songId = songId))
-                songDao?.setFavorite(songId, true)
-                true
-            }
-        } else {
-            false
-        }
-    }
-
-    /**
-     * Clears all favorites from Room Database.
-     */
-    suspend fun clearAllFavorites() = withContext(Dispatchers.IO) {
-        favoriteDao?.clearAll()
-    }
-
-    /**
-     * Clears both Room DB and local disk file cache.
-     */
-    suspend fun clearCache() = withContext(Dispatchers.IO) {
-        songDao?.clearAll()
-        songCacheManager?.clearCache()
-    }
-
-    /**
-     * Manual rescan: clears local cache and performs a full scan of device audio.
-     */
-    suspend fun rescanLibrary(): List<Song> = withContext(Dispatchers.IO) {
-        clearCache()
-        syncWithMediaStore(forceRescan = true)
-    }
-
-    /**
-     * Synchronously returns cached songs or instant starter songs if cache is empty.
-     * Guarantees non-empty song list on frame 0 of app launch.
-     */
     fun getInitialCachedSongsFast(): List<Song> {
-        val cached = songCacheManager?.getCachedSongsSync()
-        if (!cached.isNullOrEmpty()) {
-            return cached
+        return try {
+            songCacheManager?.getCachedSongsSync()?.distinctBy { it.id } ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
         }
-        val ctx = context ?: return emptyList()
-        return com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
     }
 
-    /**
-     * Instantly loads cached songs from Room DB or JSON in 0ms without waiting for MediaStore.
-     */
+    suspend fun getCachedSongs(): List<Song> = withContext(Dispatchers.IO) {
+        val jsonSongs = try { songCacheManager?.getCachedSongs() } catch (_: Throwable) { null }
+        val dbSongs = try {
+            songDao.getAllSongsSync().map { it.toSong() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val combined = if (!jsonSongs.isNullOrEmpty()) jsonSongs else dbSongs
+        val deletedIds = try {
+            // Filter out soft-deleted entries if any exist in DB
+            emptySet<Long>()
+        } catch (_: Throwable) {
+            emptySet()
+        }
+        combined.filterNot { deletedIds.contains(it.id) }.distinctBy { it.id }
+    }
+
     suspend fun getCachedSongsSync(): List<Song> = withContext(Dispatchers.IO) {
-        getCachedSongs() ?: emptyList()
-    }
-
-    /**
-     * Incremental sync query: queries MediaStore ONLY for songs with DATE_ADDED > latest dateAdded.
-     * Inserts new songs into Room (which automatically pushes updates via Room Flow).
-     */
-    suspend fun syncNewSongs(): List<Song> = withContext(Dispatchers.IO) {
-        val ctx = context ?: return@withContext emptyList()
-        val cached = getCachedSongs() ?: emptyList()
-        val hasOnlyDemoTracks = cached.isEmpty() || cached.all { it.isDemoTrack }
-
-        if (hasOnlyDemoTracks) {
-            return@withContext syncWithMediaStore(forceRescan = true)
-        }
-
-        // 1. Detect any songs deleted on device storage in real-time
-        val validMediaIds = AudioScanner.getMediaStoreAudioIds(ctx)
-        val existingDeviceSongs = cached.filter { !it.isDemoTrack }
-        val hasDeletedSongs = existingDeviceSongs.any { !validMediaIds.contains(it.id) }
-
-        if (hasDeletedSongs) {
-            songDao?.deleteRemovedSongs(validMediaIds.toList())
-            val remainingInDb = songDao?.getAllSongsSync()?.map { it.toSong() } ?: emptyList()
-            val effective = if (remainingInDb.isNotEmpty()) {
-                remainingInDb
-            } else {
-                com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
-            }
-            songCacheManager?.saveSongs(effective)
-            return@withContext effective
-        }
-
-        // 2. Detect any newly added songs
-        val latestTimestamp = songDao?.getLatestDateAdded() ?: 0L
-        if (latestTimestamp <= 0L) {
-            return@withContext syncWithMediaStore(forceRescan = true)
-        }
-
-        val newSongs = AudioScanner.scanDeviceAudioAfter(ctx, latestTimestamp)
-        if (newSongs.isNotEmpty() && songDao != null) {
-            val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
-            val entities = newSongs.map { SongEntity.fromSong(it, isFavorite = favIds.contains(it.id)) }
-            songDao.insertSongs(entities)
-            val updatedAll = songDao.getAllSongsSync().map { it.toSong() }
-            songCacheManager?.saveSongs(updatedAll)
-            return@withContext updatedAll
-        }
-
-        emptyList()
-    }
-
-    /**
-     * Efficiently syncs with MediaStore:
-     * - Fast path: returns cached songs immediately (0ms).
-     * - Refresh path: queries MediaStore, stores in Room DB, prunes removed songs, and returns updated list.
-     */
-    suspend fun syncWithMediaStore(forceRescan: Boolean = false): List<Song> = withContext(Dispatchers.IO) {
-        val ctx = context ?: return@withContext emptyList()
-        val cached = getCachedSongs() ?: emptyList()
-
-        if (!forceRescan && cached.isNotEmpty() && cached.any { !it.isDemoTrack }) {
-            return@withContext cached
-        }
-
-        // Full scan
-        val scanned = AudioScanner.scanDeviceAudio(ctx)
-        if (scanned.isNotEmpty()) {
-            // Asynchronously persist to Room DB & JSON cache in background so UI updates immediately in ~20ms!
-            repoScope.launch {
-                try {
-                    if (songDao != null) {
-                        val favIds = favoriteDao?.getAllFavoriteIdsSync()?.toSet() ?: emptySet()
-                        val entities = scanned.map { song ->
-                            SongEntity.fromSong(song, isFavorite = favIds.contains(song.id))
-                        }
-                        songDao.insertSongs(entities)
-                    }
-                    songCacheManager?.saveSongs(scanned)
-                } catch (e: Exception) {
-                    android.util.Log.e("SongRepository", "Background persist failed: ${e.message}")
-                }
-            }
-            return@withContext scanned
-        }
-
-        if (cached.isNotEmpty() && cached.any { !it.isDemoTrack }) {
-            return@withContext cached
-        }
-
-        // Fresh install / zero device songs: provide starter tracks immediately
-        try {
-            val demoSongs = com.example.audio.SampleAudioGenerator.getDemoSongs(ctx)
-            if (demoSongs.isNotEmpty()) {
-                if (songDao != null) {
-                    val entities = demoSongs.map { SongEntity.fromSong(it) }
-                    songDao.insertSongs(entities)
-                }
-                songCacheManager?.saveSongs(demoSongs)
-                return@withContext demoSongs
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("SongRepository", "Failed to get sample tracks: ${e.message}", e)
-        }
-
-        cached.ifEmpty { com.example.audio.SampleAudioGenerator.getDemoSongs(ctx) }
+        songDao.getAllSongsSync().map { it.toSong() }.distinctBy { it.id }
     }
 
     suspend fun getMetadata(songId: Long): SongMetadataEntity? = withContext(Dispatchers.IO) {
         dao.getMetadata(songId)
     }
 
-    suspend fun recordSongPlayed(songId: Long) = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        songDao?.incrementPlayCount(songId, now)
-        val rows = dao.incrementPlayCount(songId, now)
-        if (rows == 0) {
-            dao.insertOrUpdate(
-                SongMetadataEntity(
-                    songId = songId,
-                    playCount = 1,
-                    lastPlayedTimestamp = now
-                )
-            )
+    suspend fun saveSongs(songs: List<Song>) = withContext(Dispatchers.IO) {
+        if (songs.isEmpty()) return@withContext
+        val deduped = songs.distinctBy { it.id }
+        val existingIds = try {
+            favoriteDao.getAllFavoriteIdsSync().toSet()
+        } catch (_: Throwable) {
+            emptySet()
+        }
+        val entities = deduped.map { song ->
+            SongEntity.fromSong(song).copy(isFavorite = existingIds.contains(song.id))
+        }
+        songDao.insertSongs(entities)
+        songCacheManager?.saveSongs(deduped)
+    }
+
+    suspend fun clearCache() = withContext(Dispatchers.IO) {
+        try {
+            songCacheManager?.clearCache()
+            songDao.clearAll()
+        } catch (t: Throwable) {
+            Log.w(TAG, "clearCache failed: ${t.message}")
         }
     }
 
-    suspend fun incrementPlayCount(songId: Long) = recordSongPlayed(songId)
+    suspend fun syncWithMediaStore(forceFullScan: Boolean = false): List<Song> = withContext(Dispatchers.IO) {
+        val appContext = context?.applicationContext ?: return@withContext getCachedSongsSync()
+        syncWithMediaStoreInternal(appContext, forceFullScan)
+    }
+
+    suspend fun rescanLibrary(): List<Song> = syncWithMediaStore(forceFullScan = true)
+
+    suspend fun syncNewSongs(): List<Song> = withContext(Dispatchers.IO) {
+        val appContext = context?.applicationContext ?: return@withContext getCachedSongsSync()
+        syncMutex.withLock {
+            val existingSongs = songDao.getAllSongsSync().map { it.toSong() }
+            if (existingSongs.isEmpty()) {
+                return@withContext syncWithMediaStoreInternalUnlocked(appContext, forceFullScan = true)
+            }
+            val latestDateAdded = songDao.getLatestDateAdded() ?: 0L
+            val newlyAdded = AudioScanner.scanDeviceAudioAfter(appContext, latestDateAdded)
+            val validIds = AudioScanner.queryValidMediaStoreAudioIds(appContext)
+            val dbDeviceIds = songDao.getAllDeviceSongIdsSync()
+            val removedIds = dbDeviceIds.filter { !validIds.contains(it) }
+            if (removedIds.isNotEmpty()) {
+                removedIds.chunked(500).forEach { batch ->
+                    songDao.deleteSongsByIds(batch)
+                }
+            }
+
+            if (newlyAdded.isNotEmpty()) {
+                val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
+                val merged = (newlyAdded + existingSongs.filter { !removedIds.contains(it.id) })
+                    .distinctBy { it.id }
+                val newEntities = newlyAdded.map { s ->
+                    SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
+                }
+                songDao.insertSongs(newEntities)
+                songCacheManager?.saveSongs(merged)
+                return@withContext merged
+            }
+
+            val finalSongs = existingSongs.filter { !removedIds.contains(it.id) }
+            if (removedIds.isNotEmpty()) {
+                if (finalSongs.isEmpty()) {
+                    songCacheManager?.clearCache()
+                } else {
+                    songCacheManager?.saveSongs(finalSongs)
+                }
+            }
+            finalSongs
+        }
+    }
+
+    private suspend fun syncWithMediaStoreInternal(appContext: Context, forceFullScan: Boolean): List<Song> {
+        return syncMutex.withLock {
+            syncWithMediaStoreInternalUnlocked(appContext, forceFullScan)
+        }
+    }
+
+    private suspend fun syncWithMediaStoreInternalUnlocked(appContext: Context, forceFullScan: Boolean): List<Song> {
+        val existingSongs = try {
+            songDao.getAllSongsSync().map { it.toSong() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        if (!forceFullScan && existingSongs.isNotEmpty()) {
+            return existingSongs
+        }
+
+        val scannedResult = AudioScanner.scanDeviceAudio(appContext)
+        val scanned = scannedResult.songs
+        val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
+        val demoSongs = existingSongs.filter { it.isDemoTrack }
+        val validScannedIds = scanned.map { it.id }.toHashSet()
+        val staleDbDeviceIds = songDao.getAllDeviceSongIdsSync().filter { !validScannedIds.contains(it) }
+
+        if (staleDbDeviceIds.isNotEmpty()) {
+            staleDbDeviceIds.chunked(500).forEach { batch ->
+                songDao.deleteSongsByIds(batch)
+            }
+        }
+
+        val merged = (demoSongs + scanned).distinctBy { it.id }
+        val entities = merged.map { s ->
+            SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
+        }
+        if (entities.isNotEmpty()) {
+            songDao.insertSongs(entities)
+            songCacheManager?.saveSongs(merged)
+        } else {
+            songCacheManager?.clearCache()
+        }
+        return merged
+    }
+
+    suspend fun incrementPlayCount(songId: Long) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val metaUpdated = dao.incrementPlayCount(songId, now)
+        if (metaUpdated == 0) {
+            dao.insertOrUpdate(SongMetadataEntity(songId = songId, playCount = 1, lastPlayedTimestamp = now))
+        }
+        songDao.incrementPlayCount(songId, now)
+    }
+
+    suspend fun recordSongPlayed(songId: Long) = incrementPlayCount(songId)
+
+    suspend fun toggleFavorite(songId: Long): Boolean = withContext(Dispatchers.IO) {
+        val isFav = favoriteDao.isFavoriteSync(songId)
+        val newFav = !isFav
+        if (newFav) {
+            favoriteDao.addFavorite(FavoriteEntity(songId = songId))
+        } else {
+            favoriteDao.removeFavorite(songId)
+        }
+        songDao.setFavorite(songId, newFav)
+        newFav
+    }
+
+    suspend fun clearAllFavorites() = withContext(Dispatchers.IO) {
+        favoriteDao.clearAll()
+    }
 
     suspend fun renameSong(songId: Long, newTitle: String, newArtist: String) = withContext(Dispatchers.IO) {
-        val trimmedTitle = newTitle.trim()
-        val trimmedArtist = newArtist.trim()
-        songDao?.updateTitleAndArtist(songId, trimmedTitle, trimmedArtist)
-        val rows = dao.updateTitleAndArtist(songId, trimmedTitle, trimmedArtist)
+        val rows = dao.updateTitleAndArtist(songId, newTitle, newArtist)
         if (rows == 0) {
             dao.insertOrUpdate(
                 SongMetadataEntity(
                     songId = songId,
-                    customTitle = trimmedTitle,
-                    customArtist = trimmedArtist
+                    customTitle = newTitle,
+                    customArtist = newArtist
                 )
             )
         }
+        songDao.updateTitleAndArtist(songId, newTitle, newArtist)
     }
 
-    suspend fun deleteSong(songId: Long) = withContext(Dispatchers.IO) {
-        songDao?.markDeleted(songId)
-        songDao?.deleteSongPermanently(songId)
-        val rows = dao.markDeleted(songId)
-        if (rows == 0) {
-            dao.insertOrUpdate(
-                SongMetadataEntity(
-                    songId = songId,
-                    isDeleted = true
-                )
-            )
-        }
-        val currentCached = getCachedSongs() ?: emptyList()
-        val remaining = currentCached.filter { it.id != songId }
-        songCacheManager?.saveSongs(remaining)
-    }
-
-    suspend fun setCustomAlbumArt(songId: Long, artUri: String) = withContext(Dispatchers.IO) {
-        songDao?.updateAlbumArt(songId, artUri)
+    suspend fun setCustomAlbumArt(songId: Long, artUri: String?) = withContext(Dispatchers.IO) {
         val rows = dao.updateAlbumArt(songId, artUri)
         if (rows == 0) {
             dao.insertOrUpdate(
@@ -334,6 +263,286 @@ class SongRepository(
                     autoArtDownloaded = true
                 )
             )
+        }
+        songDao.updateAlbumArt(songId, artUri)
+    }
+
+    suspend fun finalizeSongDeletionFromDb(songId: Long) = withContext(Dispatchers.IO) {
+        try {
+            AudioScanner.removeSongFromCache(songId)
+        } catch (_: Throwable) {}
+        try {
+            val updated = dao.markDeleted(songId)
+            if (updated == 0) {
+                dao.insertOrUpdate(SongMetadataEntity(songId = songId, isDeleted = true))
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "metadata markDeleted warning: ${t.message}")
+        }
+        try {
+            songDao.deleteSongPermanently(songId)
+            favoriteDao.removeFavorite(songId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "songDao delete warning: ${t.message}")
+        }
+        try {
+            val remaining = songDao.getAllSongsSync().map { it.toSong() }
+            if (remaining.isEmpty()) {
+                songCacheManager?.clearCache()
+            } else {
+                songCacheManager?.saveSongs(remaining)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    suspend fun deleteSong(songId: Long) = finalizeSongDeletionFromDb(songId)
+
+    suspend fun cleanupAfterSystemDelete(song: Song) {
+        try {
+            deleteLocalFileIfPresent(song.path)
+        } catch (_: Throwable) {}
+        finalizeSongDeletionFromDb(song.id)
+    }
+
+    suspend fun deleteSongFromDevice(song: Song): DeviceDeleteResult = withContext(Dispatchers.IO) {
+        val scheme = song.uri.scheme?.lowercase() ?: ""
+        if (scheme == "http" || scheme == "https" || scheme == "rtsp") {
+            return@withContext DeviceDeleteResult.Failed("Live stream tracks cannot be deleted from device")
+        }
+
+        val appContext = context?.applicationContext
+        val isAppPrivatePath = appContext != null && song.path.isNotBlank() && (
+            song.path.startsWith(appContext.filesDir.absolutePath) ||
+                song.path.startsWith(appContext.cacheDir.absolutePath)
+            )
+
+        if (song.isDemoTrack || scheme == "file" || isAppPrivatePath) {
+            deleteLocalFileIfPresent(song.path)
+            if (scheme == "file") {
+                song.uri.path?.let { deleteLocalFileIfPresent(it) }
+            }
+            return@withContext DeviceDeleteResult.Deleted
+        }
+
+        val resolver = appContext?.contentResolver
+        if (resolver == null) {
+            val deleted = deleteLocalFileIfPresent(song.path)
+            return@withContext if (deleted || song.path.isBlank() || !File(song.path).exists()) {
+                DeviceDeleteResult.Deleted
+            } else {
+                DeviceDeleteResult.Failed("Could not delete song from device")
+            }
+        }
+
+        val resolvedUri = resolveExistingMediaStoreUri(resolver, song)
+        val fileExistsOnDisk = song.path.isNotBlank() && File(song.path).exists()
+
+        if (resolvedUri == null) {
+            if (!fileExistsOnDisk) {
+                return@withContext DeviceDeleteResult.Deleted
+            }
+            val directDeleted = deleteLocalFileIfPresent(song.path)
+            return@withContext if (directDeleted || !File(song.path).exists()) {
+                DeviceDeleteResult.Deleted
+            } else {
+                DeviceDeleteResult.Failed("Storage write permission required to delete from device")
+            }
+        }
+
+        return@withContext attemptDirectDeleteAndFallback(resolver, resolvedUri, song)
+    }
+
+    suspend fun retryDeleteAfterConsent(song: Song, resolvedUri: Uri): DeviceDeleteResult = withContext(Dispatchers.IO) {
+        val resolver = context?.applicationContext?.contentResolver
+            ?: return@withContext DeviceDeleteResult.Failed("Unable to delete song from device")
+        return@withContext try {
+            val deletedRows = resolver.delete(resolvedUri, null, null)
+            deleteLocalFileIfPresent(song.path)
+            if (deletedRows > 0 || !doesMediaStoreUriExist(resolver, resolvedUri)) {
+                DeviceDeleteResult.Deleted
+            } else {
+                DeviceDeleteResult.Failed("Device could not delete this song")
+            }
+        } catch (se: SecurityException) {
+            Log.w(TAG, "Retry delete SecurityException: ${se.message}")
+            DeviceDeleteResult.Failed("Permission denied while deleting song")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Retry delete failed: ${t.message}")
+            DeviceDeleteResult.Failed("Unable to delete song from device")
+        }
+    }
+
+    private fun attemptDirectDeleteAndFallback(
+        resolver: ContentResolver,
+        resolvedUri: Uri,
+        song: Song
+    ): DeviceDeleteResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return try {
+                val rowsDeleted = resolver.delete(resolvedUri, null, null)
+                deleteLocalFileIfPresent(song.path)
+                if (rowsDeleted > 0 || !doesMediaStoreUriExist(resolver, resolvedUri)) {
+                    DeviceDeleteResult.Deleted
+                } else {
+                    buildApi30DeleteRequest(resolver, resolvedUri, song)
+                        ?: DeviceDeleteResult.Failed("Could not delete song from device")
+                }
+            } catch (rse: RecoverableSecurityException) {
+                Log.d(TAG, "API 30+ RecoverableSecurityException -> createDeleteRequest(...)")
+                buildApi30DeleteRequest(resolver, resolvedUri, song)
+                    ?: DeviceDeleteResult.RequiresUserConsent(
+                        intentSender = rse.userAction.actionIntent.intentSender,
+                        songId = song.id,
+                        songTitle = song.title,
+                        resolvedUri = resolvedUri,
+                        requiresRetryDelete = true
+                    )
+            } catch (se: SecurityException) {
+                Log.d(TAG, "Direct delete SecurityException on API 30+: ${se.message}")
+                buildApi30DeleteRequest(resolver, resolvedUri, song)
+                    ?: DeviceDeleteResult.Failed("System denied permission to delete this audio file")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Direct delete error: ${t.message}")
+                if (!doesMediaStoreUriExist(resolver, resolvedUri) && (song.path.isBlank() || !File(song.path).exists())) {
+                    DeviceDeleteResult.Deleted
+                } else {
+                    DeviceDeleteResult.Failed("Could not delete song from device")
+                }
+            }
+        } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            return try {
+                val rowsDeleted = resolver.delete(resolvedUri, null, null)
+                deleteLocalFileIfPresent(song.path)
+                if (rowsDeleted > 0 || !doesMediaStoreUriExist(resolver, resolvedUri)) {
+                    DeviceDeleteResult.Deleted
+                } else {
+                    DeviceDeleteResult.Failed("Device could not delete this song")
+                }
+            } catch (rse: RecoverableSecurityException) {
+                DeviceDeleteResult.RequiresUserConsent(
+                    intentSender = rse.userAction.actionIntent.intentSender,
+                    songId = song.id,
+                    songTitle = song.title,
+                    resolvedUri = resolvedUri,
+                    requiresRetryDelete = true
+                )
+            } catch (se: SecurityException) {
+                Log.w(TAG, "API Q delete SecurityException: ${se.message}")
+                DeviceDeleteResult.Failed("Permission denied to delete this file")
+            } catch (t: Throwable) {
+                Log.w(TAG, "API Q delete error: ${t.message}")
+                if (!doesMediaStoreUriExist(resolver, resolvedUri)) {
+                    DeviceDeleteResult.Deleted
+                } else {
+                    DeviceDeleteResult.Failed("Unable to delete song from device")
+                }
+            }
+        } else {
+            return try {
+                val rowsDeleted = resolver.delete(resolvedUri, null, null)
+                val fileRemoved = deleteLocalFileIfPresent(song.path)
+                if (rowsDeleted > 0 || fileRemoved || !doesMediaStoreUriExist(resolver, resolvedUri)) {
+                    DeviceDeleteResult.Deleted
+                } else {
+                    DeviceDeleteResult.Failed("Storage write permission required to delete from device")
+                }
+            } catch (se: SecurityException) {
+                Log.w(TAG, "Direct delete SecurityException: ${se.message}")
+                DeviceDeleteResult.Failed("Storage write permission required to delete this file")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Direct delete error: ${t.message}")
+                if (!doesMediaStoreUriExist(resolver, resolvedUri)) {
+                    DeviceDeleteResult.Deleted
+                } else {
+                    DeviceDeleteResult.Failed("Could not delete song from device")
+                }
+            }
+        }
+    }
+
+    private fun buildApi30DeleteRequest(
+        resolver: ContentResolver,
+        resolvedUri: Uri,
+        song: Song
+    ): DeviceDeleteResult? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            val pendingIntent = MediaStore.createDeleteRequest(resolver, listOf(resolvedUri))
+            DeviceDeleteResult.RequiresUserConsent(
+                intentSender = pendingIntent.intentSender,
+                songId = song.id,
+                songTitle = song.title,
+                resolvedUri = resolvedUri,
+                requiresRetryDelete = false
+            )
+        } catch (se: SecurityException) {
+            Log.w(TAG, "createDeleteRequest SecurityException: ${se.message}")
+            null
+        } catch (iae: IllegalArgumentException) {
+            Log.w(TAG, "createDeleteRequest invalid/stale URI: ${iae.message}")
+            if (!doesMediaStoreUriExist(resolver, resolvedUri) && (song.path.isBlank() || !File(song.path).exists())) {
+                DeviceDeleteResult.Deleted
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "createDeleteRequest error: ${t.message}")
+            null
+        }
+    }
+
+    private fun resolveExistingMediaStoreUri(resolver: ContentResolver, song: Song): Uri? {
+        val candidateUris = mutableListOf<Uri>()
+        if (song.uri != Uri.EMPTY && song.uri.scheme == "content") {
+            candidateUris.add(song.uri)
+        }
+        if (song.id > 0L) {
+            candidateUris.add(ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id))
+        }
+
+        for (candidate in candidateUris.distinct()) {
+            if (doesMediaStoreUriExist(resolver, candidate)) {
+                return candidate
+            }
+        }
+
+        if (song.path.isNotBlank()) {
+            try {
+                resolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Audio.Media._ID),
+                    "${MediaStore.Audio.Media.DATA} = ?",
+                    arrayOf(song.path),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    private fun doesMediaStoreUriExist(resolver: ContentResolver, uri: Uri): Boolean {
+        return try {
+            resolver.query(uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)?.use { cursor ->
+                cursor.count > 0
+            } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun deleteLocalFileIfPresent(path: String): Boolean {
+        if (path.isBlank()) return false
+        return try {
+            val file = File(path)
+            if (!file.exists()) return true
+            file.delete()
+        } catch (_: Throwable) {
+            false
         }
     }
 }

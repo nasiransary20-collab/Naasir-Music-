@@ -6,8 +6,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Single Unified Theme:
- * BLUE (Deep Midnight Slate background, Electric Neon Cyan/Blue accents #06B6D4, high-contrast crisp text)
+ * Dual Studio Themes:
+ * - WHITE: Porcelain Studio Light with royal cobalt accents
+ * - DARK: AMOLED Pitch Black with electric neon cyan accents
  */
 enum class AppNaturalTheme(
     val title: String,
@@ -18,6 +19,8 @@ enum class AppNaturalTheme(
     val cardColor: Color,
     val primaryColor: Color,
     val secondaryColor: Color,
+    val onPrimaryColor: Color,
+    val onSecondaryColor: Color,
     val onBackgroundColor: Color,
     val onSurfaceColor: Color,
     val onSurfaceVariantColor: Color,
@@ -26,63 +29,37 @@ enum class AppNaturalTheme(
 ) {
     WHITE(
         title = "White",
-        description = "Clean modern Porcelain White with deep charcoal accents",
+        description = "Porcelain Studio Light with royal cobalt buttons & crisp slate typography",
         isDark = false,
-        backgroundColor = Color(0xFFF8FAFC),
+        backgroundColor = Color(0xFFF4F6FA),
         surfaceColor = Color(0xFFFFFFFF),
-        cardColor = Color(0xFFF1F5F9),
-        primaryColor = Color(0xFF0F172A),
-        secondaryColor = Color(0xFF2563EB),
+        cardColor = Color(0xFFE9EEF6),
+        primaryColor = Color(0xFF1D4ED8),
+        secondaryColor = Color(0xFF0284C7),
+        onPrimaryColor = Color(0xFFFFFFFF),
+        onSecondaryColor = Color(0xFFFFFFFF),
         onBackgroundColor = Color(0xFF0F172A),
         onSurfaceColor = Color(0xFF0F172A),
-        onSurfaceVariantColor = Color(0xFF64748B),
+        onSurfaceVariantColor = Color(0xFF475569),
         outlineColor = Color(0xFFCBD5E1),
-        palette = listOf(Color(0xFFFFFFFF), Color(0xFF0F172A), Color(0xFF2563EB), Color(0xFF64748B))
+        palette = listOf(Color(0xFFF4F6FA), Color(0xFF1D4ED8), Color(0xFF0F172A), Color(0xFF0284C7))
     ),
     DARK(
         title = "Dark",
-        description = "AMOLED Pitch Black with high-contrast White & Neon Cyan accents",
+        description = "AMOLED Pitch Black with precision cyan controls & snow-white typography",
         isDark = true,
         backgroundColor = Color(0xFF000000),
-        surfaceColor = Color(0xFF0A0E17),
-        cardColor = Color(0xFF131926),
+        surfaceColor = Color(0xFF0B101B),
+        cardColor = Color(0xFF131B2E),
         primaryColor = Color(0xFF00E5FF),
         secondaryColor = Color(0xFF38BDF8),
-        onBackgroundColor = Color(0xFFFFFFFF),
-        onSurfaceColor = Color(0xFFFFFFFF),
+        onPrimaryColor = Color(0xFF04101A),
+        onSecondaryColor = Color(0xFF04101A),
+        onBackgroundColor = Color(0xFFF8FAFC),
+        onSurfaceColor = Color(0xFFF8FAFC),
         onSurfaceVariantColor = Color(0xFF94A3B8),
         outlineColor = Color(0xFF1E293B),
-        palette = listOf(Color(0xFF000000), Color(0xFF00E5FF), Color(0xFF38BDF8), Color(0xFFFFFFFF))
-    ),
-    GREEN(
-        title = "Green",
-        description = "Cyber Emerald & Matrix Green with vivid high-contrast accents",
-        isDark = true,
-        backgroundColor = Color(0xFF031008),
-        surfaceColor = Color(0xFF071F11),
-        cardColor = Color(0xFF0E311D),
-        primaryColor = Color(0xFF00E676),
-        secondaryColor = Color(0xFF10B981),
-        onBackgroundColor = Color(0xFFF0FDF4),
-        onSurfaceColor = Color(0xFFFFFFFF),
-        onSurfaceVariantColor = Color(0xFF86EFAC),
-        outlineColor = Color(0xFF14532D),
-        palette = listOf(Color(0xFF031008), Color(0xFF00E676), Color(0xFF10B981), Color(0xFFF0FDF4))
-    ),
-    GOLDEN(
-        title = "Golden",
-        description = "Royal Luxury Gold with rich warm amber & obsidian accents",
-        isDark = true,
-        backgroundColor = Color(0xFF0D0A04),
-        surfaceColor = Color(0xFF1A1408),
-        cardColor = Color(0xFF29200D),
-        primaryColor = Color(0xFFFFD700),
-        secondaryColor = Color(0xFFF59E0B),
-        onBackgroundColor = Color(0xFFFFFBEB),
-        onSurfaceColor = Color(0xFFFFFFFF),
-        onSurfaceVariantColor = Color(0xFFFCD34D),
-        outlineColor = Color(0xFF78350F),
-        palette = listOf(Color(0xFF0D0A04), Color(0xFFFFD700), Color(0xFFF59E0B), Color(0xFFFFFBEB))
+        palette = listOf(Color(0xFF000000), Color(0xFF00E5FF), Color(0xFFF8FAFC), Color(0xFF38BDF8))
     );
 
     // Backward-compatibility aliases
@@ -102,40 +79,19 @@ enum class AppNaturalTheme(
 
     companion object {
         val BLUE: AppNaturalTheme get() = DARK
-        val RED: AppNaturalTheme get() = GOLDEN
-        val ORANGE: AppNaturalTheme get() = GOLDEN
-        val PINK: AppNaturalTheme get() = GOLDEN
         val BLACK: AppNaturalTheme get() = DARK
-        val PURPLE: AppNaturalTheme get() = DARK
-        val COSMIC_ORBIT: AppNaturalTheme get() = DARK
         val PURE_BLACK: AppNaturalTheme get() = DARK
         val PURE_WHITE: AppNaturalTheme get() = WHITE
-        val DEEP_FOREST: AppNaturalTheme get() = GREEN
         val OCEAN_NAVY: AppNaturalTheme get() = DARK
-        val WARM_AMBER: AppNaturalTheme get() = GOLDEN
-        val ROYAL_VIOLET: AppNaturalTheme get() = DARK
-        val CRIMSON_RUBY: AppNaturalTheme get() = GOLDEN
         val SLATE_GRAPHITE: AppNaturalTheme get() = DARK
-        val DESERT_SAND: AppNaturalTheme get() = GOLDEN
         val COSMIC_DARK: AppNaturalTheme get() = DARK
-        val SUNSET_CRIMSON: AppNaturalTheme get() = GOLDEN
-        val EMERALD_MATRIX: AppNaturalTheme get() = GREEN
         val OLED_MIDNIGHT: AppNaturalTheme get() = DARK
-        val COSMIC_AURORA: AppNaturalTheme get() = GREEN
-        val RETRO_WAVE: AppNaturalTheme get() = DARK
-        val CYBER_NEON: AppNaturalTheme get() = GREEN
         val DEEP_OCEAN: AppNaturalTheme get() = DARK
-        val TOXIC_LIME: AppNaturalTheme get() = GREEN
-        val ROYAL_AMETHYST: AppNaturalTheme get() = DARK
-        val SOLAR_FLARE: AppNaturalTheme get() = GOLDEN
 
         fun fromNameSafe(name: String?): AppNaturalTheme {
             return when (name?.uppercase()) {
-                "WHITE", "LIGHT", "PURE_WHITE" -> WHITE
-                "DARK", "BLACK", "PURE_BLACK", "OLED_MIDNIGHT", "COSMIC_DARK", "BLUE" -> DARK
-                "GREEN", "EMERALD", "DEEP_FOREST", "TOXIC_LIME", "EMERALD_MATRIX" -> GREEN
-                "GOLDEN", "GOLD", "WARM_AMBER", "SOLAR_FLARE" -> GOLDEN
-                else -> DARK
+                "DARK", "BLACK", "PURE_BLACK", "OLED_MIDNIGHT", "COSMIC_DARK" -> DARK
+                else -> WHITE
             }
         }
     }
@@ -144,44 +100,62 @@ enum class AppNaturalTheme(
         return if (!isDark) {
             lightColorScheme(
                 primary = primaryColor,
-                onPrimary = Color.White,
+                onPrimary = onPrimaryColor,
                 primaryContainer = cardColor,
                 onPrimaryContainer = primaryColor,
                 secondary = secondaryColor,
-                onSecondary = Color.White,
+                onSecondary = onSecondaryColor,
                 secondaryContainer = cardColor,
                 onSecondaryContainer = onSurfaceColor,
                 tertiary = secondaryColor,
-                onTertiary = Color.White,
+                onTertiary = onSecondaryColor,
+                tertiaryContainer = cardColor,
+                onTertiaryContainer = onSurfaceColor,
                 background = backgroundColor,
                 onBackground = onBackgroundColor,
                 surface = surfaceColor,
                 onSurface = onSurfaceColor,
                 surfaceVariant = cardColor,
                 onSurfaceVariant = onSurfaceVariantColor,
+                surfaceContainerLowest = Color(0xFFFFFFFF),
+                surfaceContainerLow = Color(0xFFF8FAFC),
+                surfaceContainer = surfaceColor,
+                surfaceContainerHigh = cardColor,
+                surfaceContainerHighest = Color(0xFFE0E7F1),
                 outline = outlineColor,
-                outlineVariant = outlineColor.copy(alpha = 0.5f)
+                outlineVariant = outlineColor.copy(alpha = 0.6f),
+                error = Color(0xFFDC2626),
+                onError = Color.White
             )
         } else {
             darkColorScheme(
                 primary = primaryColor,
-                onPrimary = Color.Black,
+                onPrimary = onPrimaryColor,
                 primaryContainer = cardColor,
                 onPrimaryContainer = primaryColor,
                 secondary = secondaryColor,
-                onSecondary = Color.Black,
+                onSecondary = onSecondaryColor,
                 secondaryContainer = cardColor,
                 onSecondaryContainer = onSurfaceColor,
                 tertiary = secondaryColor,
-                onTertiary = Color.Black,
+                onTertiary = onSecondaryColor,
+                tertiaryContainer = cardColor,
+                onTertiaryContainer = onSurfaceColor,
                 background = backgroundColor,
                 onBackground = onBackgroundColor,
                 surface = surfaceColor,
                 onSurface = onSurfaceColor,
                 surfaceVariant = cardColor,
                 onSurfaceVariant = onSurfaceVariantColor,
+                surfaceContainerLowest = backgroundColor,
+                surfaceContainerLow = surfaceColor,
+                surfaceContainer = surfaceColor,
+                surfaceContainerHigh = cardColor,
+                surfaceContainerHighest = cardColor,
                 outline = outlineColor,
-                outlineVariant = outlineColor.copy(alpha = 0.5f)
+                outlineVariant = outlineColor.copy(alpha = 0.6f),
+                error = Color(0xFFEF4444),
+                onError = Color.White
             )
         }
     }

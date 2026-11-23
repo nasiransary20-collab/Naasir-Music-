@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -26,19 +26,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.model.LocalThemePalette
 import com.example.model.Song
+import com.example.util.AppImageLoader
 
 @Composable
 fun MiniPlayer(
@@ -63,6 +71,7 @@ fun MiniPlayer(
     visualizerTextColor: Color = Color.Unspecified,
     isCosmicOrbit: Boolean = false,
     isPartyGuest: Boolean = false,
+    isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     if (currentSong == null) return
@@ -103,26 +112,66 @@ fun MiniPlayer(
                         .testTag("mini_player_expand_area"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Circular Audio Disc
+                    // Circular Audio Disc (Real album art or theme-tinted reference music note)
+                    val miniContext = LocalContext.current
+                    val miniImageLoader = remember(miniContext) { AppImageLoader.get(miniContext) }
+                    val miniArtUri = currentSong.albumArtUri
+                    var miniArtFailed by remember(currentSong.id, miniArtUri) { mutableStateOf(false) }
+                    var miniArtSucceeded by remember(currentSong.id, miniArtUri) { mutableStateOf(false) }
+                    val hasMiniArt = miniArtUri != null && !miniArtFailed
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(if (isCosmicOrbit) Color(0xFFE2E8F0) else MaterialTheme.colorScheme.surfaceVariant)
-                            .border(
-                                1.5.dp,
-                                if (isCosmicOrbit) Color(0xFF00E5FF) else if (autoRotateActive) palette.primaryAccent else palette.secondaryAccent,
-                                CircleShape
+                            .background(
+                                if (miniArtSucceeded) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent
+                            )
+                            .then(
+                                if (miniArtSucceeded) {
+                                    Modifier.border(
+                                        1.5.dp,
+                                        if (isCosmicOrbit) Color(0xFF00E5FF) else if (autoRotateActive) palette.primaryAccent else palette.secondaryAccent,
+                                        CircleShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
                             )
                             .testTag("mini_player_visualizer_disc"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.MusicNote,
-                            contentDescription = null,
-                            tint = if (isCosmicOrbit) Color(0xFF9D4EDD) else if (isPlaying) palette.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        if (!miniArtSucceeded) {
+                            ThemedMusicNoteIcon(
+                                size = 26.dp,
+                                tint = if (isCosmicOrbit) Color(0xFF9D4EDD) else MaterialTheme.colorScheme.primary,
+                                contentDescription = null
+                            )
+                        }
+                        if (hasMiniArt) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(miniContext)
+                                    .data(miniArtUri)
+                                    .size(96, 96)
+                                    .crossfade(false)
+                                    .build(),
+                                imageLoader = miniImageLoader,
+                                contentDescription = currentSong.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                onSuccess = { result ->
+                                    val drawable = result.result.drawable
+                                    if (drawable.intrinsicWidth > 4 && drawable.intrinsicHeight > 4) {
+                                        miniArtSucceeded = true
+                                    } else {
+                                        miniArtFailed = true
+                                    }
+                                },
+                                onError = {
+                                    miniArtSucceeded = false
+                                    miniArtFailed = true
+                                }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(10.dp))
@@ -144,7 +193,7 @@ fun MiniPlayer(
                                 Text(
                                     text = "HOST CONTROLLED • ",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF00E5FF),
+                                    color = palette.primaryAccent,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 )
@@ -221,7 +270,7 @@ fun MiniPlayer(
                         Icon(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color.White,
+                            tint = if (isCosmicOrbit) Color.White else MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -267,10 +316,16 @@ fun MiniPlayer(
                     durationMs = durationMs,
                     onSeekTo = if (isPartyGuest) { _ -> } else onSeekTo,
                     modifier = Modifier.weight(1f),
+                    isPlaying = isPlaying,
+                    wavy = isSeekBarWavy,
+                    waveAmplitude = 4.dp,
+                    wavelength = 18.dp,
                     barHeight = 5.dp,
                     touchTargetHeight = 30.dp,
                     activeColor = palette.seekBarActiveTrack,
-                    thumbColor = palette.primaryAccent,
+                    activeGradient = listOf(palette.seekBarActiveTrack, MaterialTheme.colorScheme.primary),
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    thumbGlowColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
                     showThumb = true,
                     tag = "mini_seek_bar"
                 )

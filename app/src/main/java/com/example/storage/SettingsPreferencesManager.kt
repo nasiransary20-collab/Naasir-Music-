@@ -9,7 +9,10 @@ import com.example.model.DpsProfile
 import com.example.model.EdgeLightingSettings
 import com.example.model.EdgeLightingStyle
 import com.example.model.EqualizerState
+import com.example.model.Naasir3dAudioState
+import com.example.model.Naasir3dPreset
 import com.example.model.SongSortOption
+import com.example.model.AppTextEditSettings
 import com.example.model.SpatialEnvironment
 import com.example.model.VolumeGaugePosition
 import com.example.model.VolumeGaugeSettings
@@ -82,6 +85,29 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_DELAY_FEEDBACK_PCT = "key_delay_feedback_pct"
         private const val KEY_DELAY_MIX_PCT = "key_delay_mix_pct"
 
+        // Naasir 3D Audio Effect (Dedicated 3D Reverb & Echo DSP Engine)
+        private const val KEY_NAASIR_3D_ENABLED = "key_naasir_3d_enabled"
+        private const val KEY_NAASIR_3D_PRESET = "key_naasir_3d_preset"
+        private const val KEY_NAASIR_3D_DAMP = "key_naasir_3d_damp"
+        private const val KEY_NAASIR_3D_FILTER = "key_naasir_3d_filter"
+        private const val KEY_NAASIR_3D_FADE = "key_naasir_3d_fade"
+        private const val KEY_NAASIR_3D_PRE_DELAY = "key_naasir_3d_pre_delay"
+        private const val KEY_NAASIR_3D_PRE_DELAY_MIX = "key_naasir_3d_pre_delay_mix"
+        private const val KEY_NAASIR_3D_SIZE = "key_naasir_3d_size"
+        private const val KEY_NAASIR_3D_MIX = "key_naasir_3d_mix"
+
+        // 64-Bit Custom Audio Engine & Direct Volume Control (DVC)
+        private const val KEY_64BIT_ENGINE_ENABLED = "key_64bit_engine_enabled"
+        private const val KEY_DVC_ENABLED = "key_dvc_enabled"
+        private const val KEY_DVC_HEADROOM_DB = "key_dvc_headroom_db"
+
+        // AAudio / Oboe Native Low-Latency Engine & Mixer Bypass
+        private const val KEY_AAUDIO_ENGINE_ENABLED = "key_aaudio_engine_enabled"
+        private const val KEY_BYPASS_ANDROID_MIXER = "key_bypass_android_mixer"
+        private const val KEY_AAUDIO_BUFFER_MULTIPLIER = "key_aaudio_buffer_multiplier"
+        private const val KEY_OBOE_EXCLUSIVE_MODE = "key_oboe_exclusive_mode"
+        private const val KEY_BIT_PERFECT_OUTPUT = "key_bit_perfect_output"
+
         // Favorites
         private const val KEY_FAVORITES = "key_favorite_ids"
 
@@ -96,6 +122,28 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_VISUALIZER_EFFECT_ID = "key_visualizer_effect_id"
         private const val KEY_CUSTOM_VISUALIZER_TEXT = "key_custom_visualizer_text"
         const val DEFAULT_VISUALIZER_TEXT = "Naasir"
+        private const val KEY_GREEN_HIVE_VIZ_ENABLED = "key_green_hive_viz_enabled"
+        private const val KEY_GREEN_HIVE_VIZ_STYLE = "key_green_hive_viz_style"
+
+        // Whole-App Edit Text Settings
+        private const val KEY_APP_TEXT_EDIT_ENABLED = "key_app_text_edit_enabled"
+        private const val KEY_APP_TEXT_FONT_STYLE = "key_app_text_font_style"
+        private const val KEY_APP_TEXT_USE_CUSTOM_COLOR = "key_app_text_use_custom_color"
+        private const val KEY_APP_TEXT_COLOR_HEX = "key_app_text_color_hex"
+        private const val KEY_APP_TEXT_SIZE_SCALE = "key_app_text_size_scale"
+        private const val KEY_APP_TEXT_WEIGHT_MODE = "key_app_text_weight_mode"
+        private const val KEY_APP_TEXT_ITALIC = "key_app_text_italic"
+        private const val KEY_APP_TEXT_ALL_CAPS = "key_app_text_all_caps"
+        private const val KEY_APP_TEXT_LETTER_SPACING = "key_app_text_letter_spacing"
+        private const val KEY_APP_TEXT_OPACITY = "key_app_text_opacity"
+        private const val KEY_APP_TEXT_OUTLINE_ENABLED = "key_app_text_outline_enabled"
+        private const val KEY_APP_TEXT_OUTLINE_WIDTH = "key_app_text_outline_width"
+        private const val KEY_APP_TEXT_OUTLINE_COLOR = "key_app_text_outline_color"
+        private const val KEY_APP_TEXT_SHADOW_ENABLED = "key_app_text_shadow_enabled"
+        private const val KEY_APP_TEXT_SHADOW_BLUR = "key_app_text_shadow_blur"
+        private const val KEY_APP_TEXT_SHADOW_OFFSET_X = "key_app_text_shadow_offset_x"
+        private const val KEY_APP_TEXT_SHADOW_OFFSET_Y = "key_app_text_shadow_offset_y"
+        private const val KEY_APP_TEXT_SHADOW_COLOR = "key_app_text_shadow_color"
 
         // Expanded Persistence: Volume, Branding, Playback, Screen, Misc
         private const val KEY_APP_VOLUME = "key_app_volume"
@@ -142,11 +190,11 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun loadAppThemeMode(): com.example.model.AppThemeMode {
-        val savedName = prefs.getString(KEY_APP_THEME_MODE, null) ?: return com.example.model.AppThemeMode.DARK_OLED
+        val savedName = prefs.getString(KEY_APP_THEME_MODE, null) ?: return com.example.model.AppThemeMode.LIGHT_WHITE
         return try {
             com.example.model.AppThemeMode.valueOf(savedName)
         } catch (e: Exception) {
-            com.example.model.AppThemeMode.DARK_OLED
+            com.example.model.AppThemeMode.LIGHT_WHITE
         }
     }
 
@@ -298,7 +346,7 @@ class SettingsPreferencesManager(context: Context) {
 
     fun loadAlbumArtStyle(): String {
         val saved = prefs.getString(KEY_ALBUM_ART_STYLE, "Classic Cover") ?: "Classic Cover"
-        return if (saved in listOf("Classic Cover", "Walkman", "Cassette Tape")) saved else "Classic Cover"
+        return if (saved in listOf("Classic Cover", "Walkman", "Cassette Tape", "Neon Ui", "Green Hive")) saved else "Classic Cover"
     }
 
     fun saveSeekIntervalSec(seconds: Int) {
@@ -380,7 +428,7 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun loadTheme(): com.example.model.AppNaturalTheme {
-        val name = prefs.getString(KEY_THEME, com.example.model.AppNaturalTheme.BLUE.name)
+        val name = prefs.getString(KEY_THEME, com.example.model.AppNaturalTheme.WHITE.name)
         return com.example.model.AppNaturalTheme.fromNameSafe(name)
     }
 
@@ -389,7 +437,7 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun loadSelectedThemePaletteId(): String {
-        return prefs.getString(KEY_THEME_PALETTE_ID, "blue") ?: "blue"
+        return prefs.getString(KEY_THEME_PALETTE_ID, "white") ?: "white"
     }
 
     fun saveCustomThemeSettings(settings: com.example.model.CustomThemeSettings) {
@@ -404,7 +452,7 @@ class SettingsPreferencesManager(context: Context) {
 
     fun loadCustomThemeSettings(): com.example.model.CustomThemeSettings {
         val enabled = prefs.getBoolean(KEY_CUSTOM_THEME_ENABLED, false)
-        val themeName = prefs.getString(KEY_THEME, com.example.model.AppNaturalTheme.BLUE.name)
+        val themeName = prefs.getString(KEY_THEME, com.example.model.AppNaturalTheme.WHITE.name)
         val themePreset = com.example.model.AppNaturalTheme.fromNameSafe(themeName)
         val colorName = prefs.getString(KEY_PROGRESS_BAR_COLOR, com.example.model.ProgressBarColorPreset.NEON_CYAN.name)
         val progressColor = try {
@@ -565,6 +613,23 @@ class SettingsPreferencesManager(context: Context) {
             .putInt(KEY_DELAY_TIME_MS, playerState.delayTimeMs)
             .putInt(KEY_DELAY_FEEDBACK_PCT, playerState.delayFeedbackPercent)
             .putInt(KEY_DELAY_MIX_PCT, playerState.delayMixPercent)
+            .putBoolean(KEY_NAASIR_3D_ENABLED, playerState.naasir3dState.isEnabled)
+            .putString(KEY_NAASIR_3D_PRESET, playerState.naasir3dState.selectedPreset.id)
+            .putFloat(KEY_NAASIR_3D_DAMP, playerState.naasir3dState.damp)
+            .putFloat(KEY_NAASIR_3D_FILTER, playerState.naasir3dState.filter)
+            .putFloat(KEY_NAASIR_3D_FADE, playerState.naasir3dState.fade)
+            .putFloat(KEY_NAASIR_3D_PRE_DELAY, playerState.naasir3dState.preDelay)
+            .putFloat(KEY_NAASIR_3D_PRE_DELAY_MIX, playerState.naasir3dState.preDelayMix)
+            .putFloat(KEY_NAASIR_3D_SIZE, playerState.naasir3dState.size)
+            .putFloat(KEY_NAASIR_3D_MIX, playerState.naasir3dState.mix)
+            .putBoolean(KEY_64BIT_ENGINE_ENABLED, playerState.is64BitAudioEngine)
+            .putBoolean(KEY_DVC_ENABLED, playerState.isDvcEnabled)
+            .putFloat(KEY_DVC_HEADROOM_DB, playerState.dvcHeadroomDb)
+            .putBoolean(KEY_AAUDIO_ENGINE_ENABLED, playerState.isAaudioEngineEnabled)
+            .putBoolean(KEY_BYPASS_ANDROID_MIXER, playerState.isMixerBypassed)
+            .putInt(KEY_AAUDIO_BUFFER_MULTIPLIER, playerState.aaudioBufferMultiplier)
+            .putBoolean(KEY_OBOE_EXCLUSIVE_MODE, playerState.isOboeExclusiveMode)
+            .putBoolean(KEY_BIT_PERFECT_OUTPUT, playerState.isBitPerfectOutput)
             .apply()
     }
 
@@ -632,6 +697,30 @@ class SettingsPreferencesManager(context: Context) {
         val delayFeedbackPct = prefs.getInt(KEY_DELAY_FEEDBACK_PCT, defaultState.delayFeedbackPercent)
         val delayMixPct = prefs.getInt(KEY_DELAY_MIX_PCT, defaultState.delayMixPercent)
 
+        // Naasir 3D settings
+        val naasir3dEnabled = prefs.getBoolean(KEY_NAASIR_3D_ENABLED, defaultState.naasir3dState.isEnabled)
+        val naasir3dPresetId = prefs.getString(KEY_NAASIR_3D_PRESET, defaultState.naasir3dState.selectedPreset.id) ?: "echo"
+        val naasir3dPreset = Naasir3dPreset.fromId(naasir3dPresetId)
+        val naasir3dDamp = prefs.getFloat(KEY_NAASIR_3D_DAMP, defaultState.naasir3dState.damp)
+        val naasir3dFilter = prefs.getFloat(KEY_NAASIR_3D_FILTER, defaultState.naasir3dState.filter)
+        val naasir3dFade = prefs.getFloat(KEY_NAASIR_3D_FADE, defaultState.naasir3dState.fade)
+        val naasir3dPreDelay = prefs.getFloat(KEY_NAASIR_3D_PRE_DELAY, defaultState.naasir3dState.preDelay)
+        val naasir3dPreDelayMix = prefs.getFloat(KEY_NAASIR_3D_PRE_DELAY_MIX, defaultState.naasir3dState.preDelayMix)
+        val naasir3dSize = prefs.getFloat(KEY_NAASIR_3D_SIZE, defaultState.naasir3dState.size)
+        val naasir3dMix = prefs.getFloat(KEY_NAASIR_3D_MIX, defaultState.naasir3dState.mix)
+
+        // 64-bit Engine & DVC settings
+        val is64BitEngine = prefs.getBoolean(KEY_64BIT_ENGINE_ENABLED, defaultState.is64BitAudioEngine)
+        val isDvc = prefs.getBoolean(KEY_DVC_ENABLED, defaultState.isDvcEnabled)
+        val dvcHeadroom = prefs.getFloat(KEY_DVC_HEADROOM_DB, defaultState.dvcHeadroomDb)
+
+        // AAudio / Oboe Native Low-Latency Engine & Mixer Bypass
+        val isAaudio = prefs.getBoolean(KEY_AAUDIO_ENGINE_ENABLED, defaultState.isAaudioEngineEnabled)
+        val isBypassMixer = prefs.getBoolean(KEY_BYPASS_ANDROID_MIXER, defaultState.isMixerBypassed)
+        val bufferMult = prefs.getInt(KEY_AAUDIO_BUFFER_MULTIPLIER, defaultState.aaudioBufferMultiplier)
+        val isOboeExclusive = prefs.getBoolean(KEY_OBOE_EXCLUSIVE_MODE, defaultState.isOboeExclusiveMode)
+        val isBitPerfect = prefs.getBoolean(KEY_BIT_PERFECT_OUTPUT, defaultState.isBitPerfectOutput)
+
         return defaultState.copy(
             autoRotateEnabled = autoRotate,
             autoRotateSpeedSec = speed,
@@ -656,7 +745,26 @@ class SettingsPreferencesManager(context: Context) {
             delayEnabled = delayEnabled,
             delayTimeMs = delayTimeMs,
             delayFeedbackPercent = delayFeedbackPct,
-            delayMixPercent = delayMixPct
+            delayMixPercent = delayMixPct,
+            is64BitAudioEngine = is64BitEngine,
+            isDvcEnabled = isDvc,
+            dvcHeadroomDb = dvcHeadroom,
+            isAaudioEngineEnabled = isAaudio,
+            isMixerBypassed = isBypassMixer,
+            aaudioBufferMultiplier = bufferMult,
+            isOboeExclusiveMode = isOboeExclusive,
+            isBitPerfectOutput = isBitPerfect,
+            naasir3dState = Naasir3dAudioState(
+                isEnabled = naasir3dEnabled,
+                selectedPreset = naasir3dPreset,
+                damp = naasir3dDamp,
+                filter = naasir3dFilter,
+                fade = naasir3dFade,
+                preDelay = naasir3dPreDelay,
+                preDelayMix = naasir3dPreDelayMix,
+                size = naasir3dSize,
+                mix = naasir3dMix
+            )
         )
     }
 
@@ -803,7 +911,7 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun loadFloatingPlayerEnabled(): Boolean {
-        return prefs.getBoolean(KEY_FLOATING_PLAYER_ENABLED, true)
+        return prefs.getBoolean(KEY_FLOATING_PLAYER_ENABLED, false)
     }
 
     fun saveFloatingRainbowEdgeEnabled(enabled: Boolean) {
@@ -852,5 +960,75 @@ class SettingsPreferencesManager(context: Context) {
 
     fun loadShowBottomBar(): Boolean {
         return prefs.getBoolean("key_show_bottom_bar", false)
+    }
+
+    fun saveSeekBarWavy(wavy: Boolean) {
+        prefs.edit().putBoolean("key_seekbar_wavy", wavy).apply()
+    }
+
+    fun loadSeekBarWavy(): Boolean {
+        return prefs.getBoolean("key_seekbar_wavy", true)
+    }
+
+    fun saveGreenHiveVisualizationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GREEN_HIVE_VIZ_ENABLED, enabled).apply()
+    }
+
+    fun loadGreenHiveVisualizationEnabled(): Boolean {
+        return prefs.getBoolean(KEY_GREEN_HIVE_VIZ_ENABLED, false)
+    }
+
+    fun saveGreenHiveVisualizationStyle(styleIndex: Int) {
+        prefs.edit().putInt(KEY_GREEN_HIVE_VIZ_STYLE, styleIndex.coerceIn(0, 4)).apply()
+    }
+
+    fun loadGreenHiveVisualizationStyle(): Int {
+        return prefs.getInt(KEY_GREEN_HIVE_VIZ_STYLE, 0).coerceIn(0, 4)
+    }
+
+    fun saveAppTextEditSettings(settings: AppTextEditSettings) {
+        prefs.edit()
+            .putBoolean(KEY_APP_TEXT_EDIT_ENABLED, settings.isEnabled)
+            .putInt(KEY_APP_TEXT_FONT_STYLE, settings.fontStyleIndex.coerceIn(0, 20))
+            .putBoolean(KEY_APP_TEXT_USE_CUSTOM_COLOR, settings.useCustomTextColor)
+            .putLong(KEY_APP_TEXT_COLOR_HEX, settings.textColorHex)
+            .putFloat(KEY_APP_TEXT_SIZE_SCALE, settings.textSizeScale.coerceIn(0.75f, 1.45f))
+            .putInt(KEY_APP_TEXT_WEIGHT_MODE, settings.weightModeIndex.coerceIn(0, 6))
+            .putBoolean(KEY_APP_TEXT_ITALIC, settings.isItalic)
+            .putBoolean(KEY_APP_TEXT_ALL_CAPS, settings.isAllCaps)
+            .putFloat(KEY_APP_TEXT_LETTER_SPACING, settings.letterSpacingSp.coerceIn(-0.8f, 4.5f))
+            .putFloat(KEY_APP_TEXT_OPACITY, settings.opacity.coerceIn(0.35f, 1.0f))
+            .putBoolean(KEY_APP_TEXT_OUTLINE_ENABLED, settings.outlineEnabled)
+            .putFloat(KEY_APP_TEXT_OUTLINE_WIDTH, settings.outlineWidthDp.coerceIn(0.5f, 6.0f))
+            .putLong(KEY_APP_TEXT_OUTLINE_COLOR, settings.outlineColorHex)
+            .putBoolean(KEY_APP_TEXT_SHADOW_ENABLED, settings.shadowEnabled)
+            .putFloat(KEY_APP_TEXT_SHADOW_BLUR, settings.shadowBlurDp.coerceIn(0f, 24.0f))
+            .putFloat(KEY_APP_TEXT_SHADOW_OFFSET_X, settings.shadowOffsetXDp.coerceIn(-8.0f, 8.0f))
+            .putFloat(KEY_APP_TEXT_SHADOW_OFFSET_Y, settings.shadowOffsetYDp.coerceIn(-8.0f, 8.0f))
+            .putLong(KEY_APP_TEXT_SHADOW_COLOR, settings.shadowColorHex)
+            .apply()
+    }
+
+    fun loadAppTextEditSettings(): AppTextEditSettings {
+        return AppTextEditSettings(
+            isEnabled = prefs.getBoolean(KEY_APP_TEXT_EDIT_ENABLED, false),
+            fontStyleIndex = prefs.getInt(KEY_APP_TEXT_FONT_STYLE, 0).coerceIn(0, 20),
+            useCustomTextColor = prefs.getBoolean(KEY_APP_TEXT_USE_CUSTOM_COLOR, false),
+            textColorHex = prefs.getLong(KEY_APP_TEXT_COLOR_HEX, 0xFFFFFFFFL),
+            textSizeScale = prefs.getFloat(KEY_APP_TEXT_SIZE_SCALE, 1.0f).coerceIn(0.75f, 1.45f),
+            weightModeIndex = prefs.getInt(KEY_APP_TEXT_WEIGHT_MODE, 0).coerceIn(0, 6),
+            isItalic = prefs.getBoolean(KEY_APP_TEXT_ITALIC, false),
+            isAllCaps = prefs.getBoolean(KEY_APP_TEXT_ALL_CAPS, false),
+            letterSpacingSp = prefs.getFloat(KEY_APP_TEXT_LETTER_SPACING, 0f).coerceIn(-0.8f, 4.5f),
+            opacity = prefs.getFloat(KEY_APP_TEXT_OPACITY, 1.0f).coerceIn(0.35f, 1.0f),
+            outlineEnabled = prefs.getBoolean(KEY_APP_TEXT_OUTLINE_ENABLED, false),
+            outlineWidthDp = prefs.getFloat(KEY_APP_TEXT_OUTLINE_WIDTH, 2.0f).coerceIn(0.5f, 6.0f),
+            outlineColorHex = prefs.getLong(KEY_APP_TEXT_OUTLINE_COLOR, 0xFF000000L),
+            shadowEnabled = prefs.getBoolean(KEY_APP_TEXT_SHADOW_ENABLED, false),
+            shadowBlurDp = prefs.getFloat(KEY_APP_TEXT_SHADOW_BLUR, 6.0f).coerceIn(0f, 24.0f),
+            shadowOffsetXDp = prefs.getFloat(KEY_APP_TEXT_SHADOW_OFFSET_X, 2.0f).coerceIn(-8.0f, 8.0f),
+            shadowOffsetYDp = prefs.getFloat(KEY_APP_TEXT_SHADOW_OFFSET_Y, 2.0f).coerceIn(-8.0f, 8.0f),
+            shadowColorHex = prefs.getLong(KEY_APP_TEXT_SHADOW_COLOR, 0xCC000000L)
+        )
     }
 }

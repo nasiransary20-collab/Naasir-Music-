@@ -15,23 +15,23 @@ object AppImageLoader {
         }
     }
 
-    private fun buildImageLoader(context: Context): ImageLoader {
-        return ImageLoader.Builder(context)
+    private fun buildImageLoader(appContext: Context): ImageLoader {
+        return ImageLoader.Builder(appContext)
             .memoryCache {
-                MemoryCache.Builder(context)
-                    .maxSizePercent(0.35) // Up to 35% RAM dedicated to cached thumbnails
+                MemoryCache.Builder(appContext)
+                    .maxSizePercent(0.35)
                     .strongReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(context.cacheDir.resolve("album_art_disk_cache"))
-                    .maxSizePercent(0.05) // Up to 5% disk storage
+                    .directory(appContext.cacheDir.resolve("album_art_disk_cache"))
+                    .maxSizePercent(0.05)
                     .build()
             }
             .respectCacheHeaders(false)
             .allowHardware(true)
-            .crossfade(false) // Zero-lag immediate render without crossfade delay
+            .crossfade(false)
             .build()
     }
 }

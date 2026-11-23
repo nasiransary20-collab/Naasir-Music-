@@ -12,26 +12,16 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.example.audio.MediaContentObserver
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.ui.MainScreen
-import com.example.ui.screens.LoadingScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.MusicViewModel
 
@@ -101,29 +91,11 @@ class MainActivity : ComponentActivity() {
         naturalTheme = activeTheme,
         isDarkTheme = isDarkTheme
       ) {
-        var isSplashActive by rememberSaveable { mutableStateOf(true) }
-
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-          kotlinx.coroutines.delay(1400L)
-          isSplashActive = false
-        }
-
         Surface(
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background
         ) {
-          Box(modifier = Modifier.fillMaxSize()) {
-            if (!isSplashActive) {
-              MainScreen(viewModel = musicViewModel)
-            } else {
-              // 3D Blue Naasir Music Logo launch animation
-              LoadingScreen(
-                onLoadingComplete = {
-                  isSplashActive = false
-                }
-              )
-            }
-          }
+          MainScreen(viewModel = musicViewModel)
         }
       }
     }
@@ -152,6 +124,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun triggerFloatingPlayerIfEnabled() {
+    if (musicViewModel.hasActiveDeleteConsent()) return
     val playerState = musicViewModel.uiState.value.playerState
     val isPlaying = playerState.isPlaying
     val currentSong = playerState.currentSong

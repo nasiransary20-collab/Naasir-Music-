@@ -35,8 +35,11 @@ interface SongDao {
     @Query("SELECT COUNT(*) FROM songs WHERE isDeleted = 0")
     suspend fun getSongCount(): Int
 
-    @Query("SELECT MAX(dateAdded) FROM songs WHERE isDeleted = 0")
+    @Query("SELECT MAX(dateAdded) FROM songs WHERE isDeleted = 0 AND isDemoTrack = 0")
     suspend fun getLatestDateAdded(): Long?
+
+    @Query("SELECT id FROM songs WHERE isDeleted = 0 AND isDemoTrack = 0")
+    suspend fun getAllDeviceSongIdsSync(): List<Long>
 
     @Query("SELECT * FROM songs WHERE isDeleted = 0 AND (title LIKE '%' || :query || '%' OR artist LIKE '%' || :query || '%' OR album LIKE '%' || :query || '%') ORDER BY title COLLATE NOCASE ASC")
     fun searchSongs(query: String): Flow<List<SongEntity>>
@@ -61,6 +64,9 @@ interface SongDao {
 
     @Query("UPDATE songs SET isDeleted = 1 WHERE id = :songId")
     suspend fun markDeleted(songId: Long): Int
+
+    @Query("DELETE FROM songs WHERE isDemoTrack = 0 AND id IN (:ids)")
+    suspend fun deleteSongsByIds(ids: List<Long>)
 
     @Query("DELETE FROM songs WHERE isDemoTrack = 0 AND id NOT IN (:validIds)")
     suspend fun deleteRemovedSongs(validIds: List<Long>)
