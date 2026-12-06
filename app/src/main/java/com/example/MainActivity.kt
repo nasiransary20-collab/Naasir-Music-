@@ -28,6 +28,7 @@ import com.example.viewmodel.MusicViewModel
 class MainActivity : ComponentActivity() {
   private val musicViewModel: MusicViewModel by viewModels()
   private var mediaContentObserver: MediaContentObserver? = null
+  private var isInitialResume: Boolean = true
 
   override fun onStart() {
     super.onStart()
@@ -50,6 +51,9 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    if (!isChangingConfigurations) {
+      musicViewModel.savePlaybackState(syncCommit = true)
+    }
     super.onDestroy()
     try {
       mediaContentObserver?.unregister()
@@ -83,8 +87,7 @@ class MainActivity : ComponentActivity() {
     musicViewModel.closeDrawer()
 
     setContent {
-      val uiState by musicViewModel.uiState.collectAsStateWithLifecycle()
-      val activeTheme = uiState.selectedTheme
+      val activeTheme by musicViewModel.selectedThemeFlow.collectAsStateWithLifecycle()
       val isDarkTheme = activeTheme.isDark
 
       MyApplicationTheme(
@@ -105,8 +108,12 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     com.example.audio.FloatingPlayerService.setAppInForeground(true, this)
     com.example.audio.VolumeOverlayManager.getInstance(this).dismissImmediate()
-    // Fast silent check: only checks if a new song was added while user was outside
-    musicViewModel.syncNewSongsSilently()
+    if (isInitialResume) {
+      isInitialResume = false
+    } else {
+      // Fast silent check when returning from outside the app
+      musicViewModel.syncNewSongsSilently()
+    }
   }
 
   override fun onUserLeaveHint() {
@@ -118,6 +125,7 @@ class MainActivity : ComponentActivity() {
   override fun onStop() {
     super.onStop()
     if (!isChangingConfigurations) {
+      musicViewModel.savePlaybackState(syncCommit = true)
       com.example.audio.FloatingPlayerService.setAppInForeground(false)
       triggerFloatingPlayerIfEnabled()
     }

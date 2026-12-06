@@ -36,12 +36,15 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.Surface
 import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.Text
 import com.example.ui.components.resolveAppMergedTextStyle
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ripple
+import com.example.ui.components.resolveOrbShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,17 +54,20 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +81,7 @@ import com.example.model.AppThemePalette
 import com.example.model.Song
 import com.example.ui.components.NaasirMusicLogo
 import com.example.ui.components.ThemedMusicNoteIcon
+import com.example.ui.components.springBounce
 import com.example.util.AppImageLoader
 import com.example.viewmodel.AppTab
 
@@ -101,6 +108,7 @@ object GreenHiveColors {
     val InkSecondary = Color(0xFFB5C29B)
     val InkMuted = Color(0xFF86946D)
     val DarkOliveInk = Color(0xFF121804)
+    val SurfaceBar = Color(0xFF171E07)
 
     val BackdropBrush: Brush = Brush.verticalGradient(
         colors = listOf(Color(0xFF1B2309), DeepOliveBg, Color(0xFF182008), Color(0xFF101505))
@@ -213,6 +221,14 @@ fun GreenHiveGlassCircleButton(
     Box(
         modifier = modifier
             .size(size)
+            .springBounce(
+                isCircle = true,
+                shadowColor = GreenHiveColors.AcidLime,
+                pressedScale = 0.86f,
+                restingGlowAlpha = 0.14f,
+                pressedGlowAlpha = 0.54f,
+                glowSpreadDp = 7.dp
+            )
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.12f))
             .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
@@ -250,6 +266,14 @@ fun GreenHiveTopHeader(
                 onClick = onOpenDrawer,
                 modifier = Modifier
                     .size(40.dp)
+                    .springBounce(
+                        isCircle = true,
+                        shadowColor = GreenHiveColors.AcidLime,
+                        pressedScale = 0.86f,
+                        restingGlowAlpha = 0.14f,
+                        pressedGlowAlpha = 0.54f,
+                        glowSpreadDp = 7.dp
+                    )
                     .testTag("top_bar_menu_button")
             ) {
                 Icon(
@@ -336,7 +360,7 @@ fun GreenHiveSearchBar(
             .clip(pillShape)
             .background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xFF26320E), Color(0xFF1D260A))
+                    listOf(GreenHiveColors.CardOliveTop, GreenHiveColors.OliveCanvasMid)
                 )
             )
             .border(1.2.dp, GreenHiveColors.AcidLime.copy(alpha = 0.40f), pillShape)
@@ -416,7 +440,7 @@ fun GreenHiveBottomNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .testTag("main_bottom_nav"),
-        color = Color(0xFF171E07).copy(alpha = 0.96f),
+        color = GreenHiveColors.SurfaceBar.copy(alpha = 0.96f),
         shadowElevation = 8.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -501,6 +525,14 @@ private fun GreenHiveNavTabItem(
     Column(
         modifier = modifier
             .height(64.dp)
+            .springBounce(
+                shadowColor = GreenHiveColors.AcidLime,
+                pressedScale = 0.88f,
+                restingGlowAlpha = if (selected) 0.16f else 0.0f,
+                pressedGlowAlpha = 0.42f,
+                glowSpreadDp = 6.dp,
+                cornerRadiusDp = 16.dp
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -582,11 +614,19 @@ fun GreenHiveMiniPlayer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
+            .springBounce(
+                shadowColor = GreenHiveColors.AcidLime,
+                pressedScale = 0.97f,
+                restingGlowAlpha = 0.14f,
+                pressedGlowAlpha = 0.44f,
+                glowSpreadDp = 8.dp,
+                cornerRadiusDp = 20.dp
+            )
             .shadow(10.dp, cardShape, ambientColor = GreenHiveColors.AcidLime.copy(alpha = 0.22f))
             .clip(cardShape)
             .background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xFF232E0D), Color(0xFF1A2208), Color(0xFF24300E))
+                    listOf(GreenHiveColors.CardOliveTop, GreenHiveColors.OliveCanvasMid, GreenHiveColors.CardOliveBottom)
                 )
             )
             .border(1.dp, GreenHiveColors.AcidLime.copy(alpha = 0.35f), cardShape)
@@ -621,8 +661,17 @@ fun GreenHiveMiniPlayer(
                         )
                     }
                     if (artUri != null && artUri != Uri.EMPTY && !artFailed) {
+                        val miniRequest = remember(context, currentSong.id, artUri) {
+                            ImageRequest.Builder(context)
+                                .data(artUri)
+                                .size(128, 128)
+                                .crossfade(false)
+                                .memoryCacheKey("art_thumb_${currentSong.id}_$artUri")
+                                .diskCacheKey("art_disk_${currentSong.id}_$artUri")
+                                .build()
+                        }
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(artUri).crossfade(true).build(),
+                            model = miniRequest,
                             imageLoader = imageLoader,
                             contentDescription = currentSong.title,
                             contentScale = ContentScale.Crop,
@@ -641,7 +690,11 @@ fun GreenHiveMiniPlayer(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
+                ) {
                     Text(
                         text = currentSong.title,
                         color = GreenHiveColors.InkPrimary,
@@ -659,47 +712,100 @@ fun GreenHiveMiniPlayer(
                     )
                 }
 
-                IconButton(
-                    onClick = onPreviousClick,
-                    modifier = Modifier.size(38.dp).testTag("mini_player_prev")
+                Spacer(modifier = Modifier.width(8.dp))
+
+                val btnStyle = com.example.ui.components.LocalAppButtonStyleSettings.current
+                val controlShape: Shape = if (btnStyle.isEnabled) {
+                    btnStyle.resolveOrbShape()
+                } else CircleShape
+                val isCircleControl = controlShape == CircleShape
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipPrevious,
+                    GreenHiveMiniControlButton(
+                        icon = Icons.Default.SkipPrevious,
                         contentDescription = "Previous",
-                        tint = GreenHiveColors.InkPrimary,
-                        modifier = Modifier.size(22.dp)
+                        buttonShape = controlShape,
+                        isCircle = isCircleControl,
+                        btnStyle = btnStyle,
+                        testTag = "mini_player_prev",
+                        onClick = onPreviousClick
                     )
-                }
 
-                // Pure white circular Play/Pause orb matching Green Hive Now Playing disc
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .shadow(6.dp, CircleShape, ambientColor = GreenHiveColors.AcidLime)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(1.5.dp, GreenHiveColors.AcidLime, CircleShape)
-                        .clickable(onClick = onPlayPauseClick)
-                        .testTag("mini_player_play_pause"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = GreenHiveColors.DarkOliveInk,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                    // Play/Pause orb matching Green Hive Now Playing disc (or synced AppButtonStyle)
+                    val hiveMiniSurface = GreenHiveColors.CardOliveTop
+                    val playBgBrush = if (btnStyle.isEnabled) {
+                        btnStyle.resolveBackgroundBrush(
+                            primaryFallback = GreenHiveColors.AcidLime,
+                            secondaryFallback = GreenHiveColors.OliveMossBright,
+                            surfaceColor = hiveMiniSurface
+                        )
+                    } else {
+                        SolidColor(Color.White)
+                    }
+                    val playBorder = if (btnStyle.isEnabled) {
+                        btnStyle.resolveBorderStroke(
+                            primaryFallback = GreenHiveColors.AcidLime,
+                            surfaceColor = hiveMiniSurface
+                        )
+                    } else {
+                        BorderStroke(1.5.dp, GreenHiveColors.AcidLime)
+                    }
+                    val playTint = if (btnStyle.isEnabled) {
+                        btnStyle.resolveContentColor(
+                            primaryFallback = GreenHiveColors.AcidLime,
+                            textFallback = GreenHiveColors.DarkOliveInk,
+                            surfaceColor = hiveMiniSurface
+                        )
+                    } else {
+                        GreenHiveColors.DarkOliveInk
+                    }
+                    val playGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
+                    val playInteraction = remember { MutableInteractionSource() }
 
-                IconButton(
-                    onClick = onNextClick,
-                    modifier = Modifier.size(38.dp).testTag("mini_player_next")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .springBounce(
+                                isCircle = isCircleControl,
+                                shape = controlShape,
+                                shadowColor = playGlow,
+                                pressedScale = 0.88f,
+                                restingGlowAlpha = 0.22f,
+                                pressedGlowAlpha = 0.52f,
+                                glowSpreadDp = 5.dp
+                            )
+                            .shadow(5.dp, controlShape, ambientColor = playGlow)
+                            .clip(controlShape)
+                            .background(playBgBrush)
+                            .then(if (playBorder != null) Modifier.border(playBorder, controlShape) else Modifier)
+                            .clickable(
+                                role = Role.Button,
+                                interactionSource = playInteraction,
+                                indication = ripple(bounded = true, color = playTint),
+                                onClick = onPlayPauseClick
+                            )
+                            .testTag("mini_player_play_pause"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = playTint,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+
+                    GreenHiveMiniControlButton(
+                        icon = Icons.Default.SkipNext,
                         contentDescription = "Next",
-                        tint = GreenHiveColors.InkPrimary,
-                        modifier = Modifier.size(22.dp)
+                        buttonShape = controlShape,
+                        isCircle = isCircleControl,
+                        btnStyle = btnStyle,
+                        testTag = "mini_player_next",
+                        onClick = onNextClick
                     )
                 }
             }
@@ -723,6 +829,73 @@ fun GreenHiveMiniPlayer(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GreenHiveMiniControlButton(
+    icon: ImageVector,
+    contentDescription: String,
+    buttonShape: Shape,
+    isCircle: Boolean,
+    btnStyle: com.example.model.AppButtonStyleSettings,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val primaryColor = if (btnStyle.isEnabled) btnStyle.resolvePrimaryColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
+    val glowColor = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
+    val iconTint = when {
+        btnStyle.isEnabled && btnStyle.useCustomTextColor -> Color(btnStyle.textColorHex)
+        btnStyle.isEnabled && btnStyle.useCustomButtonColor -> primaryColor
+        else -> GreenHiveColors.InkPrimary
+    }
+    val borderStroke = if (btnStyle.isEnabled) {
+        btnStyle.resolveBorderStroke(primaryFallback = GreenHiveColors.AcidLime, isOutlinedVariant = false)
+    } else null
+
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .springBounce(
+                isCircle = isCircle,
+                shape = buttonShape,
+                shadowColor = glowColor,
+                pressedScale = 0.88f,
+                restingGlowAlpha = 0.08f,
+                pressedGlowAlpha = 0.42f,
+                glowSpreadDp = 4.dp
+            )
+            .clip(buttonShape)
+            .then(
+                if (btnStyle.isEnabled) {
+                    Modifier.background(primaryColor.copy(alpha = 0.14f), buttonShape)
+                } else Modifier
+            )
+            .then(
+                if (borderStroke != null) {
+                    Modifier.border(
+                        width = (borderStroke.width * 0.65f).coerceIn(0.6.dp, 1.6.dp),
+                        brush = borderStroke.brush,
+                        shape = buttonShape
+                    )
+                } else Modifier
+            )
+            .clickable(
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = iconTint),
+                onClick = onClick
+            )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
 
@@ -752,7 +925,7 @@ fun GreenHiveSquareIconBadge(
             .clip(badgeShape)
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF2E3D12), Color(0xFF171E07))
+                    listOf(GreenHiveColors.CardSelectedTop, GreenHiveColors.CardOliveBottom)
                 )
             )
             .border(
@@ -788,6 +961,14 @@ fun GreenHiveHierarchyCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .springBounce(
+                shadowColor = GreenHiveColors.AcidLime,
+                pressedScale = 0.97f,
+                restingGlowAlpha = if (isSelected) 0.20f else 0.09f,
+                pressedGlowAlpha = 0.46f,
+                glowSpreadDp = 8.dp,
+                cornerRadiusDp = 22.dp
+            )
             .shadow(
                 elevation = if (isSelected) 10.dp else 4.dp,
                 shape = cardShape,
@@ -890,6 +1071,18 @@ fun GreenHiveControlBox(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier.springBounce(
+                        shadowColor = GreenHiveColors.AcidLime,
+                        pressedScale = 0.97f,
+                        restingGlowAlpha = if (isHighlighted) 0.18f else 0.08f,
+                        pressedGlowAlpha = 0.44f,
+                        glowSpreadDp = 7.dp,
+                        cornerRadiusDp = 20.dp
+                    )
+                } else Modifier
+            )
             .shadow(
                 elevation = if (isHighlighted) 8.dp else 4.dp,
                 shape = boxShape,

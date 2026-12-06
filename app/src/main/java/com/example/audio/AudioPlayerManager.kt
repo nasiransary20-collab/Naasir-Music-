@@ -56,12 +56,23 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
+
+data class OrbitTelemetry(
+    val angleDegrees: Float = 0.0f,
+    val panValue: Float = 0.0f
+)
+
 data class PlayerState(
     val currentSong: Song? = null,
     val isPlaying: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
+    val smartShuffleEnabled: Boolean = true,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val appVolume: Float = 1.0f,
     // 3D Audio Effects (Defaults to OFF so no effects alter playback per User Request 1)
@@ -163,9 +174,32 @@ class AudioPlayerManager(
     private val _state = MutableStateFlow(PlayerState(aaudioTelemetry = aaudioNativeEngine.getTelemetry()))
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
+    private val _progressState = MutableStateFlow(PlaybackProgress())
+    val progressState: StateFlow<PlaybackProgress> = _progressState.asStateFlow()
+
+    private val _orbitTelemetry = MutableStateFlow(OrbitTelemetry())
+    val orbitTelemetry: StateFlow<OrbitTelemetry> = _orbitTelemetry.asStateFlow()
+
+    @Volatile
+    private var latestPanValue: Float = 0.0f
+
+    val currentPositionMsNow: Long get() = _progressState.value.positionMs
+    val currentDurationMsNow: Long get() = _progressState.value.durationMs
+
+    private fun syncProgress(pos: Long, dur: Long) {
+        val safePos = pos.coerceAtLeast(0L)
+        val safeDur = dur.coerceAtLeast(0L)
+        val prev = _progressState.value
+        if (prev.positionMs != safePos || prev.durationMs != safeDur) {
+            _progressState.value = PlaybackProgress(positionMs = safePos, durationMs = safeDur)
+        }
+    }
+
     private val playlistLock = Any()
     @Volatile
     private var playlist: List<Song> = emptyList()
+    private val _activePlaylistState = MutableStateFlow<List<Song>>(emptyList())
+    val activePlaylistState: StateFlow<List<Song>> = _activePlaylistState.asStateFlow()
     private var progressJob: Job? = null
     private var virtualProgressJob: Job? = null
     private var lastPartyBroadcastTime: Long = 0L
@@ -186,10 +220,11 @@ class AudioPlayerManager(
     private var randomTargetAngleRad: Float = 0.0f
     private var randomTargetTimer: Int = 0
 
-    // For shuffle queue
+    // For shuffle queue & smart shuffle cooldown history
     @Volatile
     private var shuffledIndices: List<Int> = emptyList()
     private var currentShufflePointer: Int = 0
+    private val recentPlayedSongIds = ArrayDeque<Long>()
 
     private var isUserInitiatedPlay: Boolean = false
     @Volatile
@@ -261,19 +296,30 @@ class AudioPlayerManager(
     }
 
     private val prefsManager by lazy { SettingsPreferencesManager(context) }
+    @Volatile
+    private var lastPositionSavedAtMs: Long = 0L
 
-    fun saveCurrentPlaybackState(customPrefs: SettingsPreferencesManager? = null) {
+    fun saveCurrentPlaybackState(
+        customPrefs: SettingsPreferencesManager? = null,
+        syncCommit: Boolean = false
+    ) {
         val prefs = customPrefs ?: prefsManager
         val song = _state.value.currentSong ?: return
+        // Do not overwrite user's local last-played song with ephemeral party/virtual stream placeholders
+        if (song.id == -999L || song.id == 999999L || song.id == 888888L) return
         val pos = try {
-            mediaPlayer?.currentPosition?.toLong() ?: _state.value.currentPositionMs
+            mediaPlayer?.currentPosition?.toLong() ?: _progressState.value.positionMs
         } catch (_: Exception) {
-            _state.value.currentPositionMs
+            _progressState.value.positionMs
         }
-        prefs.saveLastPlayedSongId(song.id)
-        prefs.saveLastPositionMs(pos)
-        prefs.saveShuffleEnabled(_state.value.shuffleEnabled)
-        prefs.saveRepeatMode(_state.value.repeatMode.name)
+        prefs.saveLastPlayback(
+            songId = song.id,
+            positionMs = pos.coerceAtLeast(0L),
+            isDemo = song.isDemoTrack,
+            shuffle = _state.value.shuffleEnabled,
+            repeatModeName = _state.value.repeatMode.name,
+            commitSync = syncCommit
+        )
     }
 
     fun getPlaylist(): List<Song> = synchronized(playlistLock) { playlist }
@@ -447,6 +493,7 @@ class AudioPlayerManager(
             val filtered = playlist.filter { it.id != songId }
             if (filtered.size != playlist.size) {
                 playlist = filtered
+                _activePlaylistState.value = playlist
                 updateShuffleList()
             }
             playlist
@@ -478,6 +525,7 @@ class AudioPlayerManager(
             }
             val idsChanged = playlist.map { it.id } != effectivePlaylist.map { it.id }
             playlist = effectivePlaylist
+            _activePlaylistState.value = effectivePlaylist
             if (idsChanged) {
                 updateShuffleList()
             }
@@ -626,6 +674,7 @@ class AudioPlayerManager(
             val remainingSnapshot = synchronized(playlistLock) {
                 playlist = playlist.filter { it.id != songId }
                 allLibrarySongs = allLibrarySongs.filter { it.id != songId }
+                _activePlaylistState.value = playlist
                 updateShuffleList()
                 playlist
             }
@@ -712,6 +761,7 @@ class AudioPlayerManager(
         _state.update { it.copy(currentSong = updated) }
         synchronized(playlistLock) {
             playlist = playlist.map { if (it.id == cur.id) updated else it }
+            _activePlaylistState.value = playlist
         }
         if (MediaPlaybackService.isServiceRunning) {
             MediaPlaybackService.startOrUpdate(
@@ -724,15 +774,166 @@ class AudioPlayerManager(
         }
     }
 
-    private fun updateShuffleList() {
+    fun refreshActivePlaylistMetadata(latestLibrary: List<Song>) {
+        val dedupedLib = latestLibrary.distinctBy { it.id }
+        if (dedupedLib.isEmpty()) return
+        val libById = dedupedLib.associateBy { it.id }
+        var updatedCurrent: Song? = null
+        synchronized(playlistLock) {
+            allLibrarySongs = dedupedLib
+            if (playlist.isEmpty()) return
+            val refreshed = playlist.mapNotNull { existing ->
+                libById[existing.id]
+            }.ifEmpty { playlist }
+            val idsChanged = refreshed.map { it.id } != playlist.map { it.id }
+            playlist = refreshed
+            _activePlaylistState.value = refreshed
+            if (idsChanged) {
+                updateShuffleList()
+            }
+            val cur = _state.value.currentSong
+            if (cur != null) {
+                val match = libById[cur.id]
+                if (match != null && match != cur) {
+                    updatedCurrent = match
+                }
+            }
+        }
+        updatedCurrent?.let { updated ->
+            _state.update { it.copy(currentSong = updated) }
+            if (MediaPlaybackService.isServiceRunning) {
+                MediaPlaybackService.startOrUpdate(
+                    context = context,
+                    song = updated,
+                    isPlaying = _state.value.isPlaying,
+                    positionMs = _state.value.currentPositionMs,
+                    durationMs = _state.value.durationMs
+                )
+            }
+        }
+    }
+
+    fun playSongFromQueue(song: Song, queue: List<Song>, autoPlay: Boolean = true) {
+        val effectiveQueue = if (queue.isEmpty()) {
+            listOf(song)
+        } else {
+            val deduped = queue.distinctBy { it.id }
+            if (deduped.any { it.id == song.id }) deduped else listOf(song) + deduped
+        }
+        if (!isPartyGuest()) {
+            synchronized(playlistLock) {
+                playlist = effectiveQueue
+                _activePlaylistState.value = effectiveQueue
+                updateShuffleList(excludeSongId = song.id)
+            }
+        }
+        playSong(song, autoPlay = autoPlay)
+    }
+
+    fun playQueueShuffled(queue: List<Song>) {
+        val effectiveQueue = queue.distinctBy { it.id }
+        if (effectiveQueue.isEmpty() || isPartyGuest()) return
+        synchronized(playlistLock) {
+            playlist = effectiveQueue
+            _activePlaylistState.value = effectiveQueue
+        }
+        if (!_state.value.shuffleEnabled) {
+            toggleShuffle()
+        } else {
+            updateShuffleList(excludeSongId = _state.value.currentSong?.id)
+        }
+        val picked = pickSmartShuffledSong(effectiveQueue) ?: effectiveQueue.random()
+        playSong(picked, autoPlay = true)
+    }
+
+    private fun recordSongPlayed(songId: Long) {
+        if (songId == -999L) return
+        synchronized(playlistLock) {
+            recentPlayedSongIds.remove(songId)
+            recentPlayedSongIds.addLast(songId)
+            while (recentPlayedSongIds.size > 50) {
+                recentPlayedSongIds.removeFirst()
+            }
+        }
+    }
+
+    private fun updateShuffleList(excludeSongId: Long? = _state.value.currentSong?.id) {
         synchronized(playlistLock) {
             if (playlist.isEmpty()) {
                 shuffledIndices = emptyList()
                 currentShufflePointer = 0
                 return
             }
-            shuffledIndices = playlist.indices.shuffled()
-            currentShufflePointer = 0
+            if (playlist.size == 1) {
+                shuffledIndices = listOf(0)
+                currentShufflePointer = 0
+                return
+            }
+            if (!_state.value.smartShuffleEnabled) {
+                shuffledIndices = playlist.indices.shuffled()
+                currentShufflePointer = 0
+                return
+            }
+
+            val currentIdx = excludeSongId?.let { id -> playlist.indexOfFirst { it.id == id } } ?: -1
+            val cooldownSize = (playlist.size - 1)
+                .coerceAtMost(maxOf(1, (playlist.size * 0.55f).toInt()))
+                .coerceAtMost(20)
+            val recentWindow = recentPlayedSongIds.takeLast(cooldownSize)
+            val recentSet = recentWindow.toSet()
+
+            val remaining = playlist.indices.filter { it != currentIdx }
+            val freshIndices = remaining.filter { idx -> playlist[idx].id !in recentSet }.shuffled()
+            val cooldownIndices = remaining
+                .filter { idx -> playlist[idx].id in recentSet }
+                .sortedBy { idx ->
+                    val pos = recentWindow.indexOf(playlist[idx].id)
+                    if (pos >= 0) pos else Int.MAX_VALUE
+                }
+
+            val combined = freshIndices + cooldownIndices
+            if (currentIdx in playlist.indices) {
+                shuffledIndices = listOf(currentIdx) + combined
+                currentShufflePointer = 0
+            } else {
+                shuffledIndices = combined
+                currentShufflePointer = -1
+            }
+        }
+    }
+
+    fun setSmartShuffleEnabled(enabled: Boolean) {
+        _state.update { it.copy(smartShuffleEnabled = enabled) }
+        prefsManager.saveSmartShuffleEnabled(enabled)
+        if (_state.value.shuffleEnabled) {
+            updateShuffleList(_state.value.currentSong?.id)
+        }
+    }
+
+    fun pickSmartShuffledSong(candidates: List<Song>): Song? {
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates.first()
+        val currentId = _state.value.currentSong?.id
+        if (!_state.value.smartShuffleEnabled) {
+            return candidates.filter { it.id != currentId }.randomOrNull() ?: candidates.random()
+        }
+        val cooldownWindow = synchronized(playlistLock) {
+            val maxCd = (candidates.size - 1).coerceAtMost(maxOf(1, (candidates.size * 0.55f).toInt())).coerceAtMost(20)
+            recentPlayedSongIds.takeLast(maxCd)
+        }
+        val recentSet = buildSet {
+            addAll(cooldownWindow)
+            if (currentId != null) add(currentId)
+        }
+        val fresh = candidates.filter { it.id !in recentSet }
+        if (fresh.isNotEmpty()) {
+            return fresh.random()
+        }
+        val oldestRecent = cooldownWindow.firstOrNull { id -> id != currentId && candidates.any { it.id == id } }
+        return if (oldestRecent != null) {
+            candidates.first { it.id == oldestRecent }
+        } else {
+            candidates.filter { it.id != currentId }.randomOrNull() ?: candidates.random()
         }
     }
 
@@ -774,15 +975,31 @@ class AudioPlayerManager(
 
     fun loadSongSilently(song: Song, initialPositionMs: Long = 0L) {
         if (isPartyGuest()) return
-        if (_state.value.currentSong?.id == song.id || preparingSongId == song.id) {
+        if ((_state.value.currentSong?.id == song.id && mediaPlayer != null) || preparingSongId == song.id) {
             return
+        }
+        val safePos = if (song.durationMs > 0L) {
+            initialPositionMs.coerceIn(0L, (song.durationMs - 1000L).coerceAtLeast(0L))
+        } else {
+            initialPositionMs.coerceAtLeast(0L)
+        }
+        if (_state.value.currentSong == null) {
+            syncProgress(safePos, song.durationMs)
+            _state.update {
+                it.copy(
+                    currentSong = song,
+                    isPlaying = false,
+                    durationMs = song.durationMs,
+                    currentPositionMs = safePos
+                )
+            }
         }
         preparingSongId = song.id
         isUserInitiatedPlay = false
         prepareJob?.cancel()
         prepareJob = scope.launch(Dispatchers.IO) {
             try {
-                prepareAndSetup(song, autoPlay = false, initialSeekPos = initialPositionMs)
+                prepareAndSetup(song, autoPlay = false, initialSeekPos = safePos)
             } catch (t: Throwable) {
                 Log.w(TAG, "Silent pre-load failed: ${t.message}")
             } finally {
@@ -958,11 +1175,14 @@ class AudioPlayerManager(
                                 playNext(forceAutoPlay = true)
                             }
                         } else {
+                            val nextSong = remaining.firstOrNull()
+                            val nextDur = nextSong?.durationMs ?: 0L
+                            syncProgress(0L, nextDur)
                             _state.update {
                                 it.copy(
-                                    currentSong = remaining.firstOrNull(),
+                                    currentSong = nextSong,
                                     isPlaying = false,
-                                    durationMs = remaining.firstOrNull()?.durationMs ?: 0L,
+                                    durationMs = nextDur,
                                     currentPositionMs = 0L
                                 )
                             }
@@ -989,11 +1209,14 @@ class AudioPlayerManager(
                                         playNext(forceAutoPlay = true)
                                     }
                                 } else {
+                                    val nextSong = remaining.firstOrNull()
+                                    val nextDur = nextSong?.durationMs ?: 0L
+                                    syncProgress(0L, nextDur)
                                     _state.update {
                                         it.copy(
-                                            currentSong = remaining.firstOrNull(),
+                                            currentSong = nextSong,
                                             isPlaying = false,
-                                            durationMs = remaining.firstOrNull()?.durationMs ?: 0L,
+                                            durationMs = nextDur,
                                             currentPositionMs = 0L
                                         )
                                     }
@@ -1029,11 +1252,14 @@ class AudioPlayerManager(
                             playNext(forceAutoPlay = true)
                         }
                     } else {
+                        val nextSong = remaining.firstOrNull()
+                        val nextDur = nextSong?.durationMs ?: 0L
+                        syncProgress(0L, nextDur)
                         _state.update {
                             it.copy(
-                                currentSong = remaining.firstOrNull(),
+                                currentSong = nextSong,
                                 isPlaying = false,
-                                durationMs = remaining.firstOrNull()?.durationMs ?: 0L,
+                                durationMs = nextDur,
                                 currentPositionMs = 0L
                             )
                         }
@@ -1094,28 +1320,32 @@ class AudioPlayerManager(
                 }
                 // Immediately apply current spatial pan
                 val curPan = if (_state.value.autoRotateEnabled) {
-                    _state.value.currentPanValue * _state.value.stereoWidth
+                    latestPanValue * _state.value.stereoWidth
                 } else {
                     0.0f
                 }
                 applyVolumePan(curPan)
 
+                val initPos = initialSeekPos.coerceAtLeast(0L)
+                syncProgress(initPos, dur)
                 _state.update {
                     it.copy(
                         currentSong = song,
                         isPlaying = true,
                         durationMs = dur,
-                        currentPositionMs = initialSeekPos.coerceAtLeast(0L),
+                        currentPositionMs = initPos,
                         playSessionId = it.playSessionId + 1,
                         audioSessionId = sessionId
                     )
                 }
+                recordSongPlayed(song.id)
+                saveCurrentPlaybackState()
                 startProgressTracker()
-                notifyServiceState(song = song, isPlaying = true, pos = initialSeekPos.coerceAtLeast(0L), dur = dur)
+                notifyServiceState(song = song, isPlaying = true, pos = initPos, dur = dur)
                 if (isPartyHost()) {
                     try {
-                        com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, initialSeekPos.coerceAtLeast(0L))
-                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, initialSeekPos.coerceAtLeast(0L), dur, action = "PLAY")
+                        com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, initPos)
+                        com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, initPos, dur, action = "PLAY")
                     } catch (_: Throwable) {}
                 }
             } else {
@@ -1132,6 +1362,7 @@ class AudioPlayerManager(
                     }
                 } catch (_: Exception) {}
 
+                syncProgress(targetPos.toLong(), dur)
                 _state.update {
                     it.copy(
                         currentSong = song,
@@ -1180,6 +1411,7 @@ class AudioPlayerManager(
                         player.seekTo(target.toInt())
                     } catch (t: Throwable) {}
                 }
+                syncProgress(target, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                 _state.update { it.copy(currentPositionMs = target) }
                 notifyServiceState(pos = target)
                 saveCurrentPlaybackState()
@@ -1187,7 +1419,7 @@ class AudioPlayerManager(
                     try {
                         com.example.sync.ListenTogetherSyncManager.getInstance(context).notifySeek(target)
                         com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(
-                            _state.value.isPlaying, target, _state.value.durationMs, action = "SEEK"
+                            _state.value.isPlaying, target, currentDurationMsNow, action = "SEEK"
                         )
                     } catch (_: Throwable) {}
                 }
@@ -1206,6 +1438,7 @@ class AudioPlayerManager(
                         player.seekTo(target.toInt())
                     } catch (t: Throwable) {}
                 }
+                syncProgress(target, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                 _state.update { it.copy(currentPositionMs = target) }
                 notifyServiceState(pos = target)
             } catch (t: Throwable) {
@@ -1223,9 +1456,12 @@ class AudioPlayerManager(
         val player = mediaPlayer
         if (player == null) {
             if (_state.value.currentSong?.id == -999L) {
-                val curPos = _state.value.currentPositionMs
+                val curPos = _progressState.value.positionMs
                 if (abs(curPos - targetPositionMs) > 150L) {
-                    _state.update { it.copy(currentPositionMs = targetPositionMs.coerceIn(0L, it.durationMs)) }
+                    val dur = _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs)
+                    val clamped = targetPositionMs.coerceIn(0L, dur)
+                    syncProgress(clamped, dur)
+                    _state.update { it.copy(currentPositionMs = clamped) }
                 }
             }
             return
@@ -1235,7 +1471,7 @@ class AudioPlayerManager(
             val realPlaying = try { player.isPlaying } catch (_: Throwable) { false }
             if (!realPlaying && !_state.value.isPlaying) return
 
-            val curPos = try { player.currentPosition.toLong() } catch (_: Throwable) { _state.value.currentPositionMs }
+            val curPos = try { player.currentPosition.toLong() } catch (_: Throwable) { _progressState.value.positionMs }
             val drift = curPos - targetPositionMs // positive = guest ahead, negative = guest behind
             val absDrift = abs(drift)
             val nowMs = android.os.SystemClock.elapsedRealtime()
@@ -1245,7 +1481,9 @@ class AudioPlayerManager(
                 lastSeekSnapTimeMs = nowMs
                 val snapTarget = targetPositionMs.coerceAtLeast(0L).toInt()
                 try { player.seekTo(snapTarget) } catch (_: Throwable) {}
-                _state.update { it.copy(currentPositionMs = targetPositionMs.coerceAtLeast(0L)) }
+                val dur = _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs)
+                syncProgress(snapTarget.toLong(), dur)
+                _state.update { it.copy(currentPositionMs = snapTarget.toLong()) }
                 if (lastSyncSpeedApplied != 1.0f) {
                     val params = try { player.playbackParams } catch (_: Throwable) { PlaybackParams() }
                     params.speed = 1.0f
@@ -1336,13 +1574,37 @@ class AudioPlayerManager(
         val nextSong: Song = synchronized(playlistLock) {
             if (playlist.isEmpty()) return
             if (_state.value.shuffleEnabled) {
-                if (shuffledIndices.isEmpty() || shuffledIndices.size != playlist.size) updateShuffleList()
+                current?.id?.let { recordSongPlayed(it) }
+                if (shuffledIndices.isEmpty() || shuffledIndices.size != playlist.size) {
+                    updateShuffleList(current?.id)
+                }
                 if (shuffledIndices.isEmpty()) {
                     playlist.first()
                 } else {
-                    currentShufflePointer = (currentShufflePointer + 1) % shuffledIndices.size
+                    val nextPtr = currentShufflePointer + 1
+                    if (_state.value.smartShuffleEnabled && nextPtr >= shuffledIndices.size && playlist.size > 1) {
+                        updateShuffleList(current?.id)
+                        currentShufflePointer = if (current != null && shuffledIndices.size > 1 && playlist.getOrNull(shuffledIndices.first())?.id == current.id) {
+                            1
+                        } else {
+                            0
+                        }
+                    } else {
+                        currentShufflePointer = if (nextPtr < 0) 0 else nextPtr % shuffledIndices.size
+                    }
                     val targetIdx = shuffledIndices.getOrElse(currentShufflePointer) { 0 }
-                    playlist.getOrElse(targetIdx) { playlist.first() }
+                    val candidate = playlist.getOrElse(targetIdx) { playlist.first() }
+                    if (_state.value.smartShuffleEnabled && playlist.size > 1 && candidate.id == current?.id) {
+                        val altIdx = (shuffledIndices.indexOfFirst { idx -> playlist.getOrNull(idx)?.id != current.id })
+                        if (altIdx >= 0) {
+                            currentShufflePointer = altIdx
+                            playlist[shuffledIndices[altIdx]]
+                        } else {
+                            candidate
+                        }
+                    } else {
+                        candidate
+                    }
                 }
             } else {
                 val currentIdx = playlist.indexOfFirst { it.id == current?.id }
@@ -1380,7 +1642,7 @@ class AudioPlayerManager(
         val prevSong: Song = synchronized(playlistLock) {
             if (playlist.isEmpty()) return
             if (_state.value.shuffleEnabled) {
-                if (shuffledIndices.isEmpty() || shuffledIndices.size != playlist.size) updateShuffleList()
+                if (shuffledIndices.isEmpty() || shuffledIndices.size != playlist.size) updateShuffleList(current?.id)
                 if (shuffledIndices.isEmpty()) {
                     playlist.first()
                 } else {
@@ -1496,11 +1758,25 @@ class AudioPlayerManager(
             return
         }
         scope.launch(Dispatchers.Main.immediate) {
-            val current = _state.value.currentSong ?: playlist.firstOrNull() ?: return@launch
+            val existingCurrent = _state.value.currentSong
+            val savedSongId = if (existingCurrent == null) prefsManager.loadLastPlayedSongId() else null
+            val restoredFromPrefs = if (savedSongId != null) {
+                synchronized(playlistLock) {
+                    playlist.find { it.id == savedSongId } ?: allLibrarySongs.find { it.id == savedSongId }
+                }
+            } else {
+                null
+            }
+            val current = existingCurrent ?: restoredFromPrefs ?: playlist.firstOrNull() ?: return@launch
+            val resumePosMs = if (existingCurrent == null && restoredFromPrefs != null) {
+                prefsManager.loadLastPositionMs()
+            } else {
+                currentPositionMsNow
+            }
             val player = mediaPlayer
             if (player == null) {
                 isUserInitiatedPlay = true
-                playSong(current, autoPlay = true)
+                playSong(current, autoPlay = true, initialPositionMs = resumePosMs)
                 return@launch
             }
             try {
@@ -1514,18 +1790,19 @@ class AudioPlayerManager(
                 }
                 applyPlaybackParams()
                 val curPan = if (_state.value.autoRotateEnabled) {
-                    _state.value.currentPanValue * _state.value.stereoWidth
+                    latestPanValue * _state.value.stereoWidth
                 } else {
                     0.0f
                 }
                 applyVolumePan(curPan)
                 _state.update { it.copy(isPlaying = true, audioSessionId = sessionId) }
+                saveCurrentPlaybackState()
                 startProgressTracker()
                 VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(true)
                 notifyServiceState(song = _state.value.currentSong ?: current, isPlaying = true)
                 try {
-                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, _state.value.currentPositionMs)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, _state.value.currentPositionMs, _state.value.durationMs, action = "PLAY")
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(true, currentPositionMsNow)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(true, currentPositionMsNow, currentDurationMsNow, action = "PLAY")
                 } catch (_: Throwable) {}
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start player", e)
@@ -1551,8 +1828,8 @@ class AudioPlayerManager(
             notifyServiceState(song = _state.value.currentSong, isPlaying = false)
             if (isPartyHost()) {
                 try {
-                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(false, _state.value.currentPositionMs)
-                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, _state.value.currentPositionMs, _state.value.durationMs, action = "PAUSE")
+                    com.example.sync.ListenTogetherSyncManager.getInstance(context).notifyPlaybackStateChanged(false, currentPositionMsNow)
+                    com.example.sync.CloudPartySyncManager.getInstance(context).notifyHostPlaybackChanged(false, currentPositionMsNow, currentDurationMsNow, action = "PAUSE")
                 } catch (_: Throwable) {}
             }
         }
@@ -1564,14 +1841,14 @@ class AudioPlayerManager(
         if (_state.value.isDvcEnabled) {
             customAudioEngine64Bit.calibrateHardwareStreamVolume()
         }
-        applyVolumePan(pan = _state.value.currentPanValue, immediate = true)
+        applyVolumePan(pan = latestPanValue, immediate = true)
     }
 
     private fun notifyServiceState(
         song: Song? = _state.value.currentSong,
         isPlaying: Boolean = _state.value.isPlaying,
-        pos: Long = _state.value.currentPositionMs,
-        dur: Long = _state.value.durationMs
+        pos: Long = currentPositionMsNow,
+        dur: Long = currentDurationMsNow
     ) {
         if (song != null) {
             if (isPlaying || MediaPlaybackService.isServiceRunning) {
@@ -1714,13 +1991,13 @@ class AudioPlayerManager(
                     while (isActive) {
                         val p = mediaPlayer
                         if (p != null) {
-                            val cur = try { p.currentPosition.toLong() } catch (e: Throwable) { _state.value.currentPositionMs }
+                            val cur = try { p.currentPosition.toLong() } catch (e: Throwable) { _progressState.value.positionMs }
                             // Step backward by 1500ms every 120ms (~12.5x rewind rate)
                             val target = (cur - 1500L).coerceAtLeast(0L)
                             try {
                                 p.seekTo(target.toInt())
                             } catch (e: Throwable) {}
-                            _state.update { it.copy(currentPositionMs = target) }
+                            syncProgress(target, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                             if (target <= 0L) {
                                 break
                             }
@@ -1789,6 +2066,7 @@ class AudioPlayerManager(
                 val current = _state.value.currentSong
                 val currentIndex = playlist.indexOfFirst { it.id == current?.id }
                 if (!_state.value.shuffleEnabled && currentIndex == playlist.size - 1) {
+                    syncProgress(0L, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                     _state.update { it.copy(isPlaying = false, currentPositionMs = 0L) }
                 } else {
                     playNext(forceAutoPlay = true)
@@ -2445,6 +2723,8 @@ class AudioPlayerManager(
     fun setAutoRotateEnabled(enabled: Boolean) {
         if (!enabled) {
             orbitAngleRad = 0.0f
+            latestPanValue = 0.0f
+            _orbitTelemetry.value = OrbitTelemetry()
             _state.update {
                 it.copy(
                     autoRotateEnabled = false,
@@ -3126,6 +3406,8 @@ class AudioPlayerManager(
 
     fun resetSpatialEffects() {
         orbitAngleRad = 0.0f
+        latestPanValue = 0.0f
+        _orbitTelemetry.value = OrbitTelemetry()
         _state.update {
             it.copy(
                 autoRotateEnabled = false,
@@ -3147,6 +3429,8 @@ class AudioPlayerManager(
 
     fun resetAudioSettings() {
         orbitAngleRad = 0.0f
+        latestPanValue = 0.0f
+        _orbitTelemetry.value = OrbitTelemetry()
         _state.update {
             it.copy(
                 autoRotateEnabled = false,
@@ -3179,6 +3463,7 @@ class AudioPlayerManager(
         equalizerState: EqualizerState,
         favorites: Set<Long>,
         shuffle: Boolean = false,
+        smartShuffle: Boolean = prefsManager.loadSmartShuffleEnabled(),
         repeat: RepeatMode = RepeatMode.OFF,
         appVolume: Float = 1.0f
     ) {
@@ -3187,6 +3472,7 @@ class AudioPlayerManager(
                 equalizerState = equalizerState,
                 favoriteIds = favorites,
                 shuffleEnabled = shuffle,
+                smartShuffleEnabled = smartShuffle,
                 repeatMode = repeat,
                 appVolume = appVolume.coerceIn(0f, 1f)
             )
@@ -3301,15 +3587,14 @@ class AudioPlayerManager(
                         val effectivePan = ((rawPan * currentState.stereoWidth * (currentState.binauralWidener / 1.25f) * virtualizerWidening) + pingPongOffset)
                             .coerceIn(-1.0f, 1.0f)
 
-                        // Update UI Radar telemetry smoothly (when angle changed by >= 1 deg)
-                        if (abs(angleDegrees - lastUiUpdateAngle) >= 1.0f) {
+                        // Update UI Radar telemetry smoothly via isolated OrbitTelemetry flow (avoids full-app recomposition)
+                        latestPanValue = rawPan
+                        if (abs(angleDegrees - lastUiUpdateAngle) >= 1.5f) {
                             lastUiUpdateAngle = angleDegrees
-                            _state.update {
-                                it.copy(
-                                    currentAngleDegrees = angleDegrees,
-                                    currentPanValue = rawPan
-                                )
-                            }
+                            _orbitTelemetry.value = OrbitTelemetry(
+                                angleDegrees = angleDegrees,
+                                panValue = rawPan
+                            )
                         }
 
                         // Apply volume pan to MediaPlayer if playing
@@ -3473,13 +3758,27 @@ class AudioPlayerManager(
                     if (player != null && realIsPlaying) {
                         val pos = player.currentPosition.toLong()
                         val isVirtualSong = _state.value.currentSong?.id == -999L
-                        val dur = if (isVirtualSong) _state.value.durationMs else player.duration.toLong().coerceAtLeast(pos)
-                        _state.update {
-                            it.copy(currentPositionMs = pos, durationMs = dur)
+                        val dur = if (isVirtualSong) _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs) else player.duration.toLong().coerceAtLeast(pos)
+                        syncProgress(pos, dur)
+
+                        // Periodically persist playback position (~2s) so swipe-kill / process death retains exact timestamp
+                        val now = System.currentTimeMillis()
+                        if (now - lastPositionSavedAtMs >= 2000L) {
+                            lastPositionSavedAtMs = now
+                            val activeSong = _state.value.currentSong
+                            if (activeSong != null && activeSong.id != -999L && activeSong.id != 999999L && activeSong.id != 888888L) {
+                                prefsManager.saveLastPlayback(
+                                    songId = activeSong.id,
+                                    positionMs = pos.coerceAtLeast(0L),
+                                    isDemo = activeSong.isDemoTrack,
+                                    shuffle = _state.value.shuffleEnabled,
+                                    repeatModeName = _state.value.repeatMode.name,
+                                    commitSync = false
+                                )
+                            }
                         }
 
                         // Broadcast periodic playback progress to Listen Together party (every 800ms for tight sync)
-                        val now = System.currentTimeMillis()
                         if (now - lastPartyBroadcastTime >= 800L) {
                             lastPartyBroadcastTime = now
                             try {
@@ -3493,7 +3792,15 @@ class AudioPlayerManager(
                 } catch (t: Throwable) {
                     // Ignore transition states
                 }
-                delay(100)
+                val isUiOrFloatingVisible = FloatingPlayerService.isAppInForeground ||
+                    FloatingPlayerService.isRunning ||
+                    FloatingPlayerService.isPreviewMode
+                val pollDelayMs = when {
+                    isUiOrFloatingVisible -> 250L
+                    isInActiveParty() -> 600L
+                    else -> 950L
+                }
+                delay(pollDelayMs)
             }
         }
     }
@@ -3539,6 +3846,7 @@ class AudioPlayerManager(
         )
 
         if (isTrackChanged) {
+            syncProgress(safePos, safeDur)
             _state.update {
                 it.copy(
                     currentSong = virtualSong,
@@ -3549,13 +3857,15 @@ class AudioPlayerManager(
                 )
             }
         } else {
-            val curPos = _state.value.currentPositionMs
+            val curPos = _progressState.value.positionMs
             val shouldAdjustPos = !isPlaying || abs(curPos - safePos) > 200L
+            val nextPos = if (shouldAdjustPos) safePos else curPos
+            syncProgress(nextPos, safeDur)
             _state.update {
                 it.copy(
                     currentSong = virtualSong,
                     durationMs = safeDur,
-                    currentPositionMs = if (shouldAdjustPos) safePos else curPos,
+                    currentPositionMs = nextPos,
                     isPlaying = isPlaying
                 )
             }
@@ -3573,10 +3883,15 @@ class AudioPlayerManager(
         if (virtualProgressJob?.isActive == true) return
         virtualProgressJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive) {
-                delay(100L)
+                val isUiOrFloatingVisible = FloatingPlayerService.isAppInForeground ||
+                    FloatingPlayerService.isRunning ||
+                    FloatingPlayerService.isPreviewMode
+                val stepMs = if (isUiOrFloatingVisible) 250L else 600L
+                delay(stepMs)
                 if (_state.value.currentSong?.id == -999L && _state.value.isPlaying) {
-                    val nextPos = (_state.value.currentPositionMs + 100L).coerceAtMost(_state.value.durationMs)
-                    _state.update { it.copy(currentPositionMs = nextPos) }
+                    val dur = _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs)
+                    val nextPos = (_progressState.value.positionMs + stepMs).coerceAtMost(dur)
+                    syncProgress(nextPos, dur)
                 }
             }
         }

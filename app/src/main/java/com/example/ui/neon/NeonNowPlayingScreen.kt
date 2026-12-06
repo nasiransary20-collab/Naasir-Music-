@@ -51,10 +51,14 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
+import com.example.ui.components.LocalAppButtonStyleSettings
 import com.example.ui.components.Text
+import com.example.ui.components.resolveOrbShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -84,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.ui.components.springBounce
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -168,6 +173,12 @@ fun NeonNowPlayingScreen(
     val effectiveDuration = durationMs.coerceAtLeast(currentSong?.durationMs ?: 0L).coerceAtLeast(1L)
     val progressRatio = (currentPositionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
     val progressPercent = (progressRatio * 100f).roundToInt().coerceIn(0, 100)
+    val trackIndex = if (currentSong != null) allSongs.indexOfFirst { it.id == currentSong.id } else -1
+    val songCountText = when {
+        trackIndex >= 0 && allSongs.isNotEmpty() -> "${trackIndex + 1} / ${allSongs.size}"
+        allSongs.isNotEmpty() -> "1 / ${allSongs.size}"
+        else -> "0 / 0"
+    }
     val formatLabel = remember(currentSong?.uri, currentSong?.title) {
         detectAudioFormatLabel(currentSong)
     }
@@ -244,7 +255,7 @@ fun NeonNowPlayingScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 36.dp),
+                                .padding(horizontal = 52.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -289,6 +300,14 @@ fun NeonNowPlayingScreen(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .size(44.dp)
+                                .springBounce(
+                                    isCircle = true,
+                                    shadowColor = if (isFavorite) NeonUiColors.PinkNeon else NeonUiColors.PurpleNeon,
+                                    pressedScale = 0.82f,
+                                    restingGlowAlpha = if (isFavorite) 0.28f else 0.10f,
+                                    pressedGlowAlpha = 0.62f,
+                                    glowSpreadDp = 8.dp
+                                )
                                 .testTag("now_playing_heart_button")
                         ) {
                             Icon(
@@ -338,6 +357,7 @@ fun NeonNowPlayingScreen(
                     NeonCapsuleSeekBar(
                         currentPositionMs = currentPositionMs,
                         durationMs = effectiveDuration,
+                        songCountText = songCountText,
                         onSeekTo = { if (!isPartyGuest) onSeekTo(it) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -370,7 +390,7 @@ fun NeonNowPlayingScreen(
                             Icon(
                                 imageVector = Icons.Default.Shuffle,
                                 contentDescription = "Shuffle",
-                                tint = if (shuffleEnabled) Color.White else Color(0xFFCBD5E1),
+                                tint = LocalContentColor.current,
                                 modifier = Modifier.size(23.dp)
                             )
                         }
@@ -386,7 +406,7 @@ fun NeonNowPlayingScreen(
                             Icon(
                                 imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                                 contentDescription = "Repeat: ${repeatMode.name}",
-                                tint = if (repeatMode != RepeatMode.OFF) Color.White else Color(0xFFCBD5E1),
+                                tint = LocalContentColor.current,
                                 modifier = Modifier.size(23.dp)
                             )
                         }
@@ -412,51 +432,103 @@ fun NeonNowPlayingScreen(
                             Icon(
                                 imageVector = Icons.Default.FastRewind,
                                 contentDescription = "Previous Track",
-                                tint = Color(0xFFCBD5E1),
+                                tint = LocalContentColor.current,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
 
                         // Large Center Cosmic Play/Pause Orb
+                        val btnStyle = LocalAppButtonStyleSettings.current
+                        val neonPlayDefaultSurface = Color(0xFF15192B)
+                        val neonPlayHostSurface = NeonUiColors.BackdropMid
+                        val neonPlayShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+                        val neonPlayGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(NeonUiColors.MagentaNeon) else NeonUiColors.MagentaNeon
+                        val neonPlayCornerDp = if (btnStyle.isEnabled) btnStyle.resolveCornerDp() else 40.dp
+                        val neonPlayBg = if (btnStyle.isEnabled) {
+                            btnStyle.resolveBackgroundBrush(
+                                primaryFallback = NeonUiColors.PurpleNeon,
+                                secondaryFallback = NeonUiColors.CyanBright,
+                                surfaceColor = neonPlayHostSurface
+                            )
+                        } else {
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF281E4B), neonPlayDefaultSurface)
+                            )
+                        }
+                        val neonPlayBorder = if (btnStyle.isEnabled) {
+                            btnStyle.resolveBorderStroke(
+                                primaryFallback = NeonUiColors.CyanBright,
+                                surfaceColor = neonPlayHostSurface
+                            )
+                        } else {
+                            BorderStroke(
+                                width = 3.dp,
+                                brush = Brush.sweepGradient(
+                                    listOf(
+                                        NeonUiColors.PurpleNeon,
+                                        NeonUiColors.CyanBright,
+                                        NeonUiColors.MagentaNeon,
+                                        NeonUiColors.PurpleNeon
+                                    )
+                                )
+                            )
+                        }
+                        val neonPlayIconTint = if (btnStyle.isEnabled) {
+                            btnStyle.resolveContentColor(
+                                primaryFallback = NeonUiColors.PurpleNeon,
+                                textFallback = Color.White,
+                                surfaceColor = neonPlayHostSurface
+                            )
+                        } else {
+                            NeonUiColors.CyanBright
+                        }
+                        val neonPlayRestingGlow = when {
+                            btnStyle.isEnabled && !btnStyle.glowEnabled -> 0f
+                            btnStyle.isEnabled -> if (isPlaying) 0.20f else 0.10f
+                            else -> if (isPlaying) 0.30f else 0.16f
+                        }
                         Box(
                             modifier = Modifier
                                 .size(80.dp)
-                                .drawBehind {
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                NeonUiColors.PurpleNeon.copy(alpha = 0.55f),
-                                                NeonUiColors.MagentaNeon.copy(alpha = 0.25f),
-                                                Color.Transparent
+                                .springBounce(
+                                    enabled = !isPartyGuest,
+                                    isCircle = neonPlayShape == CircleShape,
+                                    shape = neonPlayShape,
+                                    shadowColor = neonPlayGlow,
+                                    pressedScale = 0.88f,
+                                    restingGlowAlpha = neonPlayRestingGlow,
+                                    pressedGlowAlpha = if (btnStyle.isEnabled) 0.48f else 0.68f,
+                                    glowSpreadDp = if (btnStyle.isEnabled) 7.dp else 12.dp,
+                                    cornerRadiusDp = neonPlayCornerDp
+                                )
+                                .then(
+                                    if (!btnStyle.isEnabled) {
+                                        Modifier
+                                            .drawBehind {
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        colors = listOf(
+                                                            neonPlayGlow.copy(alpha = 0.55f),
+                                                            NeonUiColors.MagentaNeon.copy(alpha = 0.25f),
+                                                            Color.Transparent
+                                                        )
+                                                    ),
+                                                    radius = size.minDimension * 0.68f
+                                                )
+                                            }
+                                            .shadow(
+                                                elevation = 14.dp,
+                                                shape = neonPlayShape,
+                                                ambientColor = neonPlayGlow,
+                                                spotColor = neonPlayGlow
                                             )
-                                        ),
-                                        radius = size.minDimension * 0.68f
-                                    )
-                                }
-                                .shadow(
-                                    elevation = 14.dp,
-                                    shape = CircleShape,
-                                    ambientColor = NeonUiColors.PurpleNeon,
-                                    spotColor = NeonUiColors.MagentaNeon
+                                    } else {
+                                        Modifier
+                                    }
                                 )
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(Color(0xFF281E4B), Color(0xFF15192B))
-                                    )
-                                )
-                                .border(
-                                    width = 3.dp,
-                                    brush = Brush.sweepGradient(
-                                        listOf(
-                                            NeonUiColors.PurpleNeon,
-                                            NeonUiColors.CyanBright,
-                                            NeonUiColors.MagentaNeon,
-                                            NeonUiColors.PurpleNeon
-                                        )
-                                    ),
-                                    shape = CircleShape
-                                )
+                                .clip(neonPlayShape)
+                                .background(neonPlayBg)
+                                .then(if (neonPlayBorder != null) Modifier.border(neonPlayBorder, neonPlayShape) else Modifier)
                                 .clickable(enabled = !isPartyGuest) { onTogglePlayPause() }
                                 .testTag("play_pause_button"),
                             contentAlignment = Alignment.Center
@@ -464,7 +536,7 @@ fun NeonNowPlayingScreen(
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = NeonUiColors.CyanBright,
+                                tint = neonPlayIconTint,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
@@ -482,7 +554,7 @@ fun NeonNowPlayingScreen(
                             Icon(
                                 imageVector = Icons.Default.FastForward,
                                 contentDescription = "Next Track",
-                                tint = Color(0xFFCBD5E1),
+                                tint = LocalContentColor.current,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -494,7 +566,7 @@ fun NeonNowPlayingScreen(
             if (localSearchQuery.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFFEAEFF6).copy(alpha = 0.97f),
+                    color = NeonUiColors.CardTop.copy(alpha = 0.97f),
                     border = BorderStroke(1.dp, NeonUiColors.SearchBorderBrush),
                     shadowElevation = 12.dp,
                     modifier = Modifier
@@ -838,6 +910,7 @@ private fun NeonAcousticRulerTicks(progressRatio: Float) {
 private fun NeonCapsuleSeekBar(
     currentPositionMs: Long,
     durationMs: Long,
+    songCountText: String = "",
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -846,11 +919,13 @@ private fun NeonCapsuleSeekBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragRatio by remember { mutableFloatStateOf(baseRatio) }
     val displayRatio = if (isDragging) dragRatio else baseRatio
+    val displayPosMs = if (isDragging) (dragRatio * safeDuration).toLong() else currentPositionMs
 
     BoxWithConstraints(
         modifier = modifier
+            .fillMaxWidth()
             .height(34.dp)
-            .pointerInput(safeDuration) {
+                .pointerInput(safeDuration) {
                 detectTapGestures { offset ->
                     val ratio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                     onSeekTo((ratio * safeDuration).toLong())
@@ -914,10 +989,11 @@ private fun NeonCapsuleSeekBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatMs(if (isDragging) (dragRatio * safeDuration).toLong() else currentPositionMs),
+                    text = formatMs(displayPosMs),
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.testTag("current_playback_timestamp")
                 )
                 Text(
@@ -925,7 +1001,31 @@ private fun NeonCapsuleSeekBar(
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.testTag("total_duration_timestamp")
+                )
+            }
+
+            if (songCountText.isNotBlank()) {
+                Text(
+                    text = songCountText,
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.2.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(
+                        fontFeatureSettings = "tnum",
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 2f
+                        )
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .testTag("neon_song_count")
                 )
             }
         }
@@ -958,40 +1058,96 @@ private fun NeonOrbControlButton(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    val auraAlpha = if (isHighlighted) 0.55f else 0.30f
+    val btnStyle = LocalAppButtonStyleSettings.current
+    val orbHostSurface = NeonUiColors.BackdropMid
+    val orbShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+    val resolvedGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(glowColor) else glowColor
+    val cornerDp = if (btnStyle.isEnabled) btnStyle.resolveCornerDp() else size / 2
+    val bgBrush = if (btnStyle.isEnabled) {
+        btnStyle.resolveBackgroundBrush(
+            primaryFallback = glowColor,
+            secondaryFallback = NeonUiColors.PurpleNeon,
+            isOutlinedVariant = !isHighlighted,
+            surfaceColor = orbHostSurface
+        )
+    } else if (isHighlighted) {
+        Brush.radialGradient(colors = listOf(glowColor.copy(alpha = 0.40f), Color(0xFF2B204A)))
+    } else {
+        Brush.radialGradient(colors = listOf(Color(0xFF1F2336), Color(0xFF131624)))
+    }
+    val orbBorder = if (btnStyle.isEnabled) {
+        btnStyle.resolveBorderStroke(
+            primaryFallback = glowColor,
+            isOutlinedVariant = !isHighlighted,
+            surfaceColor = orbHostSurface
+        )
+    } else {
+        BorderStroke(
+            width = if (isHighlighted) 2.2.dp else 1.2.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    glowColor.copy(alpha = if (isHighlighted) 1f else 0.34f),
+                    NeonUiColors.PurpleNeon.copy(alpha = if (isHighlighted) 1f else 0.30f)
+                )
+            )
+        )
+    }
+    val resolvedIconTint = if (btnStyle.isEnabled) {
+        btnStyle.resolveContentColor(
+            primaryFallback = glowColor,
+            textFallback = Color.White,
+            isOutlinedVariant = !isHighlighted,
+            surfaceColor = orbHostSurface
+        )
+    } else {
+        if (isHighlighted) Color.White else Color(0xFFCBD5E1)
+    }
+    val auraAlpha = if (isHighlighted) 0.58f else 0.14f
+    val restingGlow = when {
+        btnStyle.isEnabled && !btnStyle.glowEnabled -> 0f
+        btnStyle.isEnabled -> if (isHighlighted) 0.16f else 0.06f
+        else -> if (isHighlighted) 0.26f else 0.10f
+    }
     Box(
         modifier = Modifier
             .size(size)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glowColor.copy(alpha = auraAlpha), Color.Transparent)
-                    ),
-                    radius = this.size.minDimension * 0.72f
-                )
-            }
-            .shadow(8.dp, CircleShape, ambientColor = glowColor, spotColor = glowColor)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF26203E), Color(0xFF171828))
-                )
+            .springBounce(
+                enabled = enabled,
+                isCircle = orbShape == CircleShape,
+                shape = orbShape,
+                shadowColor = resolvedGlow,
+                pressedScale = 0.86f,
+                restingGlowAlpha = restingGlow,
+                pressedGlowAlpha = if (btnStyle.isEnabled) 0.44f else 0.58f,
+                glowSpreadDp = if (btnStyle.isEnabled) 5.dp else 8.dp,
+                cornerRadiusDp = cornerDp
             )
-            .border(
-                width = 2.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        glowColor.copy(alpha = if (isHighlighted) 1f else 0.7f),
-                        NeonUiColors.PurpleNeon.copy(alpha = if (isHighlighted) 1f else 0.65f)
-                    )
-                ),
-                shape = CircleShape
+            .then(
+                if (!btnStyle.isEnabled) {
+                    Modifier
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(resolvedGlow.copy(alpha = auraAlpha), Color.Transparent)
+                                ),
+                                radius = this.size.minDimension * 0.72f
+                            )
+                        }
+                        .shadow(8.dp, orbShape, ambientColor = resolvedGlow, spotColor = resolvedGlow)
+                } else {
+                    Modifier
+                }
             )
+            .clip(orbShape)
+            .background(bgBrush)
+            .then(if (orbBorder != null) Modifier.border(orbBorder, orbShape) else Modifier)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        content()
+        CompositionLocalProvider(LocalContentColor provides resolvedIconTint) {
+            content()
+        }
     }
 }
 
@@ -1007,26 +1163,78 @@ private fun NeonHoldableOrbButton(
     testTag: String,
     content: @Composable () -> Unit
 ) {
+    val btnStyle = LocalAppButtonStyleSettings.current
+    val holdDefaultSurface = Color(0xFF171A27)
+    val holdHostSurface = NeonUiColors.BackdropMid
+    val orbShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+    val resolvedGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(glowColor) else glowColor
+    val cornerDp = if (btnStyle.isEnabled) btnStyle.resolveCornerDp() else size / 2
+    val bgBrush = if (btnStyle.isEnabled) {
+        btnStyle.resolveBackgroundBrush(
+            primaryFallback = NeonUiColors.CyanBright,
+            secondaryFallback = NeonUiColors.PurpleNeon,
+            isOutlinedVariant = !isActiveGlow,
+            surfaceColor = holdHostSurface
+        )
+    } else {
+        Brush.radialGradient(colors = listOf(Color(0xFF242738), holdDefaultSurface))
+    }
+    val orbBorder = if (btnStyle.isEnabled) {
+        btnStyle.resolveBorderStroke(
+            primaryFallback = NeonUiColors.CyanBright,
+            isOutlinedVariant = !isActiveGlow,
+            surfaceColor = holdHostSurface
+        )
+    } else {
+        BorderStroke(
+            width = 2.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    if (isActiveGlow) NeonUiColors.CyanBright else Color.White.copy(alpha = 0.75f),
+                    if (isActiveGlow) NeonUiColors.PurpleNeon else Color(0xFF94A3B8).copy(alpha = 0.55f)
+                )
+            )
+        )
+    }
+    val resolvedIconTint = if (btnStyle.isEnabled) {
+        btnStyle.resolveContentColor(
+            primaryFallback = NeonUiColors.CyanBright,
+            textFallback = Color.White,
+            isOutlinedVariant = !isActiveGlow,
+            surfaceColor = holdHostSurface
+        )
+    } else {
+        Color(0xFFCBD5E1)
+    }
+    val restingGlow = when {
+        btnStyle.isEnabled && !btnStyle.glowEnabled -> 0f
+        btnStyle.isEnabled -> if (isActiveGlow) 0.18f else 0.06f
+        else -> if (isActiveGlow) 0.26f else 0.12f
+    }
     Box(
         modifier = Modifier
             .size(size)
-            .shadow(8.dp, CircleShape, ambientColor = if (isActiveGlow) glowColor else Color(0xFF94A3B8))
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF242738), Color(0xFF171A27))
-                )
+            .springBounce(
+                enabled = enabled,
+                isCircle = orbShape == CircleShape,
+                shape = orbShape,
+                shadowColor = if (isActiveGlow || btnStyle.isEnabled) resolvedGlow else NeonUiColors.CyanBright,
+                pressedScale = 0.86f,
+                restingGlowAlpha = restingGlow,
+                pressedGlowAlpha = if (btnStyle.isEnabled) 0.44f else 0.56f,
+                glowSpreadDp = if (btnStyle.isEnabled) 5.dp else 8.dp,
+                cornerRadiusDp = cornerDp
             )
-            .border(
-                width = 2.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        if (isActiveGlow) NeonUiColors.CyanBright else Color.White.copy(alpha = 0.75f),
-                        if (isActiveGlow) NeonUiColors.PurpleNeon else Color(0xFF94A3B8).copy(alpha = 0.55f)
-                    )
-                ),
-                shape = CircleShape
+            .then(
+                if (!btnStyle.isEnabled) {
+                    Modifier.shadow(8.dp, orbShape, ambientColor = if (isActiveGlow) resolvedGlow else Color(0xFF94A3B8))
+                } else {
+                    Modifier
+                }
             )
+            .clip(orbShape)
+            .background(bgBrush)
+            .then(if (orbBorder != null) Modifier.border(orbBorder, orbShape) else Modifier)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(
@@ -1041,7 +1249,9 @@ private fun NeonHoldableOrbButton(
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        content()
+        CompositionLocalProvider(LocalContentColor provides resolvedIconTint) {
+            content()
+        }
     }
 }
 

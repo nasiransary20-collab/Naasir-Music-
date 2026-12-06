@@ -69,11 +69,11 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import com.example.ui.components.TextButton
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
-import androidx.compose.material3.Button
+import com.example.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -83,13 +83,15 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import com.example.ui.components.LocalBypassAppTextColorOverride
 import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +113,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -136,11 +139,17 @@ import com.example.model.LocalAppThemePalette
 import com.example.model.Song
 import com.example.model.SongSortOption
 import com.example.ui.components.EqualizerBars
+import com.example.ui.components.LocalIsNeoLight
+import com.example.ui.components.NeoLightColors
+import com.example.ui.components.neoLightCardSurface
+import com.example.ui.components.springBounce
 import com.example.ui.theme.CardDark
 import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.PurpleNeon
 import com.example.util.AppImageLoader
+import com.example.util.SongLanguage
+import com.example.util.SongLanguageClassifier
 
 @Composable
 fun LibraryScreen(
@@ -152,6 +161,7 @@ fun LibraryScreen(
     currentSong: Song?,
     isPlaying: Boolean,
     isScanning: Boolean,
+    isLoadingLibrary: Boolean = false,
     searchQuery: String,
     hasStoragePermission: Boolean,
     favoriteIds: Set<Long> = emptySet(),
@@ -162,22 +172,25 @@ fun LibraryScreen(
     onSortOptionSelected: (SongSortOption) -> Unit = {},
     onSelectCategory: (LibraryCategory) -> Unit = {},
     onSearchChange: (String) -> Unit,
-    onSongClick: (Song) -> Unit,
-    onShuffleAllClick: () -> Unit,
+    onSongClick: (Song, List<Song>, Boolean) -> Unit,
+    onShuffleAllClick: (List<Song>, Boolean) -> Unit,
     onRescanClick: () -> Unit,
     onRequestPermissionClick: () -> Unit,
     onToggleFavorite: (Long) -> Unit = {},
     onRenameSong: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeleteSong: (Long) -> Unit = {},
     onSetCustomAlbumArt: (Long, android.net.Uri) -> Unit = { _, _ -> },
+    onSetSongLanguage: (Long, SongLanguage?) -> Unit = { _, _ -> },
     onScrollStateChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<LibraryCategory>(LibraryCategory.SONGS) }
     var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
+    var insideLanguagesFolder by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val palette = LocalAppThemePalette.current
+    val isNeoLight = LocalIsNeoLight.current
 
     // Album art photo picker launcher
     var songForAlbumArt by remember { mutableStateOf<Song?>(null) }
@@ -196,6 +209,9 @@ fun LibraryScreen(
     var renameTitleInput by remember { mutableStateOf("") }
     var renameArtistInput by remember { mutableStateOf("") }
 
+    // Language assignment dialog state
+    var songForLanguage by remember { mutableStateOf<Song?>(null) }
+
     // Delete dialog state
     var songToDelete by remember { mutableStateOf<Song?>(null) }
 
@@ -204,14 +220,15 @@ fun LibraryScreen(
         if (categoryEventId > 0L) {
             selectedCategory = activeCategory
             selectedGroupFilter = null
+            insideLanguagesFolder = false
         }
     }
 
-    BackHandler(enabled = selectedCategory != LibraryCategory.SONGS || selectedGroupFilter != null) {
-        if (selectedGroupFilter != null) {
-            selectedGroupFilter = null
-        } else {
-            selectedCategory = LibraryCategory.SONGS
+    BackHandler(enabled = selectedCategory != LibraryCategory.SONGS || selectedGroupFilter != null || insideLanguagesFolder) {
+        when {
+            selectedGroupFilter != null -> selectedGroupFilter = null
+            insideLanguagesFolder -> insideLanguagesFolder = false
+            else -> selectedCategory = LibraryCategory.SONGS
         }
     }
 
@@ -229,12 +246,14 @@ fun LibraryScreen(
     }
 
     // Displayed songs based on category and sub-filters (memoized to avoid re-filtering on scroll frames)
-    val effectiveSongs = if (filteredSongs.isNotEmpty() || searchQuery.isNotBlank()) {
-        filteredSongs
-    } else if (sortedSongs.isNotEmpty()) {
-        sortedSongs
-    } else {
-        songs
+    val effectiveSongs = remember(filteredSongs, sortedSongs, songs, searchQuery) {
+        if (filteredSongs.isNotEmpty() || searchQuery.isNotBlank()) {
+            filteredSongs
+        } else if (sortedSongs.isNotEmpty()) {
+            sortedSongs
+        } else {
+            songs
+        }
     }
 
     // Deduplicated catalog (pre-deduplicated efficiently by repository/scanner)
@@ -275,6 +294,12 @@ fun LibraryScreen(
                     }.sortedBy { it.first.lowercase() }
                 }
             }
+        } else emptyList()
+    }
+
+    val languageFoldersList = remember(categoryIndex.languageFoldersList, selectedCategory) {
+        if (selectedCategory == LibraryCategory.FOLDERS) {
+            categoryIndex.languageFoldersList
         } else emptyList()
     }
 
@@ -322,7 +347,7 @@ fun LibraryScreen(
         } else emptyList()
     }
 
-    val displaySongs = remember(selectedCategory, deduplicatedSongs, effectiveSongs, mostPlayedList, favoriteIds, selectedGroupFilter, searchQuery, categoryIndex) {
+    val displaySongs = remember(selectedCategory, deduplicatedSongs, effectiveSongs, mostPlayedList, favoriteIds, selectedGroupFilter, insideLanguagesFolder, searchQuery, categoryIndex) {
         when (selectedCategory) {
             LibraryCategory.SONGS -> deduplicatedSongs
             LibraryCategory.FAVORITES -> deduplicatedSongs.filter { favoriteIds.contains(it.id) }
@@ -337,9 +362,13 @@ fun LibraryScreen(
                     ?: deduplicatedSongs.filter { it.album.ifBlank { "Unknown Album" } == selectedGroupFilter }
             } else emptyList()
             LibraryCategory.FOLDERS -> if (selectedGroupFilter != null) {
-                categoryIndex.folderSongsMap[selectedGroupFilter]
-                    ?: com.example.audio.AudioScanner.cachedFolders[selectedGroupFilter]
-                    ?: effectiveSongs.filter { it.folder.ifBlank { "Music" } == selectedGroupFilter }
+                if (insideLanguagesFolder) {
+                    categoryIndex.languageSongsMap[selectedGroupFilter].orEmpty()
+                } else {
+                    categoryIndex.folderSongsMap[selectedGroupFilter]
+                        ?: com.example.audio.AudioScanner.cachedFolders[selectedGroupFilter]
+                        ?: effectiveSongs.filter { it.folder.ifBlank { "Music" } == selectedGroupFilter }
+                }
             } else emptyList()
             LibraryCategory.GENRE -> if (selectedGroupFilter != null) {
                 categoryIndex.genreSongsMap[selectedGroupFilter]
@@ -353,6 +382,18 @@ fun LibraryScreen(
             LibraryCategory.COMPOSERS -> if (selectedGroupFilter != null) deduplicatedSongs.filter { it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter } else emptyList()
         }
     }
+    val rawDisplaySongs = if (displaySongs.isEmpty() && deduplicatedSongs.isNotEmpty() && searchQuery.isBlank() && currentCat == LibraryCategory.SONGS) {
+        deduplicatedSongs
+    } else {
+        displaySongs
+    }
+    val effectiveDisplaySongs = remember(rawDisplaySongs) {
+        rawDisplaySongs.distinctBy { it.id }
+    }
+    val isScopedQueueContext = selectedCategory != LibraryCategory.SONGS ||
+        selectedGroupFilter != null ||
+        insideLanguagesFolder ||
+        searchQuery.isNotBlank()
 
     val songListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val groupedListState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -360,6 +401,7 @@ fun LibraryScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .then(if (isNeoLight) Modifier.background(NeoLightColors.BackdropBrush) else Modifier)
             .padding(horizontal = 16.dp)
     ) {
         // Search Input Bar
@@ -370,12 +412,17 @@ fun LibraryScreen(
                 .fillMaxWidth()
                 .padding(vertical = 6.dp)
                 .testTag("search_bar_input"),
-            placeholder = { Text("Search songs, artists, albums...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            placeholder = {
+                Text(
+                    "Search songs, artists, albums...",
+                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                 )
             },
             trailingIcon = {
@@ -384,25 +431,25 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (isNeoLight) NeoLightColors.InkIcon else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(if (isNeoLight) 20.dp else 14.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                focusedContainerColor = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
+                focusedBorderColor = if (isNeoLight) NeoLightColors.LightBlueOutlineActive else MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline,
+                focusedTextColor = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
             )
         )
 
         // Main Header & Action Row
-        val showBackButton = selectedGroupFilter != null || selectedCategory != LibraryCategory.SONGS || searchQuery.isNotEmpty()
+        val showBackButton = selectedGroupFilter != null || insideLanguagesFolder || selectedCategory != LibraryCategory.SONGS || searchQuery.isNotEmpty()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -415,12 +462,11 @@ fun LibraryScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            if (selectedGroupFilter != null) {
-                                selectedGroupFilter = null
-                            } else if (searchQuery.isNotEmpty()) {
-                                onSearchChange("")
-                            } else {
-                                selectedCategory = LibraryCategory.SONGS
+                            when {
+                                selectedGroupFilter != null -> selectedGroupFilter = null
+                                searchQuery.isNotEmpty() -> onSearchChange("")
+                                insideLanguagesFolder -> insideLanguagesFolder = false
+                                else -> selectedCategory = LibraryCategory.SONGS
                             }
                         }
                         .padding(4.dp),
@@ -429,7 +475,7 @@ fun LibraryScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -437,25 +483,31 @@ fun LibraryScreen(
                         Text(
                             text = when {
                                 selectedGroupFilter != null -> selectedGroupFilter!!
+                                insideLanguagesFolder -> SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME
                                 searchQuery.isNotEmpty() -> "Search Results"
                                 else -> selectedCategory.title
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (selectedGroupFilter != null) "Back to ${selectedCategory.title}" else "Back to Songs",
+                            text = when {
+                                selectedGroupFilter != null && insideLanguagesFolder -> "Back to Languages"
+                                selectedGroupFilter != null -> "Back to ${selectedCategory.title}"
+                                insideLanguagesFolder -> "Back to ${selectedCategory.title}"
+                                else -> "Back to Songs"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             } else {
                 Text(
-                    text = "${filteredSongs.size} Songs",
+                    text = "${effectiveSongs.size} Songs",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -472,7 +524,7 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Default.Sort,
                             contentDescription = "Sort Songs",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -486,9 +538,29 @@ fun LibraryScreen(
                     )
                 }
 
-                if (filteredSongs.isNotEmpty()) {
+                if (effectiveSongs.isNotEmpty()) {
                     IconButton(
-                        onClick = onShuffleAllClick,
+                        onClick = {
+                            val isGroupedCat = selectedCategory != LibraryCategory.SONGS &&
+                                selectedCategory != LibraryCategory.FAVORITES &&
+                                selectedCategory != LibraryCategory.MOST_PLAYED &&
+                                selectedCategory != LibraryCategory.PLAYLISTS
+                            val shuffleQueue = if (isGroupedCat && selectedGroupFilter == null) {
+                                when (selectedCategory) {
+                                    LibraryCategory.ARTISTS -> artistsList
+                                    LibraryCategory.ALBUMS -> albumsList
+                                    LibraryCategory.FOLDERS -> if (insideLanguagesFolder) languageFoldersList else foldersList
+                                    LibraryCategory.GENRE -> genresList
+                                    LibraryCategory.ALBUM_ARTISTS -> albumArtistsList
+                                    LibraryCategory.COMPILATIONS -> albumsList
+                                    LibraryCategory.COMPOSERS -> composersList
+                                    else -> emptyList()
+                                }.flatMap { it.second }.distinctBy { it.id }.ifEmpty { effectiveSongs }
+                            } else {
+                                effectiveDisplaySongs.ifEmpty { effectiveSongs }
+                            }
+                            onShuffleAllClick(shuffleQueue, isScopedQueueContext)
+                        },
                         modifier = Modifier
                             .size(36.dp)
                             .testTag("library_shuffle_all")
@@ -496,7 +568,7 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Default.Shuffle,
                             contentDescription = "Shuffle All",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -508,18 +580,18 @@ fun LibraryScreen(
                     modifier = Modifier
                         .size(36.dp)
                         .testTag("library_rescan_button")
-                    ) {
+                ) {
                     if (isScanning) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                             strokeWidth = 2.dp
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Rescan Media",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isNeoLight) NeoLightColors.InkIcon else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -534,7 +606,7 @@ fun LibraryScreen(
             val activeGroupList: List<Pair<String, List<Song>>> = when (selectedCategory) {
                 LibraryCategory.ARTISTS -> artistsList
                 LibraryCategory.ALBUMS -> albumsList
-                LibraryCategory.FOLDERS -> foldersList
+                LibraryCategory.FOLDERS -> if (insideLanguagesFolder) languageFoldersList else foldersList
                 LibraryCategory.GENRE -> genresList
                 LibraryCategory.ALBUM_ARTISTS -> albumArtistsList
                 LibraryCategory.COMPILATIONS -> albumsList
@@ -544,143 +616,9 @@ fun LibraryScreen(
 
         // View 1: Grouped Category Browsing (Artists, Albums, Folders, Genres, etc.)
         if (isGroupedCategory && selectedGroupFilter == null) {
-            if (activeGroupList.isEmpty()) {
-                EmptyPlaceholder(
-                    message = "No ${currentCat.title.lowercase()} available",
-                    subMessage = "Scan your audio library to organize music"
-                )
-            } else {
-                LazyColumn(
-                    state = groupedListState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("grouped_list_${currentCat.name.lowercase()}"),
-                    contentPadding = PaddingValues(bottom = 120.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(activeGroupList.distinctBy { it.first }, key = { it.first }) { (groupName, songList) ->
-                        val groupIcon = when (currentCat) {
-                            LibraryCategory.ARTISTS -> Icons.Default.Person
-                            LibraryCategory.ALBUMS -> Icons.Default.Album
-                            LibraryCategory.FOLDERS -> Icons.Default.Folder
-                            LibraryCategory.GENRE -> Icons.Default.Category
-                            LibraryCategory.ALBUM_ARTISTS -> Icons.Default.People
-                            LibraryCategory.COMPILATIONS -> Icons.Default.Album
-                            LibraryCategory.COMPOSERS -> Icons.Default.AutoStories
-                            else -> Icons.Default.Audiotrack
-                        }
-                        val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
-                        val groupColor = when (currentCat) {
-                            LibraryCategory.ARTISTS -> if (isLightTheme) Color(0xFF7C3AED) else PurpleNeon
-                            LibraryCategory.ALBUMS -> if (isLightTheme) Color(0xFF0284C7) else Color(0xFF38BDF8)
-                            LibraryCategory.FOLDERS -> if (isLightTheme) Color(0xFF059669) else Color(0xFF10B981)
-                            LibraryCategory.GENRE -> if (isLightTheme) Color(0xFFD97706) else Color(0xFFF59E0B)
-                            LibraryCategory.ALBUM_ARTISTS -> if (isLightTheme) Color(0xFF9333EA) else Color(0xFFA855F7)
-                            LibraryCategory.COMPILATIONS -> if (isLightTheme) Color(0xFFDB2777) else Color(0xFFEC4899)
-                            LibraryCategory.COMPOSERS -> if (isLightTheme) Color(0xFF0891B2) else Color(0xFF06B6D4)
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(width = 1.dp, color = MaterialTheme.colorScheme.outline, shape = RoundedCornerShape(12.dp))
-                                .clickable { selectedGroupFilter = groupName }
-                                .testTag("${currentCat.name.lowercase()}_item_$groupName"),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(groupColor.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = groupIcon,
-                                        contentDescription = null,
-                                        tint = groupColor,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = groupName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${songList.size} ${if (songList.size == 1) "track" else "tracks"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.Audiotrack,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // View 2: Song Lists (Songs, Favorites, or drilled-down Group Filter)
-        else {
-
-            val rawDisplaySongs = if (displaySongs.isEmpty() && deduplicatedSongs.isNotEmpty() && searchQuery.isBlank() && currentCat == LibraryCategory.SONGS) {
-                deduplicatedSongs
-            } else {
-                displaySongs
-            }
-            val effectiveDisplaySongs = remember(rawDisplaySongs) {
-                rawDisplaySongs.distinctBy { it.id }
-            }
-
-            var lastScrolledTrigger by remember { mutableLongStateOf(0L) }
-
-            // When returning from Now Playing screen (or requested to reveal current song),
-            // auto-scroll immediately so the currently playing song is visible without any manual scrolling
-            LaunchedEffect(scrollToCurrentSongTrigger, currentSong?.id, effectiveDisplaySongs.size) {
-                if (scrollToCurrentSongTrigger > 0L && scrollToCurrentSongTrigger != lastScrolledTrigger && currentSong != null && effectiveDisplaySongs.isNotEmpty()) {
-                    val targetSongIndex = effectiveDisplaySongs.indexOfFirst { it.id == currentSong.id }
-                    if (targetSongIndex >= 0) {
-                        lastScrolledTrigger = scrollToCurrentSongTrigger
-                        val listIndex = if (currentCat == LibraryCategory.MOST_PLAYED) targetSongIndex + 1 else targetSongIndex
-                        val scrollIndex = (listIndex - 2).coerceAtLeast(0)
-                        songListState.scrollToItem(scrollIndex)
-                    }
-                }
-            }
-
-            var scanLoadingTimeout by remember { mutableStateOf(false) }
-            LaunchedEffect(isScanning) {
-                if (isScanning) {
-                    scanLoadingTimeout = false
-                    kotlinx.coroutines.delay(1200L)
-                    scanLoadingTimeout = true
-                } else {
-                    scanLoadingTimeout = false
-                }
-            }
-
-            if (effectiveDisplaySongs.isEmpty()) {
-                if (isScanning && !scanLoadingTimeout) {
+            val showLanguagesRootCard = selectedCategory == LibraryCategory.FOLDERS && !insideLanguagesFolder
+            if (activeGroupList.isEmpty() && !showLanguagesRootCard) {
+                if (isLoadingLibrary || isScanning) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -713,20 +651,398 @@ fun LibraryScreen(
                     }
                 } else {
                     EmptyPlaceholder(
+                        message = "No ${currentCat.title.lowercase()} available",
+                        subMessage = "Scan your audio library to organize music"
+                    )
+                }
+            } else {
+                val distinctGroups = remember(activeGroupList) { activeGroupList.distinctBy { it.first } }
+                LazyColumn(
+                    state = groupedListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("grouped_list_${currentCat.name.lowercase()}"),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isNeoLight) 11.dp else 8.dp)
+                ) {
+                    if (showLanguagesRootCard) {
+                        item(key = "folder_languages_root", contentType = "group_row") {
+                            val totalLangTracks = deduplicatedSongs.size
+                            val langSubtitle = "Hindi • Bhojpuri • Nepali • English • $totalLangTracks ${if (totalLangTracks == 1) "track" else "tracks"}"
+                            if (isNeoLight) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .springBounce(
+                                            shadowColor = NeoLightColors.LightBlueOutlineActive,
+                                            pressedScale = 0.97f,
+                                            restingGlowAlpha = 0.12f,
+                                            pressedGlowAlpha = 0.44f,
+                                            glowSpreadDp = 7.dp,
+                                            cornerRadiusDp = 24.dp
+                                        )
+                                        .neoLightCardSurface(cornerRadius = 24.dp, isHighlighted = true, elevation = 6.dp)
+                                        .clickable { insideLanguagesFolder = true }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp)
+                                        .testTag("folders_item_languages"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(NeoLightColors.IconBoxSelectedBackground),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Language,
+                                            contentDescription = null,
+                                            tint = NeoLightColors.AccentBlue,
+                                            modifier = Modifier.size(25.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(13.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontSize = 15.5.sp,
+                                            color = NeoLightColors.InkPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = langSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontSize = 12.sp,
+                                            color = NeoLightColors.InkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = NeoLightColors.AccentBlue,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            } else {
+                                val langColor = MaterialTheme.colorScheme.primary
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .springBounce(
+                                            shadowColor = langColor,
+                                            pressedScale = 0.97f,
+                                            restingGlowAlpha = 0.14f,
+                                            pressedGlowAlpha = 0.44f,
+                                            glowSpreadDp = 7.dp,
+                                            cornerRadiusDp = 12.dp
+                                        )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(width = 1.dp, color = langColor.copy(alpha = 0.55f), shape = RoundedCornerShape(12.dp))
+                                        .clickable { insideLanguagesFolder = true }
+                                        .testTag("folders_item_languages"),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(langColor.copy(alpha = 0.2f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Language,
+                                                contentDescription = null,
+                                                tint = langColor,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = langSubtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = langColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(
+                        items = distinctGroups,
+                        key = { it.first },
+                        contentType = { "group_row" }
+                    ) { (groupName, songList) ->
+                        val groupIcon = when (currentCat) {
+                            LibraryCategory.ARTISTS -> Icons.Default.Person
+                            LibraryCategory.ALBUMS -> Icons.Default.Album
+                            LibraryCategory.FOLDERS -> if (insideLanguagesFolder) Icons.Default.Language else Icons.Default.Folder
+                            LibraryCategory.GENRE -> Icons.Default.Category
+                            LibraryCategory.ALBUM_ARTISTS -> Icons.Default.People
+                            LibraryCategory.COMPILATIONS -> Icons.Default.Album
+                            LibraryCategory.COMPOSERS -> Icons.Default.AutoStories
+                            else -> Icons.Default.Audiotrack
+                        }
+                        val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                        val groupColor = when (currentCat) {
+                            LibraryCategory.ARTISTS -> if (isLightTheme) Color(0xFF7C3AED) else PurpleNeon
+                            LibraryCategory.ALBUMS -> if (isLightTheme) Color(0xFF0284C7) else Color(0xFF38BDF8)
+                            LibraryCategory.FOLDERS -> if (isLightTheme) Color(0xFF059669) else Color(0xFF10B981)
+                            LibraryCategory.GENRE -> if (isLightTheme) Color(0xFFD97706) else Color(0xFFF59E0B)
+                            LibraryCategory.ALBUM_ARTISTS -> if (isLightTheme) Color(0xFF9333EA) else Color(0xFFA855F7)
+                            LibraryCategory.COMPILATIONS -> if (isLightTheme) Color(0xFFDB2777) else Color(0xFFEC4899)
+                            LibraryCategory.COMPOSERS -> if (isLightTheme) Color(0xFF0891B2) else Color(0xFF06B6D4)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+
+                        if (isNeoLight) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .springBounce(
+                                        shadowColor = NeoLightColors.LightBlueOutlineActive,
+                                        pressedScale = 0.97f,
+                                        restingGlowAlpha = 0.08f,
+                                        pressedGlowAlpha = 0.42f,
+                                        glowSpreadDp = 7.dp,
+                                        cornerRadiusDp = 24.dp
+                                    )
+                                    .neoLightCardSurface(cornerRadius = 24.dp, isHighlighted = false, elevation = 5.dp)
+                                    .clickable { selectedGroupFilter = groupName }
+                                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                                    .testTag("${currentCat.name.lowercase()}_item_$groupName"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(NeoLightColors.IconBoxBackground),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = groupIcon,
+                                        contentDescription = null,
+                                        tint = NeoLightColors.NotePurple,
+                                        modifier = Modifier.size(25.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(13.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = groupName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontSize = 15.5.sp,
+                                        color = NeoLightColors.InkPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "${songList.size} ${if (songList.size == 1) "track" else "tracks"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontSize = 12.5.sp,
+                                        color = NeoLightColors.InkSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = NeoLightColors.InkIcon,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .springBounce(
+                                        shadowColor = groupColor,
+                                        pressedScale = 0.97f,
+                                        restingGlowAlpha = 0.10f,
+                                        pressedGlowAlpha = 0.42f,
+                                        glowSpreadDp = 7.dp,
+                                        cornerRadiusDp = 12.dp
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(width = 1.dp, color = MaterialTheme.colorScheme.outline, shape = RoundedCornerShape(12.dp))
+                                    .clickable { selectedGroupFilter = groupName }
+                                    .testTag("${currentCat.name.lowercase()}_item_$groupName"),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(groupColor.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = groupIcon,
+                                            contentDescription = null,
+                                            tint = groupColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = groupName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${songList.size} ${if (songList.size == 1) "track" else "tracks"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Audiotrack,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // View 2: Song Lists (Songs, Favorites, or drilled-down Group Filter)
+        else {
+
+            var lastScrolledTrigger by remember { mutableLongStateOf(0L) }
+
+            // When returning from Now Playing screen (or requested to reveal current song),
+            // auto-scroll immediately so the currently playing song is visible without any manual scrolling
+            LaunchedEffect(scrollToCurrentSongTrigger, currentSong?.id, effectiveDisplaySongs.size) {
+                if (scrollToCurrentSongTrigger > 0L && scrollToCurrentSongTrigger != lastScrolledTrigger && currentSong != null && effectiveDisplaySongs.isNotEmpty()) {
+                    val targetSongIndex = effectiveDisplaySongs.indexOfFirst { it.id == currentSong.id }
+                    if (targetSongIndex >= 0) {
+                        lastScrolledTrigger = scrollToCurrentSongTrigger
+                        val listIndex = if (currentCat == LibraryCategory.MOST_PLAYED) targetSongIndex + 1 else targetSongIndex
+                        val scrollIndex = (listIndex - 2).coerceAtLeast(0)
+                        songListState.scrollToItem(scrollIndex)
+                    }
+                }
+            }
+
+            var scanLoadingTimeout by remember { mutableStateOf(false) }
+            LaunchedEffect(isScanning) {
+                if (isScanning) {
+                    scanLoadingTimeout = false
+                    kotlinx.coroutines.delay(1200L)
+                    scanLoadingTimeout = true
+                } else {
+                    scanLoadingTimeout = false
+                }
+            }
+
+            if (effectiveDisplaySongs.isEmpty()) {
+                if (isLoadingLibrary || (isScanning && !scanLoadingTimeout)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "Loading your music library...",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Please wait a moment",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    val needsPermissionInSongs = !hasStoragePermission &&
+                        currentCat == LibraryCategory.SONGS &&
+                        searchQuery.isEmpty() &&
+                        selectedGroupFilter == null
+                    val canRescanInSongs = hasStoragePermission &&
+                        currentCat == LibraryCategory.SONGS &&
+                        searchQuery.isEmpty() &&
+                        selectedGroupFilter == null
+                    EmptyPlaceholder(
                         message = when {
                             currentCat == LibraryCategory.MOST_PLAYED -> "No tracks played yet"
                             currentCat == LibraryCategory.FAVORITES || currentCat == LibraryCategory.PLAYLISTS -> "No favorite songs yet"
                             searchQuery.isNotEmpty() -> "No results found for '$searchQuery'"
+                            needsPermissionInSongs -> "Storage Permission Needed"
                             else -> "No songs found"
                         },
                         subMessage = when {
                             currentCat == LibraryCategory.MOST_PLAYED -> "Songs will appear here after being played for at least 1 minute"
                             currentCat == LibraryCategory.FAVORITES || currentCat == LibraryCategory.PLAYLISTS -> "Tap the heart icon on any song to save it here"
                             searchQuery.isNotEmpty() -> "No matching songs found"
-                            else -> "No tracks in this section"
+                            needsPermissionInSongs -> "Grant audio access to load your offline songs"
+                            else -> "Tap Rescan to reload your audio library"
                         },
-                        hasPermissionButton = false,
-                        onRequestPermission = onRequestPermissionClick
+                        hasPermissionButton = needsPermissionInSongs,
+                        onRequestPermission = onRequestPermissionClick,
+                        hasRescanButton = canRescanInSongs,
+                        onRescanClick = onRescanClick
                     )
                 }
             } else {
@@ -738,8 +1054,11 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("song_list_view"),
-                        contentPadding = PaddingValues(bottom = 120.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        contentPadding = PaddingValues(
+                            top = if (isNeoLight) 4.dp else 0.dp,
+                            bottom = 120.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (isNeoLight) 12.dp else 2.dp)
                     ) {
                         if (currentCat == LibraryCategory.MOST_PLAYED) {
                             item(key = "most_played_header") {
@@ -787,7 +1106,13 @@ fun LibraryScreen(
                                         }
                                         if (effectiveDisplaySongs.isNotEmpty()) {
                                             Button(
-                                                onClick = { onSongClick(effectiveDisplaySongs.first()) },
+                                                onClick = {
+                                                    onSongClick(
+                                                        effectiveDisplaySongs.first(),
+                                                        effectiveDisplaySongs,
+                                                        isScopedQueueContext
+                                                    )
+                                                },
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = fireAccent,
                                                     contentColor = fireBtnFg
@@ -830,7 +1155,7 @@ fun LibraryScreen(
                                 isPlaying = isPlayingCurrent,
                                 isFavorite = isFav,
                                 showPlayCount = currentCat == LibraryCategory.MOST_PLAYED,
-                                onSongClick = { onSongClick(song) },
+                                onSongClick = { onSongClick(song, effectiveDisplaySongs, isScopedQueueContext) },
                                 onToggleFavorite = { onToggleFavorite(song.id) },
                                 onRenameClick = {
                                     songToRename = song
@@ -842,6 +1167,9 @@ fun LibraryScreen(
                                     photoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
+                                },
+                                onSetLanguageClick = {
+                                    songForLanguage = song
                                 },
                                 onDeleteClick = {
                                     songToDelete = song
@@ -929,6 +1257,63 @@ fun LibraryScreen(
         )
     }
 
+    // Set Song Language Dialog
+    if (songForLanguage != null) {
+        val target = songForLanguage!!
+        AlertDialog(
+            onDismissRequest = { songForLanguage = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Set Song Language", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = target.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            onSetSongLanguage(target.id, null)
+                            songForLanguage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Auto Detect (From Title)", modifier = Modifier.fillMaxWidth())
+                    }
+                    SongLanguage.entries.forEach { lang ->
+                        TextButton(
+                            onClick = {
+                                onSetSongLanguage(target.id, lang)
+                                songForLanguage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(lang.displayName, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { songForLanguage = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     // Delete Song Confirmation Dialog
     if (songToDelete != null) {
         AlertDialog(
@@ -984,23 +1369,31 @@ private fun CategoryChip(
     testTag: String
 ) {
     val selectedContentColor = if (activeColor.luminance() > 0.45f) Color(0xFF080B14) else Color.White
+    val unselectedIconColor = if (com.example.model.contrastRatio(activeColor, MaterialTheme.colorScheme.surface) >= 3.2f) {
+        activeColor
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     FilterChip(
         selected = isSelected,
         onClick = onClick,
         label = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isSelected) selectedContentColor else activeColor,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = title,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                )
+            CompositionLocalProvider(LocalBypassAppTextColorOverride provides true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isSelected) selectedContentColor else unselectedIconColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = title,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) selectedContentColor else MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         },
         colors = FilterChipDefaults.filterChipColors(
@@ -1012,11 +1405,22 @@ private fun CategoryChip(
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
             selected = isSelected,
-            borderColor = MaterialTheme.colorScheme.outline,
-            selectedBorderColor = activeColor
+            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.78f),
+            selectedBorderColor = activeColor,
+            borderWidth = 1.dp,
+            selectedBorderWidth = 1.5.dp
         ),
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.testTag(testTag)
+        modifier = Modifier
+            .springBounce(
+                shadowColor = activeColor,
+                pressedScale = 0.93f,
+                restingGlowAlpha = if (isSelected) 0.20f else 0.06f,
+                pressedGlowAlpha = 0.48f,
+                glowSpreadDp = 6.dp,
+                cornerRadiusDp = 10.dp
+            )
+            .testTag(testTag)
     )
 }
 
@@ -1025,8 +1429,11 @@ private fun EmptyPlaceholder(
     message: String,
     subMessage: String,
     hasPermissionButton: Boolean = false,
-    onRequestPermission: () -> Unit = {}
+    onRequestPermission: () -> Unit = {},
+    hasRescanButton: Boolean = false,
+    onRescanClick: () -> Unit = {}
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1037,7 +1444,7 @@ private fun EmptyPlaceholder(
             Icon(
                 imageVector = Icons.Default.FolderSpecial,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (isNeoLight) NeoLightColors.NotePurple else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(64.dp)
             )
             Spacer(modifier = Modifier.height(14.dp))
@@ -1045,25 +1452,42 @@ private fun EmptyPlaceholder(
                 text = message,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subMessage,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (hasPermissionButton) {
                 Spacer(modifier = Modifier.height(18.dp))
                 Button(
                     onClick = onRequestPermission,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                    ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
                         text = "Grant Storage Permission",
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = if (isNeoLight) Color.White else MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else if (hasRescanButton) {
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = onRescanClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "Rescan Audio Library",
+                        color = if (isNeoLight) Color.White else MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1084,13 +1508,45 @@ private fun SongItemRow(
     onToggleFavorite: () -> Unit,
     onRenameClick: () -> Unit,
     onPickArtClick: () -> Unit,
+    onSetLanguageClick: () -> Unit = {},
     onDeleteClick: () -> Unit
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
+    val containerModifier = if (isNeoLight) {
+        Modifier
             .fillMaxWidth()
+            .springBounce(
+                shadowColor = if (isCurrentSong) NeoLightColors.LightBlueOutlineActive else NeoLightColors.LightBlueOutline,
+                pressedScale = 0.97f,
+                restingGlowAlpha = if (isCurrentSong) 0.16f else 0.06f,
+                pressedGlowAlpha = 0.40f,
+                glowSpreadDp = 6.dp,
+                cornerRadiusDp = 24.dp
+            )
+            .neoLightCardSurface(
+                cornerRadius = 24.dp,
+                isHighlighted = isCurrentSong,
+                elevation = if (isCurrentSong) 7.dp else 5.dp
+            )
+            .combinedClickable(
+                onClick = onSongClick,
+                onLongClick = { menuExpanded = true }
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("song_item_${song.id}")
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .springBounce(
+                shadowColor = MaterialTheme.colorScheme.primary,
+                pressedScale = 0.98f,
+                restingGlowAlpha = if (isCurrentSong) 0.12f else 0.0f,
+                pressedGlowAlpha = 0.36f,
+                glowSpreadDp = 5.dp,
+                cornerRadiusDp = 12.dp
+            )
             .combinedClickable(
                 onClick = onSongClick,
                 onLongClick = { menuExpanded = true }
@@ -1104,7 +1560,9 @@ private fun SongItemRow(
             )
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("song_item_${song.id}")
-    ) {
+    }
+
+    Box(modifier = containerModifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -1114,27 +1572,37 @@ private fun SongItemRow(
             var artLoadFailed by remember(song.id, artUri) { mutableStateOf(false) }
             var artLoadedSuccessfully by remember(song.id, artUri) { mutableStateOf(false) }
             val hasDisplayableArt = artUri != null && !artLoadFailed
+            val thumbSize = if (isNeoLight) 52.dp else 46.dp
+            val thumbCorner = if (isNeoLight) 14.dp else 8.dp
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(thumbSize)
+                    .clip(RoundedCornerShape(thumbCorner))
                     .background(
-                        if (!artLoadedSuccessfully) {
-                            Color.Transparent
-                        } else if (isCurrentSong) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
+                        when {
+                            isNeoLight && !artLoadedSuccessfully -> NeoLightColors.IconBoxBackground
+                            !artLoadedSuccessfully -> Color.Transparent
+                            isCurrentSong -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
                         }
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 if (!artLoadedSuccessfully && !isPlaying) {
-                    ThemedMusicNoteIcon(
-                        size = 26.dp,
-                        tint = MaterialTheme.colorScheme.primary,
-                        contentDescription = "Track"
-                    )
+                    if (isNeoLight) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = "Track",
+                            tint = NeoLightColors.NotePurple,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    } else {
+                        ThemedMusicNoteIcon(
+                            size = 26.dp,
+                            tint = MaterialTheme.colorScheme.primary,
+                            contentDescription = "Track"
+                        )
+                    }
                 }
 
                 if (hasDisplayableArt) {
@@ -1182,16 +1650,20 @@ private fun SongItemRow(
                     ) {
                         EqualizerBars(
                             isPlaying = true,
-                            barColor = if (artLoadedSuccessfully) Color.White else MaterialTheme.colorScheme.primary,
+                            barColor = when {
+                                artLoadedSuccessfully -> Color.White
+                                isNeoLight -> NeoLightColors.AccentBlue
+                                else -> MaterialTheme.colorScheme.primary
+                            },
                             maxHeight = 18.dp
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(if (isNeoLight) 13.dp else 14.dp))
 
-            // Song Title & Artist + Play Count info
+            // Song Title & Artist + Play Count / Duration info
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1200,8 +1672,18 @@ private fun SongItemRow(
                 Text(
                     text = song.title,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (isCurrentSong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (isCurrentSong) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = if (isNeoLight) 15.5.sp else MaterialTheme.typography.bodyLarge.fontSize,
+                    color = when {
+                        isNeoLight && isCurrentSong -> NeoLightColors.AccentBlue
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        isCurrentSong -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    fontWeight = when {
+                        isNeoLight -> FontWeight.Bold
+                        isCurrentSong -> FontWeight.Bold
+                        else -> FontWeight.Medium
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1213,44 +1695,65 @@ private fun SongItemRow(
                             text = "🔥 ${song.playCount} ${if (song.playCount == 1) "play" else "plays"}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isLightTheme) Color(0xFFD97706) else Color(0xFFFF9100)
+                            color = if (isLightTheme || isNeoLight) Color(0xFFD97706) else Color(0xFFFF9100)
                         )
                         Text(
                             text = " • ",
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        text = "${song.artist} • ${song.album}",
+                        text = if (isNeoLight) {
+                            "${song.artist.ifBlank { "Unknown Artist" }} • ${song.formattedDuration}"
+                        } else {
+                            "${song.artist} • ${song.album}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = if (isNeoLight) 12.5.sp else MaterialTheme.typography.bodySmall.fontSize,
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // Duration
-            Text(
-                text = song.formattedDuration,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp)
-            )
+            if (isNeoLight) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("song_fav_${song.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                        tint = if (isFavorite) NeoLightColors.HeartRed else NeoLightColors.InkIcon,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            } else {
+                // Duration
+                Text(
+                    text = song.formattedDuration,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
 
             // Three-Dots Option Menu Button (and Long-Press Context Menu)
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(if (isNeoLight) 40.dp else 48.dp)
                         .testTag("song_more_options_${song.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Song options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isNeoLight) NeoLightColors.InkIcon else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1326,6 +1829,22 @@ private fun SongItemRow(
                                 onPickArtClick()
                             },
                             modifier = Modifier.testTag("menu_art_${song.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Set Language") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onSetLanguageClick()
+                            },
+                            modifier = Modifier.testTag("menu_language_${song.id}")
                         )
                         DropdownMenuItem(
                             text = {
@@ -1460,6 +1979,7 @@ private fun SpeedScrollHandle(
         val maxOffset = (trackHeightPx - buttonSizePx).coerceAtLeast(0f)
         val thumbTopOffsetPx = (progress * maxOffset).coerceIn(0f, maxOffset)
 
+        val isNeoLight = LocalIsNeoLight.current
         // Floating letter bubble tooltip while dragging
         if (isDragging && letterPreview.isNotBlank()) {
             Box(
@@ -1473,14 +1993,18 @@ private fun SpeedScrollHandle(
                     .size(44.dp)
                     .shadow(6.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    .background(if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surfaceVariant)
+                    .border(
+                        1.5.dp,
+                        if (isNeoLight) NeoLightColors.LightBlueOutlineActive else MaterialTheme.colorScheme.primary,
+                        CircleShape
+                    )
             ) {
                 Text(
                     text = letterPreview,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                     fontSize = 18.sp
                 )
             }
@@ -1494,8 +2018,14 @@ private fun SpeedScrollHandle(
                 .size(buttonSizeDp)
                 .shadow(elevation = 4.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.45f))
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), CircleShape)
+                .background(if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    BorderStroke(
+                        1.2.dp,
+                        if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline
+                    ),
+                    CircleShape
+                )
                 .testTag("speed_scroll_button")
         ) {
             // Visual elements: Up chevron, Dot, Down chevron
@@ -1507,7 +2037,7 @@ private fun SpeedScrollHandle(
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowUp,
                     contentDescription = "Scroll up",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.height(1.dp))
@@ -1515,13 +2045,13 @@ private fun SpeedScrollHandle(
                     modifier = Modifier
                         .size(3.5.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary)
                 )
                 Spacer(modifier = Modifier.height(1.dp))
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = "Scroll down",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
             }

@@ -34,20 +34,20 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.example.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.components.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import com.example.ui.components.appThemedSwitchColors
 import com.example.ui.components.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -78,8 +78,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SmartButton
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.ui.graphics.Brush
 import com.example.audio.FloatingPlayerService
+import com.example.model.ButtonStylePreset
+import com.example.model.FloatingUiPreset
 import com.example.storage.SettingsPreferencesManager
+import com.example.ui.components.LocalIsNeoLight
+import com.example.ui.components.NeoLightColors
+import com.example.ui.components.NeoLightControlBox
+import com.example.ui.components.NeoLightSquareIconBadge
 
 /**
  * Dedicated Floating Player Settings Screen (Sub-Screen under Look & Feel).
@@ -95,6 +107,7 @@ fun FloatingPlayerSettingsScreen(
     prefsManager: SettingsPreferencesManager?,
     onBack: () -> Unit = {}
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -104,12 +117,12 @@ fun FloatingPlayerSettingsScreen(
                             text = "Floating Player",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Desktop Overlay Preferences",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     }
@@ -122,16 +135,17 @@ fun FloatingPlayerSettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            tint = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = if (isNeoLight) Color.Transparent else MaterialTheme.colorScheme.background
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = if (isNeoLight) Color.Transparent else MaterialTheme.colorScheme.background,
+        modifier = if (isNeoLight) Modifier.background(NeoLightColors.BackdropBrush) else Modifier
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -182,6 +196,22 @@ fun FloatingPlayerSettingsContent(
     var floatingWindowOpacity by remember {
         mutableFloatStateOf(prefsManager?.loadFloatingWindowOpacity() ?: 0.95f)
     }
+    var syncWithAppUi by remember {
+        mutableStateOf(prefsManager?.loadFloatingSyncWithAppUi() ?: true)
+    }
+    var syncButtonStyle by remember {
+        mutableStateOf(prefsManager?.loadFloatingSyncButtonStyle() ?: true)
+    }
+    var selectedFloatingPreset by remember {
+        mutableStateOf(prefsManager?.loadFloatingUiPreset() ?: FloatingUiPreset.CYBER_FROST)
+    }
+    val activeAlbumArtStyle = remember(prefsManager) {
+        prefsManager?.loadAlbumArtStyle() ?: "Classic Cover"
+    }
+    val activeButtonPresetTitle = remember(prefsManager) {
+        val btn = prefsManager?.loadAppButtonStyleSettings()
+        if (btn?.isEnabled == true) ButtonStylePreset.fromId(btn.presetId).title else "Default"
+    }
 
     BackHandler {
         onBack()
@@ -228,46 +258,48 @@ fun FloatingPlayerSettingsContent(
         }
     }
 
+    val isNeoLight = LocalIsNeoLight.current
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
         // Card Item 1: Switch for "Floating Desktop Player"
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("card_floating_desktop_player_setting"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        ) {
+        val playerCardContent: @Composable () -> Unit = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PictureInPicture,
+                if (isNeoLight) {
+                    NeoLightSquareIconBadge(
+                        icon = Icons.Default.PictureInPicture,
                         contentDescription = "Floating Desktop Player",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp)
+                        size = 46.dp,
+                        isHighlighted = isFloatingPlayerEnabled
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PictureInPicture,
+                            contentDescription = "Floating Desktop Player",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Floating Desktop Player",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
@@ -275,7 +307,7 @@ fun FloatingPlayerSettingsContent(
                     Text(
                         text = "Show interactive floating player on home screen",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
@@ -314,41 +346,143 @@ fun FloatingPlayerSettingsContent(
                             FloatingPlayerService.stop(context)
                         }
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                    ),
+                    colors = appThemedSwitchColors(),
                     modifier = Modifier.testTag("switch_floating_desktop_player_toggle")
                 )
+            }
+        }
+        if (isNeoLight) {
+            NeoLightControlBox(
+                isHighlighted = isFloatingPlayerEnabled,
+                modifier = Modifier.testTag("card_floating_desktop_player_setting")
+            ) {
+                playerCardContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("card_floating_desktop_player_setting"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            ) {
+                playerCardContent()
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Card Item: Window Opacity Slider
-        val isOpacityActive = isFloatingPlayerEnabled
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (isOpacityActive) 1f else 0.45f)
-                .testTag("card_floating_opacity_setting"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        ) {
-            Column(
+        // Card Item 1B: Switch for "Sync with App UI Design"
+        val isSyncUiActive = isFloatingPlayerEnabled
+        val syncUiCardContent: @Composable () -> Unit = {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (isNeoLight) {
+                    NeoLightSquareIconBadge(
+                        icon = Icons.Default.AutoAwesome,
+                        contentDescription = "Sync with App UI Design",
+                        size = 46.dp,
+                        isHighlighted = syncWithAppUi && isSyncUiActive
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Sync with App UI Design",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sync with App UI Design",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = if (syncWithAppUi) {
+                            "Auto-matching: $activeAlbumArtStyle"
+                        } else {
+                            "Custom preset active: ${selectedFloatingPreset.title}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(
+                    checked = syncWithAppUi,
+                    enabled = isSyncUiActive,
+                    onCheckedChange = { checked ->
+                        syncWithAppUi = checked
+                        prefsManager?.saveFloatingSyncWithAppUi(checked)
+                        FloatingPlayerService.refreshStyle(context)
+                    },
+                    colors = appThemedSwitchColors(),
+                    modifier = Modifier.testTag("switch_floating_sync_app_ui")
+                )
+            }
+        }
+        if (isNeoLight) {
+            NeoLightControlBox(
+                isHighlighted = syncWithAppUi && isSyncUiActive,
+                modifier = Modifier
+                    .alpha(if (isSyncUiActive) 1f else 0.45f)
+                    .testTag("card_floating_sync_app_ui")
+            ) {
+                syncUiCardContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isSyncUiActive) 1f else 0.45f)
+                    .testTag("card_floating_sync_app_ui"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            ) {
+                syncUiCardContent()
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Card Item 1C: Switch for "Sync Button Style"
+        val syncBtnCardContent: @Composable () -> Unit = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isNeoLight) {
+                    NeoLightSquareIconBadge(
+                        icon = Icons.Default.SmartButton,
+                        contentDescription = "Sync Button Style",
+                        size = 46.dp,
+                        isHighlighted = syncButtonStyle && isSyncUiActive
+                    )
+                } else {
                     Box(
                         modifier = Modifier
                             .size(46.dp)
@@ -358,11 +492,177 @@ fun FloatingPlayerSettingsContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Visibility,
-                            contentDescription = "Window Opacity",
+                            imageVector = Icons.Default.SmartButton,
+                            contentDescription = "Sync Button Style",
                             tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
+                    }
+                }
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sync Button Style",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = if (syncButtonStyle) {
+                            "Syncing button shape, fill & glow ($activeButtonPresetTitle)"
+                        } else {
+                            "Using clean circular floating controls"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(
+                    checked = syncButtonStyle,
+                    enabled = isSyncUiActive,
+                    onCheckedChange = { checked ->
+                        syncButtonStyle = checked
+                        prefsManager?.saveFloatingSyncButtonStyle(checked)
+                        FloatingPlayerService.refreshStyle(context)
+                    },
+                    colors = appThemedSwitchColors(),
+                    modifier = Modifier.testTag("switch_floating_sync_button_style")
+                )
+            }
+        }
+        if (isNeoLight) {
+            NeoLightControlBox(
+                isHighlighted = syncButtonStyle && isSyncUiActive,
+                modifier = Modifier
+                    .alpha(if (isSyncUiActive) 1f else 0.45f)
+                    .testTag("card_floating_sync_button_style")
+            ) {
+                syncBtnCardContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isSyncUiActive) 1f else 0.45f)
+                    .testTag("card_floating_sync_button_style"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            ) {
+                syncBtnCardContent()
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Section: 10 Floating UI Presets inside Floating Player Hierarchy
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Floating UI Presets (${FloatingUiPreset.entries.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = if (syncWithAppUi) "Auto Sync On" else selectedFloatingPreset.badge,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val presetRows = remember { FloatingUiPreset.entries.chunked(2) }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            presetRows.forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowPresets.forEach { preset ->
+                        val isPresetSelected = !syncWithAppUi && selectedFloatingPreset == preset
+                        FloatingUiPresetCard(
+                            preset = preset,
+                            isSelected = isPresetSelected,
+                            enabled = isSyncUiActive,
+                            isNeoLight = isNeoLight,
+                            onClick = {
+                                selectedFloatingPreset = preset
+                                syncWithAppUi = false
+                                prefsManager?.saveFloatingUiPreset(preset)
+                                prefsManager?.saveFloatingSyncWithAppUi(false)
+                                FloatingPlayerService.refreshStyle(context)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowPresets.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Card Item: Window Opacity Slider
+        val isOpacityActive = isFloatingPlayerEnabled
+        val opacityCardContent: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isNeoLight) {
+                        NeoLightSquareIconBadge(
+                            icon = Icons.Default.Visibility,
+                            contentDescription = "Window Opacity",
+                            size = 46.dp,
+                            isHighlighted = isOpacityActive
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f))
+                                .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Visibility,
+                                contentDescription = "Window Opacity",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -374,7 +674,7 @@ fun FloatingPlayerSettingsContent(
                             Text(
                                 text = "Window Opacity",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp
                             )
@@ -382,14 +682,14 @@ fun FloatingPlayerSettingsContent(
                                 text = "${(floatingWindowOpacity * 100).roundToInt()}%",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                             )
                         }
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = "Adjust transparency of floating player on desktop",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     }
@@ -413,169 +713,202 @@ fun FloatingPlayerSettingsContent(
                 )
             }
         }
+        if (isNeoLight) {
+            NeoLightControlBox(
+                modifier = Modifier
+                    .alpha(if (isOpacityActive) 1f else 0.45f)
+                    .testTag("card_floating_opacity_setting")
+            ) {
+                opacityCardContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isOpacityActive) 1f else 0.45f)
+                    .testTag("card_floating_opacity_setting"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            ) {
+                opacityCardContent()
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
         // Card Item 2: Switch for "Floating Rainbow Edge Lighting"
         // (Dimmed and disabled when Floating Desktop Player is OFF)
         val isRainbowActive = isFloatingPlayerEnabled
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (isRainbowActive) 1f else 0.45f)
-                .testTag("card_floating_rainbow_edge_setting"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FlashOn,
-                        contentDescription = "Floating Rainbow Edge Lighting",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Floating Rainbow Edge Lighting",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "Dynamic rotating rainbow border around floating player",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                }
-                Switch(
-                    checked = isFloatingRainbowEdgeEnabled && isRainbowActive,
-                    enabled = isRainbowActive,
-                    onCheckedChange = { checked ->
-                        isFloatingRainbowEdgeEnabled = checked
-                        prefsManager?.saveFloatingRainbowEdgeEnabled(checked)
-                        FloatingPlayerService.updateRainbowEdge(context, checked, floatingBorderSize, floatingAnimSpeed)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                    ),
-                    modifier = Modifier.testTag("switch_floating_rainbow_edge_toggle")
-                )
-            }
-
-            if (isFloatingRainbowEdgeEnabled && isRainbowActive) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-
-                Column(
+        val rainbowCardContent: @Composable () -> Unit = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Border Size Slider
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Border Size",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                    if (isNeoLight) {
+                        NeoLightSquareIconBadge(
+                            icon = Icons.Default.FlashOn,
+                            contentDescription = "Floating Rainbow Edge Lighting",
+                            size = 46.dp,
+                            isHighlighted = isFloatingRainbowEdgeEnabled && isRainbowActive
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FlashOn,
+                                contentDescription = "Floating Rainbow Edge Lighting",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${(floatingBorderSize.coerceIn(5.0f, 12.0f) * 10).roundToInt() / 10f} dp",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Floating Rainbow Edge Lighting",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            fontSize = 16.sp
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "Dynamic rotating rainbow border around floating player",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
                         )
                     }
-                    Slider(
-                        value = floatingBorderSize.coerceIn(5.0f, 12.0f),
-                        onValueChange = {
-                            floatingBorderSize = it
-                            prefsManager?.saveFloatingBorderSize(it)
-                            FloatingPlayerService.updateRainbowEdge(context, isFloatingRainbowEdgeEnabled, it, floatingAnimSpeed)
+                    Switch(
+                        checked = isFloatingRainbowEdgeEnabled && isRainbowActive,
+                        enabled = isRainbowActive,
+                        onCheckedChange = { checked ->
+                            isFloatingRainbowEdgeEnabled = checked
+                            prefsManager?.saveFloatingRainbowEdgeEnabled(checked)
+                            FloatingPlayerService.updateRainbowEdge(context, checked, floatingBorderSize, floatingAnimSpeed)
                         },
-                        valueRange = 5.0f..12.0f,
-                        steps = 13,
-                        modifier = Modifier.fillMaxWidth().testTag("slider_floating_border_size")
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Animation Speed Slider
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Animation Speed",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${(floatingAnimSpeed * 10).roundToInt() / 10f} s",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Slider(
-                        value = floatingAnimSpeed,
-                        onValueChange = {
-                            floatingAnimSpeed = it
-                            prefsManager?.saveFloatingAnimationSpeed(it)
-                            FloatingPlayerService.updateRainbowEdge(context, isFloatingRainbowEdgeEnabled, floatingBorderSize, it)
-                        },
-                        valueRange = 0.5f..5.0f,
-                        steps = 8,
-                        modifier = Modifier.fillMaxWidth().testTag("slider_floating_anim_speed")
+                        colors = appThemedSwitchColors(),
+                        modifier = Modifier.testTag("switch_floating_rainbow_edge_toggle")
                     )
                 }
+
+                if (isFloatingRainbowEdgeEnabled && isRainbowActive) {
+                    HorizontalDivider(
+                        color = if (isNeoLight) NeoLightColors.LightBlueOutline.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        // Border Size Slider
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Border Size",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${(floatingBorderSize.coerceIn(5.0f, 12.0f) * 10).roundToInt() / 10f} dp",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = floatingBorderSize.coerceIn(5.0f, 12.0f),
+                            onValueChange = {
+                                floatingBorderSize = it
+                                prefsManager?.saveFloatingBorderSize(it)
+                                FloatingPlayerService.updateRainbowEdge(context, isFloatingRainbowEdgeEnabled, it, floatingAnimSpeed)
+                            },
+                            valueRange = 5.0f..12.0f,
+                            steps = 13,
+                            modifier = Modifier.fillMaxWidth().testTag("slider_floating_border_size")
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Animation Speed Slider
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Animation Speed",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${(floatingAnimSpeed * 10).roundToInt() / 10f} s",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = floatingAnimSpeed,
+                            onValueChange = {
+                                floatingAnimSpeed = it
+                                prefsManager?.saveFloatingAnimationSpeed(it)
+                                FloatingPlayerService.updateRainbowEdge(context, isFloatingRainbowEdgeEnabled, floatingBorderSize, it)
+                            },
+                            valueRange = 0.5f..5.0f,
+                            steps = 8,
+                            modifier = Modifier.fillMaxWidth().testTag("slider_floating_anim_speed")
+                        )
+                    }
+                }
+            }
+        }
+        if (isNeoLight) {
+            NeoLightControlBox(
+                isHighlighted = isFloatingRainbowEdgeEnabled && isRainbowActive,
+                modifier = Modifier
+                    .alpha(if (isRainbowActive) 1f else 0.45f)
+                    .testTag("card_floating_rainbow_edge_setting")
+            ) {
+                rainbowCardContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isRainbowActive) 1f else 0.45f)
+                    .testTag("card_floating_rainbow_edge_setting"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            ) {
+                rainbowCardContent()
             }
         }
 
         Spacer(modifier = Modifier.height(18.dp))
 
         // Info Card explaining Desktop Overlay mechanics
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface)
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
-        ) {
+        val infoContent: @Composable () -> Unit = {
             Row(
                 modifier = Modifier.padding(14.dp),
                 verticalAlignment = Alignment.Top
@@ -583,18 +916,199 @@ fun FloatingPlayerSettingsContent(
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "When enabled, pressing Home or using the Minimize button on the Now Playing screen will launch the interactive floating player over your desktop with scrubbable seekbar and full playback controls.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
                 )
             }
+        }
+        if (isNeoLight) {
+            NeoLightControlBox { infoContent() }
+        } else {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+            ) {
+                infoContent()
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun FloatingUiPresetCard(
+    preset: FloatingUiPreset,
+    isSelected: Boolean,
+    enabled: Boolean,
+    isNeoLight: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val app = preset.appearance
+    val accent = Color(app.accentPrimaryHex)
+    val accent2 = Color(app.accentSecondaryHex)
+    val cardTop = Color(app.cardBgTopHex)
+    val cardBottom = Color(app.cardBgBottomHex)
+    val borderColor = when {
+        isSelected -> accent
+        isNeoLight -> NeoLightColors.LightBlueOutline.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
+    }
+
+    Card(
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.55f)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag("floating_preset_card_${preset.id}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 0.dp),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp)
+        ) {
+            // Mini Floating Player Preview Strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.verticalGradient(listOf(cardTop, cardBottom)))
+                    .border(
+                        width = 1.dp,
+                        color = Color(app.borderColorHex).copy(alpha = app.borderAlpha.coerceIn(0.2f, 0.9f)),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Mini Disc Preview
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(app.discBgHex))
+                            .border(1.5.dp, Color(app.discRingHex), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(app.titleColorHex).copy(alpha = 0.85f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Brush.horizontalGradient(listOf(accent2, accent)))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(accent, accent2)))
+                    )
+                }
+
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(accent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = Color(app.playButtonContentHex),
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = preset.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = preset.badge,
+                        color = if (app.isLightSurface && isNeoLight) accent else accent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Text(
+                text = preset.tagline,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
+                maxLines = 2
+            )
         }
     }
 }

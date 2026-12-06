@@ -33,10 +33,13 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,11 +50,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.LibraryCategory
 import com.example.ui.components.NaasirMusicLogo
+import com.example.ui.components.appThemedSwitchColors
+import com.example.ui.components.springBounce
 
 private data class NeonDrawerMenuItem(
     val title: String,
@@ -69,6 +76,11 @@ fun NeonSideNavigationDrawerContent(
     onNavigateSettings: () -> Unit,
     onCloseDrawer: () -> Unit,
     onOpenListenTogether: () -> Unit = {},
+    smartShuffleEnabled: Boolean = true,
+    onToggleSmartShuffle: (Boolean) -> Unit = {},
+    springBounceEnabled: Boolean = true,
+    onToggleSpringBounce: (Boolean) -> Unit = {},
+    clickAnimationStyleName: String = "Spring Bounce Effects",
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
@@ -167,8 +179,16 @@ fun NeonSideNavigationDrawerContent(
                         onClick = onCloseDrawer,
                         modifier = Modifier
                             .size(36.dp)
+                            .springBounce(
+                                shadowColor = NeonUiColors.PurpleNeon,
+                                pressedScale = 0.88f,
+                                restingGlowAlpha = 0.14f,
+                                pressedGlowAlpha = 0.50f,
+                                glowSpreadDp = 6.dp,
+                                isCircle = true
+                            )
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.55f))
+                            .background(NeonUiColors.CardTop.copy(alpha = 0.72f))
                             .testTag("drawer_close_button")
                     ) {
                         Icon(
@@ -242,6 +262,70 @@ fun NeonSideNavigationDrawerContent(
             )
 
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun NeonDrawerToggleRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    NeonFrostedControlBox(
+        isHighlighted = checked,
+        modifier = Modifier.springBounce(
+            shadowColor = NeonUiColors.PurpleNeon,
+            pressedScale = 0.97f,
+            restingGlowAlpha = if (checked) 0.18f else 0.08f,
+            pressedGlowAlpha = 0.45f,
+            glowSpreadDp = 7.dp,
+            cornerRadiusDp = 20.dp
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            ) {
+                NeonGradientSquareIconBadge(
+                    icon = icon,
+                    contentDescription = title,
+                    size = 40.dp,
+                    isHighlighted = checked
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        color = NeonUiColors.InkPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        color = NeonUiColors.InkSecondary
+                    )
+                }
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = appThemedSwitchColors(),
+                modifier = Modifier
+                    .semantics { contentDescription = title }
+                    .testTag(testTag)
+            )
         }
     }
 }

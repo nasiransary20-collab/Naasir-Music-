@@ -13,6 +13,9 @@ import com.example.model.Song
         Index(value = ["title"]),
         Index(value = ["artist"]),
         Index(value = ["album"]),
+        Index(value = ["albumId"]),
+        Index(value = ["folder"]),
+        Index(value = ["path"]),
         Index(value = ["playCount"]),
         Index(value = ["isFavorite"])
     ]

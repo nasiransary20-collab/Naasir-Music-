@@ -228,8 +228,8 @@ class CopyPasteSyncStabilityTest {
                     searchQuery = "",
                     hasStoragePermission = true,
                     onSearchChange = {},
-                    onSongClick = {},
-                    onShuffleAllClick = {},
+                    onSongClick = { _, _, _ -> },
+                    onShuffleAllClick = { _, _ -> },
                     onRescanClick = {},
                     onRequestPermissionClick = {},
                     onDeleteSong = { deletedId = it }
@@ -250,5 +250,40 @@ class CopyPasteSyncStabilityTest {
         composeRule.waitForIdle()
 
         assertEquals(888L, deletedId)
+    }
+
+    @Test
+    fun `AudioPlayerManager playSongFromQueue and playQueueShuffled scope playback strictly to folder queue`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = AudioPlayerManager(context)
+
+        val hindi1 = Song(1L, "Hindi Song 1", "A", "Hindi", 180000L, Uri.EMPTY, folder = "Hindi")
+        val hindi2 = Song(2L, "Hindi Song 2", "A", "Hindi", 180000L, Uri.EMPTY, folder = "Hindi")
+        val english1 = Song(3L, "English Song 1", "B", "English", 180000L, Uri.EMPTY, folder = "English")
+        val english2 = Song(4L, "English Song 2", "B", "English", 180000L, Uri.EMPTY, folder = "English")
+        val allSongs = listOf(hindi1, hindi2, english1, english2)
+
+        player.setPlaylist(allSongs)
+        player.playSong(english1, autoPlay = false)
+
+        // Switching to Hindi folder queue must NOT keep english1 or play from allSongs
+        val hindiQueue = listOf(hindi1, hindi2)
+        player.playSongFromQueue(hindi1, hindiQueue, autoPlay = false)
+
+        assertEquals(listOf(hindi1, hindi2), player.getPlaylist())
+        assertEquals(listOf(hindi1, hindi2), player.activePlaylistState.value)
+
+        // refreshActivePlaylistMetadata on background library sync must preserve the scoped Hindi queue
+        val updatedHindi1 = hindi1.copy(title = "Hindi Song 1 (Remastered)")
+        player.refreshActivePlaylistMetadata(listOf(updatedHindi1, hindi2, english1, english2))
+        assertEquals(listOf(updatedHindi1, hindi2), player.getPlaylist())
+        assertEquals(listOf(updatedHindi1, hindi2), player.activePlaylistState.value)
+
+        // playQueueShuffled on English folder must scope strictly to English songs
+        val englishQueue = listOf(english1, english2)
+        player.playQueueShuffled(englishQueue)
+        assertEquals(englishQueue, player.getPlaylist())
+        assertEquals(englishQueue, player.activePlaylistState.value)
+        assertTrue(player.state.value.shuffleEnabled)
     }
 }

@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.example.ui.components.Text
@@ -64,6 +64,8 @@ import com.example.model.Naasir3dAudioState
 import com.example.model.Naasir3dPreset
 import com.example.model.ReverbPreset
 import com.example.model.reverbPresets
+import com.example.ui.components.LocalIsNeoLight
+import com.example.ui.components.NeoLightColors
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -98,9 +100,10 @@ fun Naasir3dAudioEffectScreen(
     val context = LocalContext.current
     var showPresetDialog by remember { mutableStateOf(false) }
 
+    val isNeoLight = LocalIsNeoLight.current
     val bgColor = MaterialTheme.colorScheme.background
-    val cardBg = MaterialTheme.colorScheme.surface
-    val activeArcTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val cardBg = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface
+    val activeArcTrackColor = if (isNeoLight) NeoLightColors.LightBlueOutline.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
 
     // Preset Dialog
     if (showPresetDialog) {
@@ -117,7 +120,10 @@ fun Naasir3dAudioEffectScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor)
+            .then(
+                if (isNeoLight) Modifier.background(NeoLightColors.BackdropBrush)
+                else Modifier.background(bgColor)
+            )
             .testTag("screen_naasir_3d_audio_effect")
     ) {
         // --- TOP BAR: BACK ARROW & 3-SEGMENT ICON TAB SWITCHER ---
@@ -136,7 +142,7 @@ fun Naasir3dAudioEffectScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground
+                    tint = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground
                 )
             }
 
@@ -144,7 +150,10 @@ fun Naasir3dAudioEffectScreen(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = cardBg,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                border = androidx.compose.foundation.BorderStroke(
+                    if (isNeoLight) 1.25.dp else 1.dp,
+                    if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -163,7 +172,7 @@ fun Naasir3dAudioEffectScreen(
                         Icon(
                             imageVector = Icons.Default.GraphicEq,
                             contentDescription = "Equalizer",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -176,7 +185,7 @@ fun Naasir3dAudioEffectScreen(
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Tone Knobs",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -185,13 +194,20 @@ fun Naasir3dAudioEffectScreen(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), CircleShape)
-                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), CircleShape)
+                            .background(
+                                if (isNeoLight) NeoLightColors.IconBoxSelectedBackground else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                CircleShape
+                            )
+                            .border(
+                                1.dp,
+                                if (isNeoLight) NeoLightColors.LightBlueOutlineActive else MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                CircleShape
+                            )
                             .testTag("tab_spatial_active"),
                         contentAlignment = Alignment.Center
                     ) {
                         SpatialSurroundGlyph(
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                             glyphSize = 22.dp
                         )
                     }
@@ -573,24 +589,27 @@ fun PillActionButton(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val containerColor = if (isActive && !isDropdownStyle) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-    } else {
-        MaterialTheme.colorScheme.surface
+    val isNeoLight = LocalIsNeoLight.current
+    val containerColor = when {
+        isNeoLight && isActive && !isDropdownStyle -> NeoLightColors.CardSelectedTop
+        isNeoLight -> NeoLightColors.CardTop
+        isActive && !isDropdownStyle -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        else -> MaterialTheme.colorScheme.surface
     }
 
-    val borderColor = if (isActive && !isDropdownStyle) {
-        MaterialTheme.colorScheme.primary
-    } else if (isDropdownStyle) {
-        MaterialTheme.colorScheme.outline
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val borderColor = when {
+        isNeoLight && isActive && !isDropdownStyle -> NeoLightColors.LightBlueOutlineActive
+        isNeoLight -> NeoLightColors.LightBlueOutline
+        isActive && !isDropdownStyle -> MaterialTheme.colorScheme.primary
+        isDropdownStyle -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
     }
 
-    val textColor = if (isActive && !isDropdownStyle) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val textColor = when {
+        isNeoLight && isActive && !isDropdownStyle -> NeoLightColors.AccentBlue
+        isNeoLight -> NeoLightColors.InkPrimary
+        isActive && !isDropdownStyle -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
     }
 
     Surface(
@@ -598,7 +617,7 @@ fun PillActionButton(
         shape = RoundedCornerShape(20.dp),
         color = containerColor,
         modifier = modifier
-            .border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(20.dp))
+            .border(width = if (isNeoLight) 1.25.dp else 1.dp, color = borderColor, shape = RoundedCornerShape(20.dp))
             .testTag(testTag)
     ) {
         Row(
@@ -634,11 +653,15 @@ fun NaasirPresetDialog(
     onSelectPreset: (Naasir3dPreset) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     Dialog(onDismissRequest = onDismiss) {
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            colors = CardDefaults.cardColors(containerColor = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface),
+            border = androidx.compose.foundation.BorderStroke(
+                if (isNeoLight) 1.5.dp else 1.dp,
+                if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
@@ -651,11 +674,22 @@ fun NaasirPresetDialog(
             ) {
                 reverbPresets.forEach { preset ->
                     val isSelected = preset.name.equals(currentPreset.displayName, ignoreCase = true)
-                    val itemTint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    val itemTint = when {
+                        isNeoLight && isSelected -> NeoLightColors.AccentBlue
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+                            .background(
+                                when {
+                                    isNeoLight && isSelected -> NeoLightColors.IconBoxSelectedBackground
+                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    else -> Color.Transparent
+                                }
+                            )
                             .clickable {
                                 val matchingNaasir = Naasir3dPreset.entries.find { it.displayName.equals(preset.name, ignoreCase = true) }
                                     ?: Naasir3dPreset.ECHO
@@ -686,7 +720,7 @@ fun NaasirPresetDialog(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

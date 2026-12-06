@@ -23,8 +23,8 @@ class SongCacheManager(private val context: Context) {
      * Reads and parses cached songs synchronously in ~1ms without suspending.
      * Ideal for instant StateFlow initialization upon ViewModel construction.
      */
-    fun getCachedSongsSync(): List<Song>? {
-        if (!cacheFile.exists() || cacheFile.length() == 0L) {
+    fun getCachedSongsSync(maxBytes: Long = Long.MAX_VALUE): List<Song>? {
+        if (!cacheFile.exists() || cacheFile.length() == 0L || cacheFile.length() > maxBytes) {
             return null
         }
         return try {

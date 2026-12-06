@@ -318,4 +318,3 @@ fun getPaletteForPreset(preset: AppNaturalTheme): AppThemePalette {
         )
     }
 }
-

@@ -1,12 +1,15 @@
 package com.example.audio
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,7 +17,8 @@ import java.io.File
 
 data class ScannedAudioResult(
     val songs: List<Song>,
-    val folders: Map<String, List<Song>>
+    val folders: Map<String, List<Song>>,
+    val scanSucceeded: Boolean = true
 )
 
 object AudioScanner {
@@ -24,6 +28,8 @@ object AudioScanner {
     private val REGEX_BRACKETS = Regex("""\[.*?]|\(.*?\)""")
     private val REGEX_COPY = Regex("""(?i)(?:\s*[-_]?\s*copy(?:\s*\(\d+\))?|\s+\(\d+\))$""")
     private val REGEX_MUSIC_TAGS = Regex("""(?i)\b(official|audio|video|lyric|lyrics|hd|hq|320kbps|128kbps|mp3|wav|flac|m4a|remix|full\s*song)\b""")
+    private val REGEX_NON_ALNUM = Regex("[^a-z0-9]")
+    private val REGEX_WHITESPACE = Regex("\\s+")
 
     private val baseSongProjection = arrayOf(
         MediaStore.Audio.Media._ID,
@@ -39,9 +45,13 @@ object AudioScanner {
 
     private val songProjection: Array<String> by lazy {
         val cols = baseSongProjection.toMutableList()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            cols.add(MediaStore.Audio.Media.IS_PENDING)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             cols.add(MediaStore.Audio.Media.GENRE)
             cols.add(MediaStore.Audio.Media.ALBUM_ARTIST)
+            cols.add(MediaStore.Audio.Media.IS_TRASHED)
         }
         cols.toTypedArray()
     }
@@ -62,6 +72,34 @@ object AudioScanner {
         val path: String
     )
 
+    fun hasAudioReadPermission(context: Context): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun isMediaFileAccessibleOrUnknown(path: String): Boolean {
+        if (path.isBlank()) return true
+        return try {
+            val file = File(path)
+            if (file.exists()) {
+                file.length() > 0L || !file.canRead()
+            } else {
+                // Under Scoped Storage (Android 10+ / HyperOS), File.exists() returns false
+                // when POSIX directory stat is restricted even though MediaStore content:// URIs play normally.
+                // Only treat as deleted if the app actually has readable POSIX access to the parent directory.
+                val parent = file.parentFile
+                val hasPosixDirAccess = parent != null && parent.exists() && parent.canRead()
+                !hasPosixDirAccess
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
     fun removeSongFromCache(songId: Long) {
         synchronized(this) {
             val current = cachedResult ?: return
@@ -72,105 +110,159 @@ object AudioScanner {
     }
 
     fun getMediaStoreAudioCount(context: Context): Int {
+        if (!hasAudioReadPermission(context)) return -1
         return try {
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Audio.Media._ID),
-                selection,
+                null,
                 null,
                 null
             )?.use { cursor ->
                 cursor.count
-            } ?: 0
+            } ?: -1
         } catch (t: Throwable) {
             Log.w(TAG, "getMediaStoreAudioCount failed: ${t.message}")
-            0
+            -1
+        }
+    }
+
+    fun confirmMediaStoreTrulyEmpty(context: Context): Boolean {
+        if (!hasAudioReadPermission(context)) return false
+        return try {
+            val count = context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media._ID),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                cursor.count
+            } ?: -1
+            count == 0
+        } catch (t: Throwable) {
+            Log.w(TAG, "confirmMediaStoreTrulyEmpty failed: ${t.message}")
+            false
         }
     }
 
     fun getMediaStoreAudioIds(context: Context): Set<Long> {
-        val ids = HashSet<Long>()
-        try {
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
-            context.contentResolver.query(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Audio.Media._ID),
-                selection,
-                null,
-                null
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                while (cursor.moveToNext()) {
-                    ids.add(cursor.getLong(idCol))
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "getMediaStoreAudioIds failed: ${t.message}")
-        }
-        return ids
+        return queryValidMediaStoreAudioIds(context) ?: emptySet()
     }
 
-    fun queryValidMediaStoreAudioIds(context: Context): Set<Long> {
-        val validIds = HashSet<Long>()
-        try {
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
-            context.contentResolver.query(
+    /**
+     * Queries MediaStore for currently valid audio row IDs.
+     * Returns null when permission is missing, MediaStore is unavailable, or an error occurs,
+     * so callers NEVER mistake a failed query for "all songs deleted".
+     */
+    fun queryValidMediaStoreAudioIds(context: Context): Set<Long>? {
+        if (!hasAudioReadPermission(context)) return null
+        return try {
+            val cols = buildList {
+                add(MediaStore.Audio.Media._ID)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(MediaStore.Audio.Media.IS_PENDING)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    add(MediaStore.Audio.Media.IS_TRASHED)
+                }
+            }.toTypedArray()
+
+            val cursor = context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA),
-                selection,
+                cols,
+                null,
                 null,
                 null
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
-                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
-                while (cursor.moveToNext()) {
+            ) ?: return null
+
+            val validIds = HashSet<Long>()
+            cursor.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Audio.Media._ID)
+                val pendingCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.Audio.Media.IS_PENDING)
+                } else -1
+                val trashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    c.getColumnIndex(MediaStore.Audio.Media.IS_TRASHED)
+                } else -1
+
+                while (c.moveToNext()) {
                     if (idCol < 0) continue
-                    val id = cursor.getLong(idCol)
-                    val path = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
-                    if (path.isBlank() || File(path).exists()) {
-                        validIds.add(id)
-                    }
+                    if (pendingCol >= 0 && c.getInt(pendingCol) == 1) continue
+                    if (trashedCol >= 0 && c.getInt(trashedCol) == 1) continue
+                    validIds.add(c.getLong(idCol))
                 }
             }
+            validIds
         } catch (t: Throwable) {
             Log.w(TAG, "queryValidMediaStoreAudioIds failed: ${t.message}")
+            null
         }
-        return validIds
     }
 
     suspend fun scanDeviceAudio(context: Context): ScannedAudioResult = withContext(Dispatchers.IO) {
+        if (!hasAudioReadPermission(context)) {
+            return@withContext ScannedAudioResult(songs = emptyList(), folders = emptyMap(), scanSucceeded = false)
+        }
         val scanned = mutableListOf<Song>()
+        var querySucceeded = false
         try {
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 5000"
+            val primarySelection =
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND (${MediaStore.Audio.Media.DURATION} >= 3000 OR ${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} = 0)"
             val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
-            context.contentResolver.query(
+            val primaryCursor = context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 songProjection,
-                selection,
+                primarySelection,
                 null,
                 sortOrder
-            )?.use { cursor ->
-                scanned.addAll(parseSongsCursor(cursor))
+            )
+            if (primaryCursor != null) {
+                querySucceeded = true
+                primaryCursor.use { cursor ->
+                    scanned.addAll(parseSongsCursor(cursor))
+                }
+            }
+
+            // Fallback: if device audio files don't have IS_MUSIC = 1 (e.g. downloaded MP3/M4A on some OEMs),
+            // scan non-ringtone/non-alarm/non-notification audio files with duration >= 5s.
+            if (querySucceeded && scanned.isEmpty()) {
+                val fallbackSelection =
+                    "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_ALARM} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND (${MediaStore.Audio.Media.DURATION} >= 5000 OR ${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} = 0)"
+                context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    songProjection,
+                    fallbackSelection,
+                    null,
+                    sortOrder
+                )?.use { fallbackCursor ->
+                    scanned.addAll(parseSongsCursor(fallbackCursor))
+                }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "scanDeviceAudio failed safely: ${t.message}")
+            querySucceeded = false
         }
 
         val deduped = deduplicateSongs(scanned)
         val folders = deduped.groupBy { it.folder }
-        val result = ScannedAudioResult(songs = deduped, folders = folders)
-        synchronized(this@AudioScanner) {
-            cachedResult = result
+        val result = ScannedAudioResult(songs = deduped, folders = folders, scanSucceeded = querySucceeded)
+        if (querySucceeded) {
+            synchronized(this@AudioScanner) {
+                cachedResult = result
+            }
         }
         result
     }
 
     suspend fun scanDeviceAudioAfter(context: Context, minDateAddedSec: Long): List<Song> = withContext(Dispatchers.IO) {
+        if (!hasAudioReadPermission(context)) return@withContext emptyList()
+        val normalizedSec = if (minDateAddedSec > 10_000_000_000L) minDateAddedSec / 1000L else minDateAddedSec
         val newer = mutableListOf<Song>()
         try {
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 5000 AND ${MediaStore.Audio.Media.DATE_ADDED} > ?"
-            val selectionArgs = arrayOf(minDateAddedSec.toString())
+            val selection =
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND (${MediaStore.Audio.Media.DURATION} >= 3000 OR ${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} = 0) AND ${MediaStore.Audio.Media.DATE_ADDED} > ?"
+            val selectionArgs = arrayOf(normalizedSec.toString())
             val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -193,22 +285,45 @@ object AudioScanner {
         if (songs.size <= 1) return songs
         val distinctById = songs.distinctBy { it.id }
         val result = ArrayList<Song>(distinctById.size)
-        val seenKeys = ArrayList<DeduplicationKey>(distinctById.size)
+        val seenPaths = HashSet<String>(distinctById.size)
+        val seenByFileName = HashMap<String, MutableList<Long>>(distinctById.size)
+        val seenByCleanTitle = HashMap<String, MutableList<Pair<String, Long>>>(distinctById.size)
 
         for (song in distinctById) {
-            val key = DeduplicationKey(
-                cleanTitle = cleanSongTitle(song.title),
-                exactTitle = exactNormSongTitle(song.title),
-                cleanArtist = cleanArtistName(song.artist),
-                cleanFileName = cleanFileNameFromPath(song.path),
-                durationMs = song.durationMs,
-                path = song.path
-            )
-            val isDup = seenKeys.any { existing -> isDuplicateTrack(existing, key) }
-            if (!isDup) {
-                seenKeys.add(key)
-                result.add(song)
+            val lowerPath = if (song.path.isNotBlank()) song.path.lowercase() else ""
+            if (lowerPath.isNotEmpty() && seenPaths.contains(lowerPath)) {
+                continue
             }
+
+            val cleanFileName = cleanFileNameFromPath(song.path)
+            val dur = song.durationMs
+            val isDupFileName = cleanFileName.isNotEmpty() &&
+                (seenByFileName[cleanFileName]?.any { kotlin.math.abs(it - dur) <= 1500L } == true)
+            if (isDupFileName) {
+                continue
+            }
+
+            val cleanTitle = cleanSongTitle(song.title)
+            val cleanArtist = cleanArtistName(song.artist)
+            val isDupTitle = cleanTitle.isNotEmpty() &&
+                (seenByCleanTitle[cleanTitle]?.any { (existingArtist, existingDur) ->
+                    kotlin.math.abs(existingDur - dur) <= 1500L &&
+                        (existingArtist == cleanArtist ||
+                            existingArtist.contains("unknown") ||
+                            cleanArtist.contains("unknown"))
+                } == true)
+            if (isDupTitle) {
+                continue
+            }
+
+            if (lowerPath.isNotEmpty()) seenPaths.add(lowerPath)
+            if (cleanFileName.isNotEmpty()) {
+                seenByFileName.getOrPut(cleanFileName) { ArrayList(2) }.add(dur)
+            }
+            if (cleanTitle.isNotEmpty()) {
+                seenByCleanTitle.getOrPut(cleanTitle) { ArrayList(2) }.add(cleanArtist to dur)
+            }
+            result.add(song)
         }
         return result
     }
@@ -224,18 +339,20 @@ object AudioScanner {
         val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
         val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
         val composerCol = cursor.getColumnIndex(MediaStore.Audio.Media.COMPOSER)
+        val pendingCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cursor.getColumnIndex(MediaStore.Audio.Media.IS_PENDING) else -1
+        val trashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_TRASHED) else -1
         val genreCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
         val albumArtistCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
 
         while (cursor.moveToNext()) {
             try {
                 if (idCol < 0) continue
+                if (pendingCol >= 0 && cursor.getInt(pendingCol) == 1) continue
+                if (trashedCol >= 0 && cursor.getInt(trashedCol) == 1) continue
+
                 val id = cursor.getLong(idCol)
                 val path = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
-                if (path.isNotBlank()) {
-                    val file = File(path)
-                    if (!file.exists() || file.length() <= 0L) continue
-                }
+                if (!isMediaFileAccessibleOrUnknown(path)) continue
 
                 val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
                 val fallbackName = if (path.isNotBlank()) File(path).nameWithoutExtension else "Unknown Track"
@@ -298,22 +415,22 @@ object AudioScanner {
             .replace(REGEX_COPY, "")
             .replace(REGEX_MUSIC_TAGS, " ")
             .lowercase()
-            .replace(Regex("[^a-z0-9]"), "")
+            .replace(REGEX_NON_ALNUM, "")
             .trim()
     }
 
     private fun exactNormSongTitle(raw: String): String {
-        return raw.trim().lowercase().replace(Regex("\\s+"), " ")
+        return raw.trim().lowercase().replace(REGEX_WHITESPACE, " ")
     }
 
     private fun cleanArtistName(raw: String): String {
-        return raw.trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+        return raw.trim().lowercase().replace(REGEX_NON_ALNUM, "")
     }
 
     private fun cleanFileNameFromPath(path: String): String {
         if (path.isBlank()) return ""
         val name = File(path).nameWithoutExtension
-        return name.replace(REGEX_COPY, "").lowercase().replace(Regex("[^a-z0-9]"), "")
+        return name.replace(REGEX_COPY, "").lowercase().replace(REGEX_NON_ALNUM, "")
     }
 
     private fun isDuplicateTrack(a: DeduplicationKey, b: DeduplicationKey): Boolean {

@@ -33,21 +33,20 @@ import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material3.Button
+import com.example.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.components.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import com.example.ui.components.AppThemedFilterChip
+import com.example.ui.components.appThemedSwitchColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +75,9 @@ import com.example.model.AppTextFontStyle
 import com.example.model.AppTextWeightMode
 import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.LocalBypassAppTextOverride
+import com.example.ui.components.LocalIsNeoLight
+import com.example.ui.components.NeoLightColors
+import com.example.ui.components.NeoLightControlBox
 import com.example.ui.components.Text
 import com.example.ui.greenhive.GreenHiveColors
 import com.example.ui.greenhive.GreenHiveControlBox
@@ -142,13 +144,16 @@ fun EditTextSubScreen(
             // Category Tabs (20 Styles / Colour / Size & Look / Outline / Shadow)
             val isGreenHive = LocalIsGreenHive.current
             val isNeonUi = LocalIsNeonUi.current
+            val isNeoLight = LocalIsNeoLight.current
             val chipSelectedBg = when {
                 isGreenHive -> GreenHiveColors.AcidLime
                 isNeonUi -> NeonUiColors.CyanBright
+                isNeoLight -> NeoLightColors.AccentBlue
                 else -> MaterialTheme.colorScheme.primary
             }
             val chipSelectedText = when {
                 isGreenHive || isNeonUi -> Color(0xFF0A0F14)
+                isNeoLight -> Color.White
                 else -> MaterialTheme.colorScheme.onPrimary
             }
             Row(
@@ -160,7 +165,7 @@ fun EditTextSubScreen(
             ) {
                 EditTextTab.entries.forEachIndexed { idx, tab ->
                     val isSelected = selectedTab == idx
-                    FilterChip(
+                    AppThemedFilterChip(
                         selected = isSelected,
                         onClick = { selectedTab = idx },
                         label = {
@@ -169,10 +174,6 @@ fun EditTextSubScreen(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = chipSelectedBg,
-                            selectedLabelColor = chipSelectedText
-                        ),
                         modifier = Modifier.testTag("edit_text_tab_$idx")
                     )
                 }
@@ -192,7 +193,7 @@ fun EditTextSubScreen(
                     text = "Text Style (${AppTextFontStyle.CUSTOM_STYLES.size} Fonts + Default)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground
                 )
                 OutlinedButton(
                     onClick = {
@@ -303,7 +304,7 @@ fun EditTextSubScreen(
                     "145%" to 1.45f
                 ).forEach { (label, scaleVal) ->
                     val isNear = kotlin.math.abs(settings.textSizeScale - scaleVal) < 0.03f
-                    FilterChip(
+                    AppThemedFilterChip(
                         selected = isNear,
                         onClick = { commit(settings.copy(textSizeScale = scaleVal)) },
                         label = { Text(label) }
@@ -317,7 +318,7 @@ fun EditTextSubScreen(
                 text = "Font Weight",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
+                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground
             )
             Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
@@ -327,7 +328,7 @@ fun EditTextSubScreen(
             ) {
                 AppTextWeightMode.entries.forEach { mode ->
                     val selected = settings.weightModeIndex == mode.index
-                    FilterChip(
+                    AppThemedFilterChip(
                         selected = selected,
                         onClick = { commit(settings.copy(weightModeIndex = mode.index)) },
                         label = { Text(mode.label) }
@@ -607,24 +608,28 @@ private fun FontStyleOptionCard(
 ) {
     val isGreenHive = LocalIsGreenHive.current
     val isNeonUi = LocalIsNeonUi.current
+    val isNeoLight = LocalIsNeoLight.current
 
     val containerColor = when {
         isGreenHive -> if (selected) GreenHiveColors.AcidLime.copy(alpha = 0.22f) else GreenHiveColors.CardOliveTop
         isNeonUi -> if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.75f)
+        isNeoLight -> if (selected) NeoLightColors.CardSelectedTop else NeoLightColors.CardTop
         else -> if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
     }
     val borderColor = when {
+        isNeoLight -> if (selected) NeoLightColors.LightBlueOutlineActive else NeoLightColors.LightBlueOutline
         selected -> MaterialTheme.colorScheme.primary
         isGreenHive -> GreenHiveColors.SageBorder
         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(if (isNeoLight) 18.dp else 14.dp),
         color = containerColor,
-        border = BorderStroke(if (selected) 1.8.dp else 1.dp, borderColor),
+        border = BorderStroke(if (selected) 1.8.dp else if (isNeoLight) 1.25.dp else 1.dp, borderColor),
+        shadowElevation = if (isNeoLight) (if (selected) 5.dp else 3.dp) else 0.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(if (isNeoLight) 18.dp else 14.dp))
             .clickable(onClick = onClick)
             .testTag("edit_text_font_style_${style.index}")
     ) {
@@ -639,7 +644,7 @@ private fun FontStyleOptionCard(
                         text = style.categoryTag,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -647,7 +652,7 @@ private fun FontStyleOptionCard(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -657,7 +662,7 @@ private fun FontStyleOptionCard(
                     text = style.displayName,
                     fontFamily = style.fontFamily,
                     fontSize = if (style == AppTextFontStyle.PRESS_START_2P) 11.sp else 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -666,7 +671,7 @@ private fun FontStyleOptionCard(
                     text = "Naasir Music 123",
                     fontFamily = style.fontFamily,
                     fontSize = if (style == AppTextFontStyle.PRESS_START_2P) 9.sp else 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -710,6 +715,7 @@ private fun ColorPresetAndCustomPickerSection(
         onColorSelected(hexLong)
     }
 
+    val isNeoLight = LocalIsNeoLight.current
     EditTextCardContainer {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -723,17 +729,21 @@ private fun ColorPresetAndCustomPickerSection(
                             .size(22.dp)
                             .clip(CircleShape)
                             .background(Color(selectedColorHex))
-                            .border(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), CircleShape)
+                            .border(
+                                1.5.dp,
+                                if (isNeoLight) NeoLightColors.InkSecondary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                CircleShape
+                            )
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                FilterChip(
+                AppThemedFilterChip(
                     selected = showCustomPicker,
                     onClick = { showCustomPicker = !showCustomPicker },
                     leadingIcon = {
@@ -791,7 +801,7 @@ private fun ColorPresetAndCustomPickerSection(
                         text = "Hue (${hue.roundToInt()}°)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Slider(
                         value = hue,
@@ -806,7 +816,7 @@ private fun ColorPresetAndCustomPickerSection(
                         text = "Saturation (${(sat * 100).roundToInt()}%)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Slider(
                         value = sat,
@@ -821,7 +831,7 @@ private fun ColorPresetAndCustomPickerSection(
                         text = "Brightness (${(bri * 100).roundToInt()}%)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Slider(
                         value = bri,
@@ -873,6 +883,7 @@ private fun EditTextToggleCard(
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     EditTextCardContainer {
         Row(
             modifier = Modifier
@@ -886,20 +897,21 @@ private fun EditTextToggleCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
             Switch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
+                colors = appThemedSwitchColors(),
                 modifier = Modifier.testTag(testTag)
             )
         }
@@ -915,6 +927,7 @@ private fun EditTextSliderCard(
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     EditTextCardContainer {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(
@@ -922,11 +935,14 @@ private fun EditTextSliderCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.FormatSize,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -934,14 +950,14 @@ private fun EditTextSliderCard(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Text(
                     text = valueLabel,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                 )
             }
             Slider(
@@ -949,8 +965,8 @@ private fun EditTextSliderCard(
                 onValueChange = onValueChange,
                 valueRange = valueRange,
                 colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary
+                    thumbColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                    activeTrackColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                 ),
                 modifier = Modifier.testTag(testTag)
             )
@@ -972,6 +988,13 @@ private fun EditTextCardContainer(
         }
         LocalIsGreenHive.current -> {
             GreenHiveControlBox(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                content()
+            }
+        }
+        LocalIsNeoLight.current -> {
+            NeoLightControlBox(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 content()

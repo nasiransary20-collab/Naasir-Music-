@@ -16,6 +16,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,9 +62,11 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.Surface
+import com.example.ui.components.LocalAppButtonStyleSettings
 import com.example.ui.components.Text
+import com.example.ui.components.resolveOrbShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -123,6 +126,7 @@ import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.NaasirMusicLogo
 import com.example.ui.components.Text
 import com.example.ui.components.ThemedMusicNoteIcon
+import com.example.ui.components.springBounce
 import com.example.util.AppImageLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -193,6 +197,14 @@ fun GreenHiveNowPlayingScreen(
                         onClick = onOpenDrawer,
                         modifier = Modifier
                             .size(40.dp)
+                            .springBounce(
+                                isCircle = true,
+                                shadowColor = GreenHiveColors.AcidLime,
+                                pressedScale = 0.86f,
+                                restingGlowAlpha = 0.14f,
+                                pressedGlowAlpha = 0.54f,
+                                glowSpreadDp = 7.dp
+                            )
                             .testTag("top_bar_menu_button")
                     ) {
                         Icon(
@@ -217,7 +229,7 @@ fun GreenHiveNowPlayingScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Naasir Music",
-                            color = Color.White,
+                            color = GreenHiveColors.InkPrimary,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -297,6 +309,14 @@ fun GreenHiveNowPlayingScreen(
                         onClick = onOpenDrawer,
                         modifier = Modifier
                             .size(40.dp)
+                            .springBounce(
+                                isCircle = true,
+                                shadowColor = GreenHiveColors.AcidLime,
+                                pressedScale = 0.86f,
+                                restingGlowAlpha = 0.14f,
+                                pressedGlowAlpha = 0.54f,
+                                glowSpreadDp = 7.dp
+                            )
                             .testTag("top_bar_menu_button")
                     ) {
                         Icon(
@@ -370,7 +390,7 @@ fun GreenHiveNowPlayingScreen(
                             Icon(
                                 imageVector = Icons.Default.MoreHoriz,
                                 contentDescription = "More Options",
-                                tint = Color.White,
+                                tint = GreenHiveColors.InkPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -475,9 +495,9 @@ fun GreenHiveNowPlayingScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF28350E),
-                                Color(0xFF1D260A),
-                                Color(0xFF151C06)
+                                GreenHiveColors.CardOliveTop,
+                                GreenHiveColors.OliveCanvasMid,
+                                GreenHiveColors.DeepOliveBg
                             )
                         )
                     )
@@ -518,6 +538,7 @@ fun GreenHiveNowPlayingScreen(
                     val heroImageRequest = remember(context, artUri) {
                         ImageRequest.Builder(context)
                             .data(artUri)
+                            .size(720, 720)
                             .allowHardware(false)
                             .transformations(GreenHiveLetterboxCropTransformation)
                             .crossfade(true)
@@ -549,7 +570,7 @@ fun GreenHiveNowPlayingScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF161F05).copy(alpha = 0.24f))
+                                .background(GreenHiveColors.DeepOliveBg.copy(alpha = 0.24f))
                         )
                         Box(
                             modifier = Modifier
@@ -562,6 +583,7 @@ fun GreenHiveNowPlayingScreen(
                             val wideForegroundRequest = remember(context, artUri) {
                                 ImageRequest.Builder(context)
                                     .data(artUri)
+                                    .size(720, 720)
                                     .allowHardware(false)
                                     .transformations(GreenHiveLetterboxCropTransformation)
                                     .crossfade(false)
@@ -602,9 +624,9 @@ fun GreenHiveNowPlayingScreen(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
                                     0.00f to Color.Black.copy(alpha = 0.16f),
-                                    0.45f to Color(0xFF1F2A09).copy(alpha = 0.22f),
-                                    0.72f to Color(0xFF2D3C0E).copy(alpha = 0.78f),
-                                    0.90f to Color(0xFF1B2408).copy(alpha = 0.96f),
+                                    0.45f to GreenHiveColors.OliveCanvasMid.copy(alpha = 0.22f),
+                                    0.72f to GreenHiveColors.CardOliveTop.copy(alpha = 0.78f),
+                                    0.90f to GreenHiveColors.OliveCanvasMid.copy(alpha = 0.96f),
                                     1.00f to GreenHiveColors.DeepOliveBg
                                 )
                             )
@@ -942,11 +964,15 @@ fun GreenHiveNowPlayingScreen(
                 close()
             }
 
-            // Deep olive dome body
+            // Deep olive / Morning botanical dome body
             drawPath(
                 path = domePath,
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF28340E), Color(0xFF182008), Color(0xFF101504)),
+                    colors = listOf(
+                        GreenHiveColors.CardOliveTop,
+                        GreenHiveColors.OliveCanvasMid,
+                        GreenHiveColors.DeepOliveBg
+                    ),
                     startY = domeApexY,
                     endY = size.height
                 )
@@ -1035,60 +1061,75 @@ fun GreenHiveNowPlayingScreen(
                         .testTag("track_progress_slider")
                 )
 
-                IconButton(
-                    onClick = { currentSong?.id?.let { onToggleFavorite(it) } },
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = GreenHiveColors.CardOliveTop.copy(alpha = 0.78f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, GreenHiveColors.AcidLime.copy(alpha = 0.36f)),
                     modifier = Modifier
-                        .padding(top = 18.dp)
-                        .size(38.dp)
-                        .testTag("now_playing_heart_button")
+                        .padding(top = 20.dp)
+                        .testTag("green_hive_song_count")
                 ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                        tint = GreenHiveColors.AcidLime,
-                        modifier = Modifier.size(23.dp)
+                    Text(
+                        text = songCountText,
+                        color = GreenHiveColors.InkPrimary,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                     )
                 }
 
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 56.dp, start = 24.dp, end = 24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(top = 52.dp, start = 24.dp, end = 24.dp)
                 ) {
                     Text(
                         text = formatHiveMs(displayPosMs),
-                        color = Color(0xFFEBF2D5),
+                        color = GreenHiveColors.InkPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.4.sp,
-                        modifier = Modifier.testTag("current_playback_timestamp")
+                        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .testTag("current_playback_timestamp")
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = GreenHiveColors.CardOliveTop.copy(alpha = 0.78f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GreenHiveColors.AcidLime.copy(alpha = 0.36f)),
-                        modifier = Modifier.testTag("green_hive_song_count")
+                    IconButton(
+                        onClick = { currentSong?.id?.let { onToggleFavorite(it) } },
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(40.dp)
+                            .springBounce(
+                                isCircle = true,
+                                shadowColor = if (isFavorite) Color(0xFFEF4444) else GreenHiveColors.AcidLime,
+                                pressedScale = 0.82f,
+                                restingGlowAlpha = if (isFavorite) 0.32f else 0.10f,
+                                pressedGlowAlpha = 0.64f,
+                                glowSpreadDp = 8.dp
+                            )
+                            .testTag("now_playing_heart_button")
                     ) {
-                        Text(
-                            text = songCountText,
-                            color = GreenHiveColors.InkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp)
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                            tint = if (isFavorite) Color(0xFFEF4444) else GreenHiveColors.AcidLime,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
 
                     Text(
                         text = formatHiveMs(effectiveDuration),
-                        color = Color(0xFFEBF2D5),
+                        color = GreenHiveColors.InkPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.4.sp,
-                        modifier = Modifier.testTag("total_duration_timestamp")
+                        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .testTag("total_duration_timestamp")
                     )
                 }
             }
@@ -1111,7 +1152,7 @@ fun GreenHiveNowPlayingScreen(
                     Icon(
                         imageVector = Icons.Default.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (shuffleEnabled) GreenHiveColors.AcidLime else Color.White.copy(alpha = 0.88f),
+                        tint = if (shuffleEnabled) GreenHiveColors.AcidLime else GreenHiveColors.InkPrimary.copy(alpha = 0.88f),
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -1126,7 +1167,7 @@ fun GreenHiveNowPlayingScreen(
                     Icon(
                         imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                         contentDescription = "Repeat: ${repeatMode.name}",
-                        tint = if (repeatMode != RepeatMode.OFF) GreenHiveColors.AcidLime else Color.White.copy(alpha = 0.88f),
+                        tint = if (repeatMode != RepeatMode.OFF) GreenHiveColors.AcidLime else GreenHiveColors.InkPrimary.copy(alpha = 0.88f),
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -1149,13 +1190,13 @@ fun GreenHiveNowPlayingScreen(
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    Color(0xFF232D0C),
-                                    Color(0xFF1A2208),
-                                    Color(0xFF232D0C)
+                                    GreenHiveColors.CardOliveTop,
+                                    GreenHiveColors.OliveCanvasMid,
+                                    GreenHiveColors.CardOliveTop
                                 )
                             )
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50)),
+                        .border(1.dp, GreenHiveColors.SageBorder, RoundedCornerShape(50)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1164,6 +1205,15 @@ fun GreenHiveNowPlayingScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(74.dp)
+                            .springBounce(
+                                enabled = !isPartyGuest,
+                                shadowColor = GreenHiveColors.AcidLime,
+                                pressedScale = 0.94f,
+                                restingGlowAlpha = if (isRewinding) 0.22f else 0.06f,
+                                pressedGlowAlpha = 0.42f,
+                                glowSpreadDp = 7.dp,
+                                cornerRadiusDp = 37.dp
+                            )
                             .clip(RoundedCornerShape(topStart = 37.dp, bottomStart = 37.dp))
                             .pointerInput(!isPartyGuest) {
                                 if (isPartyGuest) return@pointerInput
@@ -1182,7 +1232,7 @@ fun GreenHiveNowPlayingScreen(
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
                             contentDescription = "Previous Track",
-                            tint = if (isRewinding) GreenHiveColors.AcidLime else Color.White,
+                            tint = if (isRewinding) GreenHiveColors.AcidLime else GreenHiveColors.InkPrimary,
                             modifier = Modifier
                                 .padding(start = 30.dp)
                                 .size(26.dp)
@@ -1196,6 +1246,15 @@ fun GreenHiveNowPlayingScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(74.dp)
+                            .springBounce(
+                                enabled = !isPartyGuest,
+                                shadowColor = GreenHiveColors.AcidLime,
+                                pressedScale = 0.94f,
+                                restingGlowAlpha = if (isFastForwarding) 0.22f else 0.06f,
+                                pressedGlowAlpha = 0.42f,
+                                glowSpreadDp = 7.dp,
+                                cornerRadiusDp = 37.dp
+                            )
                             .clip(RoundedCornerShape(topEnd = 37.dp, bottomEnd = 37.dp))
                             .pointerInput(!isPartyGuest) {
                                 if (isPartyGuest) return@pointerInput
@@ -1214,7 +1273,7 @@ fun GreenHiveNowPlayingScreen(
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next Track",
-                            tint = if (isFastForwarding) GreenHiveColors.AcidLime else Color.White,
+                            tint = if (isFastForwarding) GreenHiveColors.AcidLime else GreenHiveColors.InkPrimary,
                             modifier = Modifier
                                 .padding(end = 30.dp)
                                 .size(26.dp)
@@ -1309,13 +1368,15 @@ private fun GreenHiveCurvedArcSeekBar(
             val pt = arcPoint(i.toFloat() / steps)
             if (i == 0) bgPath.moveTo(pt.x, pt.y) else bgPath.lineTo(pt.x, pt.y)
         }
+        val arcInactiveColor = Color.White.copy(alpha = 0.22f)
+        val arcActiveColor = Color.White
         drawPath(
             path = bgPath,
-            color = Color.White.copy(alpha = 0.22f),
+            color = arcInactiveColor,
             style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        // Bright white played arc with subtle acid-lime halo
+        // Bright white / crisp lime played arc with subtle halo
         val clampedRatio = progressRatio.coerceIn(0f, 1f)
         val activeSteps = (steps * clampedRatio).roundToInt().coerceAtLeast(1)
         val activePath = Path()
@@ -1332,20 +1393,20 @@ private fun GreenHiveCurvedArcSeekBar(
             )
             drawPath(
                 path = activePath,
-                color = Color.White,
+                color = arcActiveColor,
                 style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 
         val thumbPos = arcPoint(clampedRatio)
-        // Glowing white thumb dot sitting on the curved arc
+        // Glowing thumb dot sitting on the curved arc
         drawCircle(
             color = GreenHiveColors.AcidLime.copy(alpha = 0.28f),
             radius = 11.dp.toPx(),
             center = thumbPos
         )
         drawCircle(
-            color = Color.White,
+            color = arcActiveColor,
             radius = 6.5.dp.toPx(),
             center = thumbPos
         )
@@ -1361,18 +1422,49 @@ private fun GreenHiveCircleControlButton(
     testTag: String,
     content: @Composable () -> Unit
 ) {
+    val btnStyle = LocalAppButtonStyleSettings.current
+    val hiveSurface = GreenHiveColors.CardOliveTop
+    val orbShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+    val resolvedGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
+    val bgBrush = if (btnStyle.isEnabled) {
+        btnStyle.resolveBackgroundBrush(
+            primaryFallback = GreenHiveColors.AcidLime,
+            secondaryFallback = GreenHiveColors.OliveGold,
+            isOutlinedVariant = !isActive,
+            surfaceColor = hiveSurface
+        )
+    } else {
+        val solidBg = if (isActive) GreenHiveColors.AcidLime.copy(alpha = 0.26f) else GreenHiveColors.CardOliveBottom.copy(alpha = 0.92f)
+        Brush.linearGradient(listOf(solidBg, solidBg))
+    }
+    val borderStroke = if (btnStyle.isEnabled) {
+        btnStyle.resolveBorderStroke(
+            primaryFallback = GreenHiveColors.AcidLime,
+            isOutlinedVariant = !isActive,
+            surfaceColor = hiveSurface
+        )
+    } else {
+        BorderStroke(
+            width = if (isActive) 1.8.dp else 1.dp,
+            color = if (isActive) GreenHiveColors.AcidLime else GreenHiveColors.SageBorder
+        )
+    }
     Box(
         modifier = Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(
-                if (isActive) GreenHiveColors.AcidLime.copy(alpha = 0.16f) else Color(0xFF232E0D).copy(alpha = 0.72f)
+            .springBounce(
+                enabled = enabled,
+                isCircle = orbShape == CircleShape,
+                shape = orbShape,
+                shadowColor = resolvedGlow,
+                pressedScale = 0.86f,
+                restingGlowAlpha = if (isActive) 0.24f else 0.10f,
+                pressedGlowAlpha = 0.56f,
+                glowSpreadDp = 8.dp
             )
-            .border(
-                width = 1.dp,
-                color = if (isActive) GreenHiveColors.AcidLime.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
-                shape = CircleShape
-            )
+            .clip(orbShape)
+            .background(bgBrush)
+            .then(if (borderStroke != null) Modifier.border(borderStroke, orbShape) else Modifier)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
@@ -1412,10 +1504,10 @@ private fun GreenHiveOrbitalPlayButton(
             val cy = size.height / 2f
             val outerR = size.minDimension * 0.46f
 
-            // Dark concentric pedestal circle
+            // Concentric pedestal circle
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF1F280A), Color(0xFF121704))
+                    colors = listOf(GreenHiveColors.CardOliveTop, GreenHiveColors.DeepOliveBg)
                 ),
                 radius = outerR * 1.04f,
                 center = Offset(cx, cy)
@@ -1466,13 +1558,52 @@ private fun GreenHiveOrbitalPlayButton(
             }
         }
 
-        // Pure White Center Play/Pause Disc
+        // Pure White / Crisp Lime Center Play/Pause Disc
+        val btnStyle = LocalAppButtonStyleSettings.current
+        val hiveSurface = GreenHiveColors.CardOliveTop
+        val centerShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+        val centerGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
+        val centerBgBrush = if (btnStyle.isEnabled) {
+            btnStyle.resolveBackgroundBrush(
+                primaryFallback = GreenHiveColors.AcidLime,
+                secondaryFallback = GreenHiveColors.OliveGold,
+                surfaceColor = hiveSurface
+            )
+        } else {
+            Brush.linearGradient(listOf(Color.White, Color.White))
+        }
+        val centerBorder = if (btnStyle.isEnabled) {
+            btnStyle.resolveBorderStroke(
+                primaryFallback = GreenHiveColors.AcidLime,
+                surfaceColor = hiveSurface
+            )
+        } else null
+        val centerDiscIconTint = if (btnStyle.isEnabled) {
+            btnStyle.resolveContentColor(
+                primaryFallback = GreenHiveColors.AcidLime,
+                textFallback = GreenHiveColors.DarkOliveInk,
+                surfaceColor = hiveSurface
+            )
+        } else {
+            GreenHiveColors.DarkOliveInk
+        }
         Box(
             modifier = Modifier
                 .size(68.dp)
-                .shadow(14.dp, CircleShape, ambientColor = GreenHiveColors.AcidLime, spotColor = GreenHiveColors.AcidLime)
-                .clip(CircleShape)
-                .background(Color.White)
+                .springBounce(
+                    enabled = enabled,
+                    isCircle = centerShape == CircleShape,
+                    shape = centerShape,
+                    shadowColor = centerGlow,
+                    pressedScale = 0.86f,
+                    restingGlowAlpha = if (isPlaying) 0.28f else 0.16f,
+                    pressedGlowAlpha = 0.68f,
+                    glowSpreadDp = 12.dp
+                )
+                .shadow(14.dp, centerShape, ambientColor = centerGlow, spotColor = centerGlow)
+                .clip(centerShape)
+                .background(centerBgBrush)
+                .then(if (centerBorder != null) Modifier.border(centerBorder, centerShape) else Modifier)
                 .clickable(enabled = enabled, onClick = onClick)
                 .testTag("play_pause_button"),
             contentAlignment = Alignment.Center
@@ -1480,7 +1611,7 @@ private fun GreenHiveOrbitalPlayButton(
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = GreenHiveColors.DarkOliveInk,
+                tint = centerDiscIconTint,
                 modifier = Modifier.size(34.dp)
             )
         }

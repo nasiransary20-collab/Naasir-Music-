@@ -65,7 +65,7 @@ class SongRepository(
 
     fun getInitialCachedSongsFast(): List<Song> {
         return try {
-            songCacheManager?.getCachedSongsSync()?.distinctBy { it.id } ?: emptyList()
+            songCacheManager?.getCachedSongsSync(maxBytes = 6L * 1024L * 1024L)?.distinctBy { it.id } ?: emptyList()
         } catch (_: Throwable) {
             emptyList()
         }
@@ -78,18 +78,33 @@ class SongRepository(
         } catch (_: Throwable) {
             emptyList()
         }
-        val combined = if (!jsonSongs.isNullOrEmpty()) jsonSongs else dbSongs
-        val deletedIds = try {
-            // Filter out soft-deleted entries if any exist in DB
-            emptySet<Long>()
-        } catch (_: Throwable) {
-            emptySet()
+        val combined = when {
+            !jsonSongs.isNullOrEmpty() && dbSongs.isEmpty() -> {
+                // Keep Room DB warm if songs_cache.json has valid songs
+                try {
+                    val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
+                    val entities = jsonSongs.distinctBy { it.id }.map { s ->
+                        SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
+                    }
+                    if (entities.isNotEmpty()) songDao.insertSongsChunked(entities)
+                } catch (_: Throwable) {}
+                jsonSongs
+            }
+            !jsonSongs.isNullOrEmpty() -> jsonSongs
+            else -> {
+                if (dbSongs.isNotEmpty()) {
+                    try { songCacheManager?.saveSongs(dbSongs) } catch (_: Throwable) {}
+                }
+                dbSongs
+            }
         }
-        combined.filterNot { deletedIds.contains(it.id) }.distinctBy { it.id }
+        combined.distinctBy { it.id }
     }
 
     suspend fun getCachedSongsSync(): List<Song> = withContext(Dispatchers.IO) {
-        songDao.getAllSongsSync().map { it.toSong() }.distinctBy { it.id }
+        val dbSongs = try { songDao.getAllSongsSync().map { it.toSong() } } catch (_: Throwable) { emptyList() }
+        if (dbSongs.isNotEmpty()) return@withContext dbSongs.distinctBy { it.id }
+        songCacheManager?.getCachedSongs()?.distinctBy { it.id } ?: emptyList()
     }
 
     suspend fun getMetadata(songId: Long): SongMetadataEntity? = withContext(Dispatchers.IO) {
@@ -107,7 +122,7 @@ class SongRepository(
         val entities = deduped.map { song ->
             SongEntity.fromSong(song).copy(isFavorite = existingIds.contains(song.id))
         }
-        songDao.insertSongs(entities)
+        songDao.insertSongsChunked(entities)
         songCacheManager?.saveSongs(deduped)
     }
 
@@ -121,24 +136,53 @@ class SongRepository(
     }
 
     suspend fun syncWithMediaStore(forceFullScan: Boolean = false): List<Song> = withContext(Dispatchers.IO) {
-        val appContext = context?.applicationContext ?: return@withContext getCachedSongsSync()
+        val appContext = context?.applicationContext ?: return@withContext getCachedSongs()
         syncWithMediaStoreInternal(appContext, forceFullScan)
     }
 
     suspend fun rescanLibrary(): List<Song> = syncWithMediaStore(forceFullScan = true)
 
     suspend fun syncNewSongs(): List<Song> = withContext(Dispatchers.IO) {
-        val appContext = context?.applicationContext ?: return@withContext getCachedSongsSync()
+        val appContext = context?.applicationContext ?: return@withContext getCachedSongs()
+        if (!AudioScanner.hasAudioReadPermission(appContext)) {
+            return@withContext getCachedSongs()
+        }
         syncMutex.withLock {
-            val existingSongs = songDao.getAllSongsSync().map { it.toSong() }
+            var existingSongs = try {
+                songDao.getAllSongsSync().map { it.toSong() }
+            } catch (_: Throwable) {
+                emptyList()
+            }
             if (existingSongs.isEmpty()) {
+                val jsonBackup = try { songCacheManager?.getCachedSongs().orEmpty() } catch (_: Throwable) { emptyList() }
+                if (jsonBackup.isNotEmpty()) {
+                    val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
+                    try {
+                        songDao.insertSongsChunked(jsonBackup.distinctBy { it.id }.map { SongEntity.fromSong(it).copy(isFavorite = favIds.contains(it.id)) })
+                    } catch (_: Throwable) {}
+                    existingSongs = jsonBackup.distinctBy { it.id }
+                }
+            }
+            if (existingSongs.isEmpty() || existingSongs.all { it.isDemoTrack }) {
                 return@withContext syncWithMediaStoreInternalUnlocked(appContext, forceFullScan = true)
             }
+
             val latestDateAdded = songDao.getLatestDateAdded() ?: 0L
             val newlyAdded = AudioScanner.scanDeviceAudioAfter(appContext, latestDateAdded)
             val validIds = AudioScanner.queryValidMediaStoreAudioIds(appContext)
+            if (validIds == null) {
+                // MediaStore query failed or was denied transiently — never delete cached/DB songs!
+                return@withContext existingSongs
+            }
+
             val dbDeviceIds = songDao.getAllDeviceSongIdsSync()
-            val removedIds = dbDeviceIds.filter { !validIds.contains(it) }
+            val shouldAllowPrune = validIds.isNotEmpty() || AudioScanner.confirmMediaStoreTrulyEmpty(appContext)
+            val removedIds = if (shouldAllowPrune) {
+                dbDeviceIds.filter { !validIds.contains(it) }
+            } else {
+                emptyList()
+            }
+
             if (removedIds.isNotEmpty()) {
                 removedIds.chunked(500).forEach { batch ->
                     songDao.deleteSongsByIds(batch)
@@ -152,16 +196,16 @@ class SongRepository(
                 val newEntities = newlyAdded.map { s ->
                     SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
                 }
-                songDao.insertSongs(newEntities)
+                songDao.insertSongsChunked(newEntities)
                 songCacheManager?.saveSongs(merged)
                 return@withContext merged
             }
 
             val finalSongs = existingSongs.filter { !removedIds.contains(it.id) }
             if (removedIds.isNotEmpty()) {
-                if (finalSongs.isEmpty()) {
+                if (finalSongs.isEmpty() && AudioScanner.confirmMediaStoreTrulyEmpty(appContext)) {
                     songCacheManager?.clearCache()
-                } else {
+                } else if (finalSongs.isNotEmpty()) {
                     songCacheManager?.saveSongs(finalSongs)
                 }
             }
@@ -176,27 +220,46 @@ class SongRepository(
     }
 
     private suspend fun syncWithMediaStoreInternalUnlocked(appContext: Context, forceFullScan: Boolean): List<Song> {
-        val existingSongs = try {
+        var existingSongs = try {
             songDao.getAllSongsSync().map { it.toSong() }
         } catch (_: Throwable) {
             emptyList()
         }
+        if (existingSongs.isEmpty()) {
+            val jsonBackup = try { songCacheManager?.getCachedSongs().orEmpty() } catch (_: Throwable) { emptyList() }
+            if (jsonBackup.isNotEmpty()) {
+                existingSongs = jsonBackup.distinctBy { it.id }
+            }
+        }
 
-        if (!forceFullScan && existingSongs.isNotEmpty()) {
+        if (!AudioScanner.hasAudioReadPermission(appContext)) {
+            return existingSongs
+        }
+
+        if (!forceFullScan && existingSongs.any { !it.isDemoTrack }) {
             return existingSongs
         }
 
         val scannedResult = AudioScanner.scanDeviceAudio(appContext)
+        if (!scannedResult.scanSucceeded) {
+            return existingSongs
+        }
+
         val scanned = scannedResult.songs
         val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
         val demoSongs = existingSongs.filter { it.isDemoTrack }
-        val validScannedIds = scanned.map { it.id }.toHashSet()
-        val staleDbDeviceIds = songDao.getAllDeviceSongIdsSync().filter { !validScannedIds.contains(it) }
+        val canPruneStale = scanned.isNotEmpty() || AudioScanner.confirmMediaStoreTrulyEmpty(appContext)
 
-        if (staleDbDeviceIds.isNotEmpty()) {
-            staleDbDeviceIds.chunked(500).forEach { batch ->
-                songDao.deleteSongsByIds(batch)
+        if (canPruneStale) {
+            val validScannedIds = scanned.map { it.id }.toHashSet()
+            val staleDbDeviceIds = songDao.getAllDeviceSongIdsSync().filter { !validScannedIds.contains(it) }
+            if (staleDbDeviceIds.isNotEmpty()) {
+                staleDbDeviceIds.chunked(500).forEach { batch ->
+                    songDao.deleteSongsByIds(batch)
+                }
             }
+        } else if (existingSongs.any { !it.isDemoTrack }) {
+            return existingSongs
         }
 
         val merged = (demoSongs + scanned).distinctBy { it.id }
@@ -204,9 +267,9 @@ class SongRepository(
             SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
         }
         if (entities.isNotEmpty()) {
-            songDao.insertSongs(entities)
+            songDao.insertSongsChunked(entities)
             songCacheManager?.saveSongs(merged)
-        } else {
+        } else if (AudioScanner.confirmMediaStoreTrulyEmpty(appContext)) {
             songCacheManager?.clearCache()
         }
         return merged

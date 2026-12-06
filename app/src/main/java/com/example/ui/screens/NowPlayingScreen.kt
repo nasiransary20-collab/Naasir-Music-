@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +50,7 @@ import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.example.ui.components.Text
@@ -78,6 +79,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.components.springBounce
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,8 +92,10 @@ import com.example.model.RepeatMode
 import com.example.model.Song
 import com.example.ui.components.AutoScrollText
 import com.example.ui.components.HoldableIconButton
+import com.example.ui.components.LocalAppButtonStyleSettings
 import com.example.ui.components.ThemedMusicNoteArtworkCard
 import com.example.ui.components.TouchableProgressBar
+import com.example.ui.components.resolveOrbShape
 import com.example.util.AppImageLoader
 import kotlin.math.cos
 import kotlin.math.sin
@@ -211,15 +215,20 @@ fun NowPlayingScreen(
 
     var swipeDragX by remember { mutableFloatStateOf(0f) }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(themePalette.ambientBackdropBrush)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
     ) {
+        val adaptiveArtSize = minOf(maxWidth * 0.84f, maxHeight * 0.43f, 340.dp).coerceAtLeast(180.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
         if (isPartyGuest) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -250,10 +259,10 @@ fun NowPlayingScreen(
             Spacer(modifier = Modifier.height(6.dp))
         }
 
-        // Album Art / Walkman / Cassette Tape + Orbital Ring Presentation
+        // Album Art / Walkman / Neo Light + Orbital Ring Presentation
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
+                .size(adaptiveArtSize)
                 .aspectRatio(1f)
                 .pointerInput(isPartyGuest) {
                     if (isPartyGuest) return@pointerInput
@@ -404,6 +413,14 @@ fun NowPlayingScreen(
                     onClick = { currentSong?.id?.let { onToggleFavorite(it) } },
                     modifier = Modifier
                         .size(48.dp)
+                        .springBounce(
+                            shadowColor = if (isFavorite) Color(0xFFEF4444) else effectiveAccent,
+                            pressedScale = 0.86f,
+                            restingGlowAlpha = if (isFavorite) 0.24f else 0.10f,
+                            pressedGlowAlpha = 0.56f,
+                            glowSpreadDp = 8.dp,
+                            isCircle = true
+                        )
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), CircleShape)
@@ -432,38 +449,46 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = formatMs(currentPositionMs),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
+                        .align(Alignment.CenterStart)
                         .alpha(if (isPlaying) 1f else blinkAlpha)
                         .testTag("current_playback_timestamp")
                 )
 
+                val isNeoLightStyle = albumArtStyle == "Neo Light" || albumArtStyle == "Cassette Tape"
                 Text(
                     text = if (trackIndex >= 0 && allSongs.isNotEmpty()) {
-                        "${trackIndex + 1}  /  ${allSongs.size}"
+                        if (isNeoLightStyle) "${trackIndex + 1} / ${allSongs.size}" else "${trackIndex + 1}  /  ${allSongs.size}"
                     } else {
-                        "1  /  1"
+                        if (isNeoLightStyle) "1 / 1" else "1  /  1"
                     },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = if (isNeoLightStyle) {
+                        MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                    } else {
+                        MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+                    },
+                    fontSize = if (isNeoLightStyle) 8.5.sp else 13.sp,
+                    fontWeight = if (isNeoLightStyle) FontWeight.Medium else FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("standard_track_counter_badge")
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .testTag("standard_track_counter_badge")
                 )
 
                 Text(
                     text = formatMs(effectiveDuration),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("total_duration_timestamp")
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .testTag("total_duration_timestamp")
                 )
             }
         }
@@ -475,6 +500,8 @@ fun NowPlayingScreen(
                 .padding(bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val btnStyle = LocalAppButtonStyleSettings.current
+            val hostSurface = MaterialTheme.colorScheme.surface
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -482,33 +509,126 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onToggleShuffle,
-                    enabled = !isPartyGuest,
+                val shuffleShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+                val shuffleBg = if (btnStyle.isEnabled) {
+                    btnStyle.resolveBackgroundBrush(
+                        primaryFallback = effectiveAccent,
+                        secondaryFallback = secondaryAccent,
+                        isOutlinedVariant = !shuffleEnabled,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    androidx.compose.ui.graphics.SolidColor(
+                        if (shuffleEnabled) effectiveAccent.copy(alpha = 0.22f) else Color.Transparent
+                    )
+                }
+                val shuffleBorder = if (btnStyle.isEnabled) {
+                    btnStyle.resolveBorderStroke(
+                        primaryFallback = effectiveAccent,
+                        isOutlinedVariant = !shuffleEnabled,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    BorderStroke(
+                        width = if (shuffleEnabled) 1.5.dp else 1.dp,
+                        color = if (shuffleEnabled) effectiveAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    )
+                }
+                val shuffleTint = if (btnStyle.isEnabled) {
+                    btnStyle.resolveContentColor(
+                        primaryFallback = effectiveAccent,
+                        textFallback = Color.White,
+                        isOutlinedVariant = !shuffleEnabled,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    if (shuffleEnabled) effectiveAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("shuffle_button")
+                        .springBounce(
+                            enabled = !isPartyGuest,
+                            shadowColor = effectiveAccent,
+                            pressedScale = 0.86f,
+                            restingGlowAlpha = if (shuffleEnabled) 0.22f else 0.06f,
+                            pressedGlowAlpha = 0.52f,
+                            glowSpreadDp = 8.dp,
+                            isCircle = shuffleShape == CircleShape,
+                            shape = shuffleShape
+                        )
+                        .clip(shuffleShape)
+                        .background(shuffleBg)
+                        .then(if (shuffleBorder != null) Modifier.border(shuffleBorder, shuffleShape) else Modifier)
+                        .clickable(enabled = !isPartyGuest, onClick = onToggleShuffle)
+                        .testTag("shuffle_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (shuffleEnabled) effectiveAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = shuffleTint,
                         modifier = Modifier.size(23.dp)
                     )
                 }
 
-                IconButton(
-                    onClick = onCycleRepeat,
-                    enabled = !isPartyGuest,
+                val repeatActive = repeatMode != RepeatMode.OFF
+                val repeatShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+                val repeatBg = if (btnStyle.isEnabled) {
+                    btnStyle.resolveBackgroundBrush(
+                        primaryFallback = effectiveAccent,
+                        secondaryFallback = secondaryAccent,
+                        isOutlinedVariant = !repeatActive,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    androidx.compose.ui.graphics.SolidColor(
+                        if (repeatActive) effectiveAccent.copy(alpha = 0.22f) else Color.Transparent
+                    )
+                }
+                val repeatBorder = if (btnStyle.isEnabled) {
+                    btnStyle.resolveBorderStroke(
+                        primaryFallback = effectiveAccent,
+                        isOutlinedVariant = !repeatActive,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    BorderStroke(
+                        width = if (repeatActive) 1.5.dp else 1.dp,
+                        color = if (repeatActive) effectiveAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    )
+                }
+                val repeatIcon = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
+                val repeatTint = if (btnStyle.isEnabled) {
+                    btnStyle.resolveContentColor(
+                        primaryFallback = effectiveAccent,
+                        textFallback = Color.White,
+                        isOutlinedVariant = !repeatActive,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    if (repeatActive) effectiveAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("repeat_button")
+                        .springBounce(
+                            enabled = !isPartyGuest,
+                            shadowColor = effectiveAccent,
+                            pressedScale = 0.86f,
+                            restingGlowAlpha = if (repeatActive) 0.22f else 0.06f,
+                            pressedGlowAlpha = 0.52f,
+                            glowSpreadDp = 8.dp,
+                            isCircle = repeatShape == CircleShape,
+                            shape = repeatShape
+                        )
+                        .clip(repeatShape)
+                        .background(repeatBg)
+                        .then(if (repeatBorder != null) Modifier.border(repeatBorder, repeatShape) else Modifier)
+                        .clickable(enabled = !isPartyGuest, onClick = onCycleRepeat)
+                        .testTag("repeat_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    val (repeatIcon, repeatTint) = when (repeatMode) {
-                        RepeatMode.ONE -> Icons.Default.RepeatOne to effectiveAccent
-                        RepeatMode.ALL -> Icons.Default.Repeat to effectiveAccent
-                        RepeatMode.OFF -> Icons.Default.Repeat to MaterialTheme.colorScheme.onSurfaceVariant
-                    }
                     Icon(
                         imageVector = repeatIcon,
                         contentDescription = "Repeat: ${repeatMode.name}",
@@ -544,12 +664,51 @@ fun NowPlayingScreen(
                     )
                 }
 
+                val btnStyle = LocalAppButtonStyleSettings.current
+                val hostSurface = MaterialTheme.colorScheme.surface
+                val playShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+                val playBgBrush = if (btnStyle.isEnabled) {
+                    btnStyle.resolveBackgroundBrush(
+                        primaryFallback = effectiveAccent,
+                        secondaryFallback = secondaryAccent,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    Brush.linearGradient(listOf(secondaryAccent, effectiveAccent))
+                }
+                val playBorder = if (btnStyle.isEnabled) {
+                    btnStyle.resolveBorderStroke(
+                        primaryFallback = effectiveAccent,
+                        surfaceColor = hostSurface
+                    )
+                } else null
+                val playGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(effectiveAccent) else effectiveAccent
+                val playIconTint = if (btnStyle.isEnabled) {
+                    btnStyle.resolveContentColor(
+                        primaryFallback = effectiveAccent,
+                        textFallback = Color.White,
+                        surfaceColor = hostSurface
+                    )
+                } else {
+                    Color.White
+                }
                 Box(
                     modifier = Modifier
                         .size(72.dp)
-                        .shadow(8.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(secondaryAccent, effectiveAccent)))
+                        .springBounce(
+                            enabled = !isPartyGuest,
+                            shadowColor = playGlow,
+                            pressedScale = 0.88f,
+                            restingGlowAlpha = if (btnStyle.isEnabled && btnStyle.glowEnabled) (0.18f + btnStyle.glowIntensity * 0.24f) else 0.26f,
+                            pressedGlowAlpha = 0.58f,
+                            glowSpreadDp = 12.dp,
+                            isCircle = playShape == CircleShape,
+                            shape = playShape
+                        )
+                        .shadow(8.dp, playShape, ambientColor = playGlow, spotColor = secondaryAccent)
+                        .clip(playShape)
+                        .background(playBgBrush)
+                        .then(if (playBorder != null) Modifier.border(playBorder, playShape) else Modifier)
                         .clickable(enabled = !isPartyGuest) { onTogglePlayPause() }
                         .testTag("play_pause_button"),
                     contentAlignment = Alignment.Center
@@ -557,7 +716,7 @@ fun NowPlayingScreen(
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
+                        tint = playIconTint,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -580,6 +739,7 @@ fun NowPlayingScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -598,7 +758,7 @@ private fun AlbumArtPresentation(
     val lifecycleActive = com.example.ui.components.rememberIsLifecycleActive()
     var rotationDeg by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(isPlaying, albumArtStyle, spinningVinyl, lifecycleActive) {
-        val shouldSpin = lifecycleActive && isPlaying && (albumArtStyle == "Walkman" || albumArtStyle == "Cassette Tape" || spinningVinyl)
+        val shouldSpin = lifecycleActive && isPlaying && (albumArtStyle == "Walkman" || albumArtStyle == "Neo Light" || albumArtStyle == "Cassette Tape" || spinningVinyl)
         if (!shouldSpin) return@LaunchedEffect
         var lastClockNs = 0L
         var lastEmitNs = 0L
@@ -633,7 +793,7 @@ private fun AlbumArtPresentation(
                 modifier = modifier
             )
         }
-        "Cassette Tape" -> {
+        "Neo Light", "Cassette Tape" -> {
             CassetteTapePlayerCard(
                 songTitle = songTitle,
                 songArtist = songArtist,
@@ -702,11 +862,15 @@ private fun ClassicCoverArtwork(
             )
         }
         if (artUri != null && artUri != Uri.EMPTY && !artFailed) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val coverRequest = remember(context, artUri) {
+                ImageRequest.Builder(context)
                     .data(artUri)
-                    .crossfade(true)
-                    .build(),
+                    .size(720, 720)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = coverRequest,
                 imageLoader = imageLoader,
                 contentDescription = "Album Artwork",
                 contentScale = ContentScale.Crop,
@@ -1032,7 +1196,7 @@ private fun CassetteTapePlayerCard(
                 ) {
                     Text("•", color = Color(0xFF64748B), fontSize = 12.sp)
                     Text(
-                        text = "AUDIO CASSETTE TAPE",
+                        text = "NEO LIGHT AUDIO",
                         color = labelMuted,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.4.sp,

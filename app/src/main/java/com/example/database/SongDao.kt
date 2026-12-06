@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -41,11 +42,19 @@ interface SongDao {
     @Query("SELECT id FROM songs WHERE isDeleted = 0 AND isDemoTrack = 0")
     suspend fun getAllDeviceSongIdsSync(): List<Long>
 
-    @Query("SELECT * FROM songs WHERE isDeleted = 0 AND (title LIKE '%' || :query || '%' OR artist LIKE '%' || :query || '%' OR album LIKE '%' || :query || '%') ORDER BY title COLLATE NOCASE ASC")
-    fun searchSongs(query: String): Flow<List<SongEntity>>
+    @Query("SELECT * FROM songs WHERE isDeleted = 0 AND (title LIKE '%' || :query || '%' OR artist LIKE '%' || :query || '%' OR album LIKE '%' || :query || '%') ORDER BY title COLLATE NOCASE ASC LIMIT :limit")
+    fun searchSongs(query: String, limit: Int = 300): Flow<List<SongEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSongs(songs: List<SongEntity>)
+
+    @Transaction
+    suspend fun insertSongsChunked(songs: List<SongEntity>, chunkSize: Int = 500) {
+        if (songs.isEmpty()) return
+        songs.chunked(chunkSize.coerceAtLeast(1)).forEach { batch ->
+            insertSongs(batch)
+        }
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(song: SongEntity)

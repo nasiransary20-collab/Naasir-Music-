@@ -428,7 +428,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
             val playerMgr = AudioPlayerManager.getInstance(context)
             val curSong = currentHostedSong ?: playerMgr.state.value.currentSong
             val isPlaying = playerMgr.state.value.isPlaying
-            val pos = playerMgr.state.value.currentPositionMs
+            val pos = playerMgr.currentPositionMsNow
 
             writer.println(JSONObject().apply {
                 put("action", "INIT_STATE")
@@ -949,7 +949,7 @@ class ListenTogetherSyncManager private constructor(private val context: Context
                                     if (isPlaying) {
                                         playerMgr.adjustSyncTempo(effectivePos)
                                     } else if (pos > 0L) {
-                                        val curPos = playerMgr.state.value.currentPositionMs
+                                        val curPos = playerMgr.currentPositionMsNow
                                         if (abs(curPos - pos) > 500L) {
                                             playerMgr.syncSeekTo(pos)
                                         }

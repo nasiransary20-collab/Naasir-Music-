@@ -595,6 +595,9 @@ class MediaPlaybackService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        try {
+            AudioPlayerManager.instance?.saveCurrentPlaybackState(syncCommit = true)
+        } catch (_: Throwable) {}
         if (AudioPlayerManager.instance?.state?.value?.isPlaying != true) {
             stopSelfSafely()
         }
@@ -602,6 +605,9 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        try {
+            AudioPlayerManager.instance?.saveCurrentPlaybackState(syncCommit = true)
+        } catch (_: Throwable) {}
         isServiceRunning = false
         artworkLoadJob?.cancel()
         unregisterNoisyReceiver()

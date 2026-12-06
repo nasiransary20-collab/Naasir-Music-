@@ -42,14 +42,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.components.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import com.example.ui.components.appThemedSwitchColors
 import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,6 +72,10 @@ import androidx.compose.ui.unit.sp
 import com.example.model.EqualizerFrequencies
 import com.example.model.EqualizerPresets
 import com.example.model.EqualizerState
+import com.example.ui.components.LocalIsNeoLight
+import com.example.ui.components.NeoLightColors
+import com.example.ui.components.NeoLightControlBox
+import com.example.ui.components.NeoLightHierarchyCard
 
 /**
  * Production-ready 13-Band Pro Equalizer
@@ -131,9 +135,11 @@ private fun EqualizerParentScreen(
     onOpenSubScreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     Column(
         modifier = modifier
             .fillMaxSize()
+            .then(if (isNeoLight) Modifier.background(NeoLightColors.BackdropBrush) else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag("equalizer_parent_screen")
     ) {
@@ -142,79 +148,90 @@ private fun EqualizerParentScreen(
             text = "Equalizer",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
+            color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(bottom = 16.dp, start = 4.dp)
         )
 
-        // Primary Category Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .clickable { onOpenSubScreen() }
-                .testTag("equalizer_primary_card"),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(
-                1.dp,
-                if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline
+        if (isNeoLight) {
+            NeoLightHierarchyCard(
+                title = "13-Band Equalizer",
+                subtitle = if (eq.isEnabled) "Active • ${eq.selectedPresetName}" else "Disabled",
+                icon = Icons.Default.GraphicEq,
+                isSelected = eq.isEnabled,
+                onClick = onOpenSubScreen,
+                testTag = "equalizer_primary_card"
             )
-        ) {
-            Row(
+        } else {
+            // Primary Category Card
+            Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Left: Large glowing circular badge
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Equalizer",
-                        tint = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(16.dp))
-
-                // Center: Title and dynamic subtitle
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "13-Band Equalizer",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (eq.isEnabled) {
-                            "Active • ${eq.selectedPresetName}"
-                        } else {
-                            "Disabled"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                }
-
-                // Right: ONLY a clean chevron arrow indicator ( > )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                    contentDescription = "Open 13-Band Equalizer",
-                    tint = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onOpenSubScreen() }
+                    .testTag("equalizer_primary_card"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline
                 )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Left: Large glowing circular badge
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = "Equalizer",
+                            tint = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(16.dp))
+
+                    // Center: Title and dynamic subtitle
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "13-Band Equalizer",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (eq.isEnabled) {
+                                "Active • ${eq.selectedPresetName}"
+                            } else {
+                                "Disabled"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    // Right: ONLY a clean chevron arrow indicator ( > )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                        contentDescription = "Open 13-Band Equalizer",
+                        tint = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -236,11 +253,15 @@ fun EqualizerSubScreen(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val isNeoLight = LocalIsNeoLight.current
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (isNeoLight) Modifier.background(NeoLightColors.BackdropBrush)
+                else Modifier.background(MaterialTheme.colorScheme.background)
+            )
             .verticalScroll(scrollState)
             .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 90.dp)
             .testTag("equalizer_sub_screen")
@@ -261,7 +282,7 @@ fun EqualizerSubScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -269,7 +290,7 @@ fun EqualizerSubScreen(
                     text = "13-Band Equalizer",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground
                 )
             }
 
@@ -285,10 +306,10 @@ fun EqualizerSubScreen(
                     }
                 },
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary
+                    containerColor = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
+                    contentColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier.testTag("equalizer_reset_button")
@@ -296,7 +317,7 @@ fun EqualizerSubScreen(
                 Icon(
                     imageVector = Icons.Default.RestartAlt,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
@@ -305,17 +326,7 @@ fun EqualizerSubScreen(
         }
 
         // Control Header: Master ON/OFF Switch with State Badge
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(
-                1.dp,
-                if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline
-            )
-        ) {
+        val eqMasterContent: @Composable () -> Unit = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -323,21 +334,38 @@ fun EqualizerSubScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     // State Badge
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (eq.isEnabled) {
+                            if (isNeoLight) NeoLightColors.IconBoxSelectedBackground else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                        } else {
+                            if (isNeoLight) NeoLightColors.IconBoxBackground else MaterialTheme.colorScheme.surfaceVariant
+                        },
                         border = BorderStroke(
                             1.dp,
-                            if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            if (eq.isEnabled) {
+                                if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            } else {
+                                if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline
+                            }
                         )
                     ) {
                         Text(
                             text = if (eq.isEnabled) "DSP ACTIVE" else "DSP BYPASS",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (eq.isEnabled) {
+                                if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            } else {
+                                if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             letterSpacing = 1.sp,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
@@ -345,17 +373,21 @@ fun EqualizerSubScreen(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Sound Enhancer",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (eq.isEnabled) "Master DSP Engine Active" else "Master DSP Engine Bypassed",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (eq.isEnabled) {
+                                if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            } else {
+                                if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             fontSize = 11.sp
                         )
                     }
@@ -364,14 +396,31 @@ fun EqualizerSubScreen(
                 Switch(
                     checked = eq.isEnabled,
                     onCheckedChange = onToggleEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.surface,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                    ),
+                    colors = appThemedSwitchColors(),
                     modifier = Modifier.testTag("equalizer_master_switch")
                 )
+            }
+        }
+        if (isNeoLight) {
+            NeoLightControlBox(
+                isHighlighted = eq.isEnabled,
+                modifier = Modifier.padding(bottom = 12.dp)
+            ) {
+                eqMasterContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (eq.isEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline
+                )
+            ) {
+                eqMasterContent()
             }
         }
 
@@ -383,27 +432,41 @@ fun EqualizerSubScreen(
         ) {
             Column {
                 // Visual Frequency Response Curve Canvas
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(130.dp)
-                        .padding(bottom = 14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    FrequencyResponseCurve(
-                        bandGains = eq.bandGains,
-                        isEnabled = eq.isEnabled,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                if (isNeoLight) {
+                    NeoLightControlBox(
+                        modifier = Modifier
+                            .height(130.dp)
+                            .padding(bottom = 14.dp)
+                    ) {
+                        FrequencyResponseCurve(
+                            bandGains = eq.bandGains,
+                            isEnabled = eq.isEnabled,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(130.dp)
+                            .padding(bottom = 14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        FrequencyResponseCurve(
+                            bandGains = eq.bandGains,
+                            isEnabled = eq.isEnabled,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
         // Presets Selector Horizontal Row
         Text(
             text = "PRESETS",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
             modifier = Modifier.padding(bottom = 8.dp)
@@ -423,20 +486,25 @@ fun EqualizerSubScreen(
                         .clickable(enabled = eq.isEnabled) { onSelectPreset(preset.name) },
                     color = when {
                         !eq.isEnabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.surface
+                        isSelected -> if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                        else -> if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface
                     },
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isSelected && eq.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        when {
+                            isSelected && eq.isEnabled -> if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            isNeoLight -> NeoLightColors.LightBlueOutline
+                            else -> MaterialTheme.colorScheme.outline
+                        }
                     )
                 ) {
                     Text(
                         text = preset.name,
                         color = when {
                             !eq.isEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                            isSelected -> Color.White
+                            isNeoLight -> NeoLightColors.InkPrimary
                             else -> MaterialTheme.colorScheme.onSurface
                         },
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -448,14 +516,7 @@ fun EqualizerSubScreen(
         }
 
         // 13 Frequency Bands
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        ) {
+        val bandsContent: @Composable () -> Unit = {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -465,14 +526,14 @@ fun EqualizerSubScreen(
                     Text(
                         text = "FREQUENCY BANDS (13-BAND)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp
                     )
                     Text(
                         text = "RANGE: -12dB ~ +12dB",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.sp
                     )
                 }
@@ -494,6 +555,22 @@ fun EqualizerSubScreen(
                 }
             }
         }
+        if (isNeoLight) {
+            NeoLightControlBox(modifier = Modifier.padding(bottom = 16.dp)) {
+                bandsContent()
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                bandsContent()
+            }
+        }
     }
 }
     }
@@ -507,6 +584,7 @@ private fun BandSliderRow(
     onGainChange: (Float) -> Unit,
     index: Int
 ) {
+    val isNeoLight = LocalIsNeoLight.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -515,7 +593,12 @@ private fun BandSliderRow(
         Text(
             text = frequencyLabel,
             style = MaterialTheme.typography.bodySmall,
-            color = if (isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                isNeoLight && isEnabled -> NeoLightColors.InkPrimary
+                isNeoLight -> NeoLightColors.InkSecondary
+                isEnabled -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
             fontWeight = FontWeight.Medium,
             modifier = Modifier.width(62.dp)
         )
@@ -527,9 +610,13 @@ private fun BandSliderRow(
             valueRange = -12f..12f,
             enabled = enabledOrDim(isEnabled),
             colors = SliderDefaults.colors(
-                thumbColor = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                activeTrackColor = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                thumbColor = if (isEnabled) {
+                    if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                } else MaterialTheme.colorScheme.onSurfaceVariant,
+                activeTrackColor = if (isEnabled) {
+                    if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                } else MaterialTheme.colorScheme.outline,
+                inactiveTrackColor = if (isNeoLight) NeoLightColors.IconBoxBackground else MaterialTheme.colorScheme.surfaceVariant
             ),
             modifier = Modifier
                 .weight(1f)
@@ -541,9 +628,12 @@ private fun BandSliderRow(
             text = "${if (gainDb > 0) "+" else ""}${String.format("%.1f", gainDb)}dB",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = if (isEnabled) {
-                if (gainDb != 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            } else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                isNeoLight && isEnabled && gainDb != 0f -> NeoLightColors.AccentBlue
+                isNeoLight -> NeoLightColors.InkSecondary
+                isEnabled && gainDb != 0f -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
             modifier = Modifier.width(52.dp)
         )
     }

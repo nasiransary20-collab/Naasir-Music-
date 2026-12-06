@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +24,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,10 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,6 +109,14 @@ fun MiniPlayer(
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .springBounce(
+                            shadowColor = if (isCosmicOrbit) Color(0xFF9D4EDD) else palette.primaryAccent,
+                            pressedScale = 0.97f,
+                            restingGlowAlpha = 0.06f,
+                            pressedGlowAlpha = 0.36f,
+                            glowSpreadDp = 6.dp,
+                            cornerRadiusDp = 10.dp
+                        )
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onExpandClick)
                         .padding(vertical = 4.dp, horizontal = 2.dp)
@@ -178,7 +189,9 @@ fun MiniPlayer(
 
                     // Auto-Scrolling Title & Artist
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clipToBounds(),
                         verticalArrangement = Arrangement.Center
                     ) {
                         AutoScrollText(
@@ -233,12 +246,12 @@ fun MiniPlayer(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
-                // Playback Buttons Row (Direct touch targets, zero click interference)
+                // Playback Buttons Row (Clear 8.dp spacing, zero overlap across all button styles)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Previous Button
                     HoldableIconButton(
@@ -247,31 +260,77 @@ fun MiniPlayer(
                         onHoldEnd = onStopRewind,
                         isHolding = isRewinding,
                         activeGlowColor = if (isCosmicOrbit) Color(0xFF9D4EDD) else palette.secondaryAccent,
-                        size = 40.dp,
+                        size = 38.dp,
                         modifier = Modifier.testTag("mini_prev_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
                             contentDescription = "Previous Track",
                             tint = if (isRewinding) (if (isCosmicOrbit) Color(0xFF9D4EDD) else palette.secondaryAccent) else (if (isCosmicOrbit) Color(0xFF0F172A) else MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
-                    // Play / Pause Button with prominent glow
-                    IconButton(
-                        onClick = onPlayPauseClick,
+                    // Play / Pause Button with fixed 42.dp footprint (no M3 minimumInteractiveComponentSize expansion)
+                    val btnStyle = LocalAppButtonStyleSettings.current
+                    val miniSurface = if (isCosmicOrbit) Color(0xFFF1F4F9) else MaterialTheme.colorScheme.surface
+                    val miniPlayColor = if (isCosmicOrbit) Color(0xFF9D4EDD) else MaterialTheme.colorScheme.primary
+                    val miniPlayShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
+                    val miniPlayGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(miniPlayColor) else miniPlayColor
+                    val miniPlayBg = if (btnStyle.isEnabled) {
+                        btnStyle.resolveBackgroundBrush(
+                            primaryFallback = miniPlayColor,
+                            secondaryFallback = palette.secondaryAccent,
+                            surfaceColor = miniSurface
+                        )
+                    } else {
+                        androidx.compose.ui.graphics.SolidColor(miniPlayColor)
+                    }
+                    val miniPlayBorder = if (btnStyle.isEnabled) {
+                        btnStyle.resolveBorderStroke(
+                            primaryFallback = miniPlayColor,
+                            surfaceColor = miniSurface
+                        )
+                    } else null
+                    val miniPlayTint = if (btnStyle.isEnabled) {
+                        btnStyle.resolveContentColor(
+                            primaryFallback = miniPlayColor,
+                            textFallback = if (isCosmicOrbit) Color.White else MaterialTheme.colorScheme.onPrimary,
+                            surfaceColor = miniSurface
+                        )
+                    } else {
+                        if (isCosmicOrbit) Color.White else MaterialTheme.colorScheme.onPrimary
+                    }
+                    val playInteraction = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (isCosmicOrbit) Color(0xFF9D4EDD) else MaterialTheme.colorScheme.primary)
-                            .testTag("mini_play_pause_button")
+                            .springBounce(
+                                shadowColor = miniPlayGlow,
+                                pressedScale = 0.89f,
+                                restingGlowAlpha = 0.22f,
+                                pressedGlowAlpha = 0.50f,
+                                glowSpreadDp = 5.dp,
+                                isCircle = miniPlayShape == CircleShape,
+                                shape = miniPlayShape
+                            )
+                            .clip(miniPlayShape)
+                            .background(miniPlayBg)
+                            .then(if (miniPlayBorder != null) Modifier.border(miniPlayBorder, miniPlayShape) else Modifier)
+                            .clickable(
+                                role = Role.Button,
+                                interactionSource = playInteraction,
+                                indication = ripple(bounded = true, color = miniPlayTint),
+                                onClick = onPlayPauseClick
+                            )
+                            .testTag("mini_play_pause_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = if (isCosmicOrbit) Color.White else MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(24.dp)
+                            tint = miniPlayTint,
+                            modifier = Modifier.size(23.dp)
                         )
                     }
 
@@ -282,14 +341,14 @@ fun MiniPlayer(
                         onHoldEnd = onStopFastForward,
                         isHolding = isFastForwarding,
                         activeGlowColor = if (isCosmicOrbit) Color(0xFF00E5FF) else palette.primaryAccent,
-                        size = 40.dp,
+                        size = 38.dp,
                         modifier = Modifier.testTag("mini_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next Track",
                             tint = if (isFastForwarding) palette.primaryAccent else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }

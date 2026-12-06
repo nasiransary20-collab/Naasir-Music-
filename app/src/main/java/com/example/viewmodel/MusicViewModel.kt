@@ -12,16 +12,20 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioPlayerManager
 import com.example.audio.AudioScanner
 import com.example.audio.MediaPlaybackService
+import com.example.audio.OrbitTelemetry
+import com.example.audio.PlaybackProgress
 import com.example.audio.PlayerState
 import com.example.audio.SampleAudioGenerator
 import com.example.data.DeviceDeleteResult
 import com.example.data.SongRepository
 import com.example.database.AppDatabase
+import com.example.model.AppButtonStyleSettings
 import com.example.model.AppNaturalTheme
 import com.example.model.AppTextEditSettings
 import com.example.model.AppThemeMode
 import com.example.model.AppThemePalette
 import com.example.model.AutoRotateDirection
+import com.example.model.ButtonStylePreset
 import com.example.model.CategoryIndex
 import com.example.model.CustomThemeSettings
 import com.example.model.DEFAULT_PALETTE
@@ -40,7 +44,12 @@ import com.example.model.SpatialEnvironment
 import com.example.model.VolumeGaugeSettings
 import com.example.model.getPaletteForPreset
 import com.example.storage.SettingsPreferencesManager
+import com.example.ui.components.ClickAnimationStyle
+import com.example.util.SongLanguage
+import com.example.util.SongLanguageClassifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -49,12 +58,19 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Collections
+
+private const val MAX_SEARCH_RESULTS = 300
 
 enum class AppTab(val title: String) {
     ALL_SONGS("Library"),
@@ -68,9 +84,11 @@ data class MusicUiState(
     val songs: List<Song> = emptyList(),
     val simpleSongs: List<Song> = emptyList(),
     val filteredSongs: List<Song> = emptyList(),
+    val playbackQueue: List<Song> = emptyList(),
     val categoryIndex: CategoryIndex = CategoryIndex(),
     val searchQuery: String = "",
     val isScanning: Boolean = false,
+    val isLoadingLibrary: Boolean = false,
     val selectedTab: AppTab = AppTab.ALL_SONGS,
     val activeCategory: LibraryCategory = LibraryCategory.SONGS,
     val categoryEventId: Long = 0L,
@@ -99,7 +117,10 @@ data class MusicUiState(
     val isDrawerOpen: Boolean = false,
     val greenHiveVisualizationEnabled: Boolean = false,
     val greenHiveVisualizationStyle: Int = 0,
-    val appTextEditSettings: AppTextEditSettings = AppTextEditSettings()
+    val appTextEditSettings: AppTextEditSettings = AppTextEditSettings(),
+    val appButtonStyleSettings: AppButtonStyleSettings = AppButtonStyleSettings(),
+    val springBounceEnabled: Boolean = true,
+    val clickAnimationStyle: ClickAnimationStyle = ClickAnimationStyle.SPRING_BOUNCE
 )
 
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -127,7 +148,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         context = application
     )
     private val playerManager = AudioPlayerManager.getInstance(application)
-    private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioManager: AudioManager by lazy {
+        application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
 
     private val activeDeleteSongIds: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private var pendingDeleteContext: PendingDeleteContext? = null
@@ -135,18 +158,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingDeletePrompt = MutableStateFlow<PendingDeletePrompt?>(null)
     val pendingDeletePrompt: StateFlow<PendingDeletePrompt?> = _pendingDeletePrompt.asStateFlow()
 
-    private val _songs = MutableStateFlow<List<Song>>(songRepository.getInitialCachedSongsFast())
+    private val _songs = MutableStateFlow<List<Song>>(emptyList())
+    @Volatile
+    private var isCustomQueueActive: Boolean = false
+    @Volatile
+    private var hasRestoredLastPlayback: Boolean = false
     private val _searchQuery = MutableStateFlow("")
     private val _isScanning = MutableStateFlow(false)
+    private val _isLoadingLibrary = MutableStateFlow(true)
     private val _selectedTab = MutableStateFlow(AppTab.ALL_SONGS)
     private val _activeCategory = MutableStateFlow(LibraryCategory.SONGS)
     private val _categoryEventId = MutableStateFlow(0L)
-    private val _hasStoragePermission = MutableStateFlow(prefsManager.loadStoragePermission())
+    private val _hasStoragePermission = MutableStateFlow(
+        AudioScanner.hasAudioReadPermission(application).also { prefsManager.saveStoragePermission(it) }
+    )
 
     private val _appThemeMode = MutableStateFlow(prefsManager.loadAppThemeMode())
     val appThemeMode: StateFlow<AppThemeMode> = _appThemeMode.asStateFlow()
 
     private val _selectedTheme = MutableStateFlow(resolveTheme(_appThemeMode.value, application))
+    val selectedThemeFlow: StateFlow<AppNaturalTheme> = _selectedTheme.asStateFlow()
+    val playbackProgress: StateFlow<PlaybackProgress> = playerManager.progressState
+    val orbitTelemetry: StateFlow<OrbitTelemetry> = playerManager.orbitTelemetry
     private val _customThemeSettings = MutableStateFlow(prefsManager.loadCustomThemeSettings())
     private val _currentThemePalette = MutableStateFlow(getPaletteForPreset(_selectedTheme.value))
     val currentThemePalette: StateFlow<AppThemePalette> = _currentThemePalette.asStateFlow()
@@ -186,6 +219,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _greenHiveVisualizationEnabled = MutableStateFlow(prefsManager.loadGreenHiveVisualizationEnabled())
     private val _greenHiveVisualizationStyle = MutableStateFlow(prefsManager.loadGreenHiveVisualizationStyle())
     private val _appTextEditSettings = MutableStateFlow(prefsManager.loadAppTextEditSettings())
+    private val _appButtonStyleSettings = MutableStateFlow(prefsManager.loadAppButtonStyleSettings())
+    private val _springBounceEnabled = MutableStateFlow(prefsManager.loadSpringBounceEnabled())
+    private val _clickAnimationStyle = MutableStateFlow(prefsManager.loadClickAnimationStyle())
+    private val _songLanguageOverrides = MutableStateFlow<Map<Long, String>>(emptyMap())
 
     private val _scrollToCurrentSongTrigger = MutableStateFlow(0L)
     val scrollToCurrentSongTrigger: StateFlow<Long> = _scrollToCurrentSongTrigger.asStateFlow()
@@ -200,7 +237,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val volumeGaugeSettings: StateFlow<VolumeGaugeSettings> = _volumeGaugeSettings.asStateFlow()
 
     private var speedometerHideJob: Job? = null
-    private var backgroundCheckJob: Job? = null
     private var sleepTimerJob: Job? = null
 
     private data class SongsAndFilter(
@@ -214,7 +250,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val selectedTab: AppTab,
         val activeCategory: LibraryCategory,
         val categoryEventId: Long,
-        val isDrawerOpen: Boolean
+        val isDrawerOpen: Boolean,
+        val searchQuery: String
     )
 
     private data class VisualThemeBundle(
@@ -230,7 +267,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val visualizerTextColorHex: Long,
         val greenHiveVizEnabled: Boolean,
         val greenHiveVizStyle: Int,
-        val appTextEditSettings: AppTextEditSettings
+        val appTextEditSettings: AppTextEditSettings,
+        val appButtonStyleSettings: AppButtonStyleSettings,
+        val springBounceEnabled: Boolean,
+        val clickAnimationStyle: ClickAnimationStyle
     )
 
     private data class PlaybackPrefsBundle(
@@ -246,54 +286,126 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val albumArtStyle: String
     )
 
-    private val songsAndFilterFlow: Flow<SongsAndFilter> = combine(
-        _songs,
-        _searchQuery,
-        _isScanning,
-        _hasStoragePermission
-    ) { songs, query, isScanning, hasPermission ->
-        SongsAndFilter(songs, query, isScanning, hasPermission)
-    }
+    private data class FilteredSongsPayload(
+        val songs: List<Song>,
+        val filtered: List<Song>,
+        val simpleSongs: List<Song>,
+        val query: String
+    )
 
-    private val libraryDataFlow: Flow<Pair<SongsAndFilter, List<Song>>> = combine(
-        songsAndFilterFlow,
-        songRepository.allMetadata
-    ) { saf, metaList ->
+    private val patchedSongsFlow: StateFlow<List<Song>> = combine(
+        _songs,
+        songRepository.allMetadata.onStart { emit(emptyList()) }
+    ) { rawSongs, metaList ->
+        if (metaList.isEmpty()) return@combine rawSongs
         val metaMap = metaList.associateBy { it.songId }
-        val patchedSongs = saf.songs
-            .filter { song -> metaMap[song.id]?.isDeleted != true }
-            .map { song ->
-                val meta = metaMap[song.id]
-                if (meta != null) {
+        val patched = ArrayList<Song>(rawSongs.size)
+        for (song in rawSongs) {
+            val meta = metaMap[song.id]
+            if (meta?.isDeleted == true) continue
+            if (meta != null) {
+                patched.add(
                     song.copy(
                         title = meta.customTitle?.takeIf { it.isNotBlank() } ?: song.title,
                         artist = meta.customArtist?.takeIf { it.isNotBlank() } ?: song.artist,
                         customAlbumArtUri = meta.customAlbumArtUri ?: song.customAlbumArtUri,
                         playCount = maxOf(song.playCount, meta.playCount)
                     )
-                } else {
-                    song
-                }
-            }
-        val filtered = if (saf.query.isBlank()) {
-            patchedSongs
-        } else {
-            val q = saf.query.trim().lowercase()
-            patchedSongs.filter {
-                it.title.lowercase().contains(q) ||
-                    it.artist.lowercase().contains(q) ||
-                    it.album.lowercase().contains(q)
+                )
+            } else {
+                patched.add(song)
             }
         }
-        saf.copy(songs = patchedSongs) to filtered
+        patched
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(FlowPreview::class)
+    private val debouncedSearchQueryFlow: Flow<String> = _searchQuery
+        .debounce { query -> if (query.isBlank()) 0L else 150L }
+        .distinctUntilChanged()
+
+    private val filteredSongsFlow: StateFlow<FilteredSongsPayload> = combine(
+        patchedSongsFlow,
+        debouncedSearchQueryFlow
+    ) { songs, query ->
+        val filtered = if (query.isBlank()) {
+            songs
+        } else {
+            val q = query.trim().lowercase()
+            val matches = ArrayList<Song>(minOf(songs.size, MAX_SEARCH_RESULTS))
+            for (song in songs) {
+                if (song.title.lowercase().contains(q) ||
+                    song.artist.lowercase().contains(q) ||
+                    song.album.lowercase().contains(q)
+                ) {
+                    matches.add(song)
+                    if (matches.size >= MAX_SEARCH_RESULTS) break
+                }
+            }
+            matches
+        }
+        val simpleSongs = songs.filter { it.isDemoTrack }
+        FilteredSongsPayload(
+            songs = songs,
+            filtered = filtered,
+            simpleSongs = simpleSongs,
+            query = query
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            FilteredSongsPayload(emptyList(), emptyList(), emptyList(), "")
+        )
+
+    private val baseCategoryIndexFlow: StateFlow<CategoryIndex> = patchedSongsFlow
+        .map { songs -> buildBaseCategoryIndex(songs) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CategoryIndex())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val languageFoldersFlow: StateFlow<Pair<List<Pair<String, List<Song>>>, Map<String, List<Song>>>> =
+        combine(
+            patchedSongsFlow,
+            _songLanguageOverrides
+        ) { songs, overrides ->
+            songs to overrides
+        }.mapLatest { (songs, overrides) ->
+            SongLanguageClassifier.buildLanguageFoldersAsync(songs, overrides)
+        }.flowOn(Dispatchers.Default)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                emptyList<Pair<String, List<Song>>>() to emptyMap()
+            )
+
+    private val categoryIndexFlow: StateFlow<CategoryIndex> = combine(
+        baseCategoryIndexFlow,
+        languageFoldersFlow
+    ) { base, (langFolders, langMap) ->
+        base.copy(
+            languageFoldersList = langFolders,
+            languageSongsMap = langMap
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CategoryIndex())
+
+    private val scanStatusFlow: Flow<Triple<Boolean, Boolean, Boolean>> = combine(
+        _isScanning,
+        _hasStoragePermission,
+        _isLoadingLibrary
+    ) { isScanning, hasPerm, isLoading ->
+        Triple(isScanning, hasPerm, isLoading)
     }
 
     val sortedSongs: StateFlow<List<Song>> = combine(
-        libraryDataFlow,
+        filteredSongsFlow,
         _songSortOption
-    ) { (_, filtered), sortOpt ->
-        sortSongList(filtered, sortOpt)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    ) { payload, sortOpt ->
+        sortSongList(payload.filtered, sortOpt)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val playbackPrefFlow: Flow<PlaybackPrefsBundle> = combine(
         combine(_gaplessPlayback, _crossfadeSec, _autoplayHeadset, _notificationControls, _useSystemMediaNotification) { g, c, a, n, u ->
@@ -329,7 +441,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _visualizerTextColorHex,
             _greenHiveVisualizationEnabled,
             _greenHiveVisualizationStyle,
-            _appTextEditSettings
+            _appTextEditSettings,
+            _appButtonStyleSettings,
+            _springBounceEnabled,
+            _clickAnimationStyle
         ) { arr ->
             arr
         }
@@ -347,7 +462,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             visualizerTextColorHex = b[4] as Long,
             greenHiveVizEnabled = b[5] as Boolean,
             greenHiveVizStyle = b[6] as Int,
-            appTextEditSettings = b[7] as AppTextEditSettings
+            appTextEditSettings = b[7] as AppTextEditSettings,
+            appButtonStyleSettings = b[8] as AppButtonStyleSettings,
+            springBounceEnabled = b[9] as Boolean,
+            clickAnimationStyle = b[10] as ClickAnimationStyle
         )
     }
 
@@ -355,32 +473,52 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab,
         _activeCategory,
         _categoryEventId,
-        _isDrawerOpen
-    ) { tab, cat, eventId, drawer ->
-        NavState(tab, cat, eventId, drawer)
+        _isDrawerOpen,
+        _searchQuery
+    ) { tab, cat, eventId, drawer, query ->
+        NavState(tab, cat, eventId, drawer, query)
+    }
+
+    private data class LibraryBundle(
+        val filteredPayload: FilteredSongsPayload,
+        val categoryIndex: CategoryIndex,
+        val scanStatus: Triple<Boolean, Boolean, Boolean>,
+        val playbackQueue: List<Song>
+    )
+
+    private val libraryUiStateFlow: Flow<LibraryBundle> = combine(
+        filteredSongsFlow,
+        categoryIndexFlow,
+        scanStatusFlow,
+        playerManager.activePlaylistState
+    ) { filteredPayload, catIndex, scanStatus, queue ->
+        LibraryBundle(filteredPayload, catIndex, scanStatus, queue)
     }
 
     val uiState: StateFlow<MusicUiState> = combine(
-        libraryDataFlow,
+        libraryUiStateFlow,
         navStateFlow,
         playerManager.state,
         extraSettingsFlow,
         playbackPrefFlow
-    ) { (saf, filtered), nav, pState, visual, pPrefs ->
-        val categoryIdx = buildCategoryIndex(saf.songs)
-        val favSet = pState.favoriteIds
+    ) { bundle, nav, pState, visual, pPrefs ->
+        val lib = bundle.filteredPayload
+        val catIdx = bundle.categoryIndex
+        val scanStatus = bundle.scanStatus
         MusicUiState(
-            songs = saf.songs,
-            simpleSongs = saf.songs.filter { it.isDemoTrack },
-            filteredSongs = filtered,
-            categoryIndex = categoryIdx,
-            searchQuery = saf.query,
-            isScanning = saf.isScanning,
+            songs = lib.songs,
+            simpleSongs = lib.simpleSongs,
+            filteredSongs = lib.filtered,
+            playbackQueue = bundle.playbackQueue,
+            categoryIndex = catIdx,
+            searchQuery = nav.searchQuery,
+            isScanning = scanStatus.first,
+            isLoadingLibrary = scanStatus.third,
             selectedTab = nav.selectedTab,
             activeCategory = nav.activeCategory,
             categoryEventId = nav.categoryEventId,
             playerState = pState,
-            hasStoragePermission = saf.hasStoragePermission,
+            hasStoragePermission = scanStatus.second,
             selectedTheme = visual.selectedTheme,
             currentThemePalette = visual.palette,
             edgeLightingSettings = visual.edgeLightingSettings,
@@ -404,14 +542,62 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             isDrawerOpen = nav.isDrawerOpen,
             greenHiveVisualizationEnabled = visual.greenHiveVizEnabled,
             greenHiveVisualizationStyle = visual.greenHiveVizStyle,
-            appTextEditSettings = visual.appTextEditSettings
+            appTextEditSettings = visual.appTextEditSettings,
+            appButtonStyleSettings = visual.appButtonStyleSettings,
+            springBounceEnabled = visual.springBounceEnabled,
+            clickAnimationStyle = visual.clickAnimationStyle
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, MusicUiState())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        MusicUiState(
+            songs = _songs.value,
+            filteredSongs = _songs.value,
+            isLoadingLibrary = _isLoadingLibrary.value,
+            hasStoragePermission = _hasStoragePermission.value,
+            playerState = playerManager.state.value,
+            selectedTheme = _selectedTheme.value,
+            currentThemePalette = _currentThemePalette.value,
+            edgeLightingSettings = _edgeLightingSettings.value,
+            isVisualizerEnabled = _isVisualizerEnabled.value,
+            selectedVisualizerEffectId = _selectedVisualizerEffectId.value,
+            customVisualizerText = _customVisualizerText.value,
+            showVisualizerText = _showVisualizerText.value,
+            visualizerTextColorHex = _visualizerTextColorHex.value,
+            gaplessPlayback = _gaplessPlayback.value,
+            crossfadeSec = _crossfadeSec.value,
+            autoplayHeadset = _autoplayHeadset.value,
+            notificationControls = _notificationControls.value,
+            keepScreenOn = _keepScreenOn.value,
+            shakeToSkip = _shakeToSkip.value,
+            sleepTimerMinutes = _sleepTimerMinutes.value,
+            spinningVinyl = _spinningVinyl.value,
+            albumArtStyle = _albumArtStyle.value,
+            customThemeSettings = _customThemeSettings.value,
+            appThemeMode = _appThemeMode.value,
+            useSystemMediaNotification = _useSystemMediaNotification.value,
+            greenHiveVisualizationEnabled = _greenHiveVisualizationEnabled.value,
+            greenHiveVisualizationStyle = _greenHiveVisualizationStyle.value,
+            appTextEditSettings = _appTextEditSettings.value,
+            appButtonStyleSettings = _appButtonStyleSettings.value,
+            springBounceEnabled = _springBounceEnabled.value,
+            clickAnimationStyle = _clickAnimationStyle.value
+        )
+    )
 
     init {
         restoreSavedPlayerState()
+        loadInitialLanguageOverridesAsync()
         loadInitialSongs()
-        startBackgroundNewSongsCheck()
+    }
+
+    private fun loadInitialLanguageOverridesAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = prefsManager.loadSongLanguageOverrides()
+            if (loaded.isNotEmpty()) {
+                _songLanguageOverrides.value = loaded
+            }
+        }
     }
 
     private fun resolveTheme(mode: AppThemeMode, app: Application): AppNaturalTheme {
@@ -435,50 +621,95 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             RepeatMode.OFF
         }
         val loadedVol = prefsManager.loadAppVolume()
+        val loadedSmartShuffle = prefsManager.loadSmartShuffleEnabled()
         playerManager.restoreSavedSettings(
             equalizerState = loadedEq,
             favorites = loadedFavs,
             shuffle = loadedShuffle,
             repeat = loadedRepeat,
-            appVolume = loadedVol
+            appVolume = loadedVol,
+            smartShuffle = loadedSmartShuffle
         )
         playerManager.setPlaybackSpeed(prefsManager.loadPlaybackSpeed())
         playerManager.setPlaybackPitch(prefsManager.loadPlaybackPitch())
         playerManager.warmUpEngine()
     }
 
-    private fun loadInitialSongs() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cached = songRepository.getCachedSongs()
-            if (cached.isNotEmpty()) {
-                _songs.value = cached
-                playerManager.setPlaylist(cached)
-            } else if (_hasStoragePermission.value) {
-                scanDeviceAudio(forceRescan = false)
-            } else {
-                val demo = SampleAudioGenerator.getDemoSongs(getApplication())
-                if (demo.isNotEmpty()) {
-                    _songs.value = demo
-                    playerManager.setPlaylist(demo)
-                }
-            }
+    private fun tryRestoreLastPlayedSong(songs: List<Song>, isPartialCache: Boolean = false) {
+        if (hasRestoredLastPlayback || songs.isEmpty()) return
+        if (playerManager.isPartyGuest()) return
+        if (playerManager.state.value.currentSong != null || playerManager.isPreparingAnyTrack()) {
+            hasRestoredLastPlayback = true
+            return
+        }
+        val savedSongId = prefsManager.loadLastPlayedSongId()
+        if (savedSongId == null) {
+            hasRestoredLastPlayback = true
+            return
+        }
+        val matched = songs.find { it.id == savedSongId }
+        if (matched != null) {
+            hasRestoredLastPlayback = true
+            val savedPositionMs = prefsManager.loadLastPositionMs()
+            playerManager.loadSongSilently(matched, savedPositionMs)
+        } else if (!isPartialCache) {
+            // Full library is loaded and the saved song no longer exists on device
+            hasRestoredLastPlayback = true
         }
     }
 
-    private fun startBackgroundNewSongsCheck() {
-        backgroundCheckJob?.cancel()
-        backgroundCheckJob = viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(45_000L)
-                if (_hasStoragePermission.value && !hasActiveDeleteConsent()) {
-                    try {
-                        val updated = songRepository.syncNewSongs()
-                        if (updated != _songs.value && (updated.isNotEmpty() || _songs.value.isNotEmpty())) {
-                            _songs.value = updated
-                            playerManager.setPlaylist(updated)
-                        }
-                    } catch (_: Throwable) {}
+    private fun syncLibrarySongsWithPlayer(songs: List<Song>, isPartialCache: Boolean = false) {
+        playerManager.setAllLibrarySongs(songs)
+        if (isCustomQueueActive) {
+            playerManager.refreshActivePlaylistMetadata(songs)
+        } else {
+            playerManager.setPlaylist(songs)
+        }
+        tryRestoreLastPlayedSong(songs, isPartialCache = isPartialCache)
+    }
+
+    private fun loadInitialSongs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val fastCached = songRepository.getInitialCachedSongsFast()
+                if (fastCached.isNotEmpty() && _songs.value.isEmpty()) {
+                    _songs.value = fastCached
+                    _isLoadingLibrary.value = false
+                    syncLibrarySongsWithPlayer(fastCached, isPartialCache = true)
                 }
+
+                val hasPerm = AudioScanner.hasAudioReadPermission(getApplication())
+                _hasStoragePermission.value = hasPerm
+                prefsManager.saveStoragePermission(hasPerm)
+
+                val cached = songRepository.getCachedSongs()
+                val onlyDemoCached = cached.isNotEmpty() && cached.all { it.isDemoTrack }
+
+                if (cached.isNotEmpty() && !(hasPerm && onlyDemoCached)) {
+                    _songs.value = cached
+                    _isLoadingLibrary.value = false
+                    syncLibrarySongsWithPlayer(cached, isPartialCache = false)
+                    if (hasPerm && !hasActiveDeleteConsent()) {
+                        try {
+                            val updated = songRepository.syncNewSongs()
+                            if (updated.isNotEmpty()) {
+                                _songs.value = updated
+                                syncLibrarySongsWithPlayer(updated, isPartialCache = false)
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                } else if (hasPerm) {
+                    scanDeviceAudioInternal(forceRescan = onlyDemoCached)
+                } else {
+                    val fallback = cached.ifEmpty { SampleAudioGenerator.getDemoSongs(getApplication()) }
+                    if (fallback.isNotEmpty()) {
+                        _songs.value = fallback
+                        _isLoadingLibrary.value = false
+                        syncLibrarySongsWithPlayer(fallback, isPartialCache = false)
+                    }
+                }
+            } finally {
+                _isLoadingLibrary.value = false
             }
         }
     }
@@ -487,7 +718,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return pendingDeleteContext != null || _pendingDeletePrompt.value != null || activeDeleteSongIds.isNotEmpty()
     }
 
-    private fun buildCategoryIndex(songs: List<Song>): CategoryIndex {
+    private fun buildBaseCategoryIndex(songs: List<Song>): CategoryIndex {
         val artistsMap = songs.groupBy { it.artist.ifBlank { "Unknown Artist" } }
         val albumsMap = songs.groupBy { it.album.ifBlank { "Local Music" } }
         val foldersMap = songs.groupBy { it.folder.ifBlank { "Music" } }
@@ -533,38 +764,95 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPermissionResult(granted: Boolean) {
-        _hasStoragePermission.value = granted
-        prefsManager.saveStoragePermission(granted)
-        if (granted) {
-            scanDeviceAudio(forceRescan = false)
+        val wasGranted = _hasStoragePermission.value
+        val actualGranted = granted || AudioScanner.hasAudioReadPermission(getApplication())
+        _hasStoragePermission.value = actualGranted
+        prefsManager.saveStoragePermission(actualGranted)
+        if (actualGranted) {
+            if (!wasGranted || _songs.value.isEmpty() || _songs.value.all { it.isDemoTrack }) {
+                scanDeviceAudio(forceRescan = !wasGranted || _songs.value.all { it.isDemoTrack })
+            }
+        } else if (_songs.value.isEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val cached = songRepository.getCachedSongs()
+                val fallback = cached.ifEmpty { SampleAudioGenerator.getDemoSongs(getApplication()) }
+                if (fallback.isNotEmpty()) {
+                    _songs.value = fallback
+                    syncLibrarySongsWithPlayer(fallback)
+                }
+            }
         }
     }
 
     fun scanDeviceAudio(forceRescan: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            _isScanning.value = true
-            try {
-                val synced = songRepository.syncWithMediaStore(forceFullScan = forceRescan)
-                val finalSongs = if (synced.isEmpty()) {
-                    SampleAudioGenerator.getDemoSongs(getApplication())
-                } else {
-                    synced
-                }
-                _songs.value = finalSongs
-                playerManager.setPlaylist(finalSongs)
-            } finally {
-                _isScanning.value = false
+            scanDeviceAudioInternal(forceRescan)
+        }
+    }
+
+    private suspend fun scanDeviceAudioInternal(forceRescan: Boolean = false) {
+        val hasPerm = AudioScanner.hasAudioReadPermission(getApplication())
+        _hasStoragePermission.value = hasPerm
+        prefsManager.saveStoragePermission(hasPerm)
+        _isScanning.value = true
+        try {
+            val synced = if (hasPerm) {
+                songRepository.syncWithMediaStore(forceFullScan = forceRescan)
+            } else {
+                songRepository.getCachedSongs()
             }
+            val finalSongs = when {
+                synced.isNotEmpty() -> synced
+                _songs.value.any { !it.isDemoTrack } && !forceRescan -> _songs.value
+                else -> SampleAudioGenerator.getDemoSongs(getApplication())
+            }
+            _songs.value = finalSongs
+            syncLibrarySongsWithPlayer(finalSongs)
+        } finally {
+            _isScanning.value = false
+            _isLoadingLibrary.value = false
         }
     }
 
     fun syncNewSongsSilently() {
-        if (!_hasStoragePermission.value || hasActiveDeleteConsent()) return
+        val app = getApplication<Application>()
+        val wasPerm = _hasStoragePermission.value
+        val hasPerm = AudioScanner.hasAudioReadPermission(app)
+        if (wasPerm != hasPerm) {
+            _hasStoragePermission.value = hasPerm
+            prefsManager.saveStoragePermission(hasPerm)
+        }
+        if (hasActiveDeleteConsent()) return
+        if (!hasPerm) {
+            if (_songs.value.isEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val cached = songRepository.getCachedSongs()
+                    val fallback = cached.ifEmpty { SampleAudioGenerator.getDemoSongs(app) }
+                    if (fallback.isNotEmpty()) {
+                        _songs.value = fallback
+                        syncLibrarySongsWithPlayer(fallback)
+                    }
+                }
+            }
+            return
+        }
+        if (!wasPerm && (_songs.value.isEmpty() || _songs.value.all { it.isDemoTrack })) {
+            scanDeviceAudio(forceRescan = true)
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val updated = songRepository.syncNewSongs()
-                _songs.value = updated
-                playerManager.setPlaylist(updated)
+                if (updated.isNotEmpty()) {
+                    _songs.value = updated
+                    syncLibrarySongsWithPlayer(updated)
+                } else if (_songs.value.isEmpty()) {
+                    val fallback = SampleAudioGenerator.getDemoSongs(app)
+                    if (fallback.isNotEmpty()) {
+                        _songs.value = fallback
+                        syncLibrarySongsWithPlayer(fallback)
+                    }
+                }
             } catch (_: Throwable) {}
         }
     }
@@ -605,8 +893,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveSongSortOption(option)
     }
 
-    fun playSong(song: Song) {
-        playerManager.playSong(song, autoPlay = true)
+    fun playSong(song: Song, queueSongs: List<Song>? = null, isScopedQueue: Boolean = false) {
+        if (!queueSongs.isNullOrEmpty()) {
+            isCustomQueueActive = isScopedQueue
+            playerManager.playSongFromQueue(song = song, queue = queueSongs, autoPlay = true)
+        } else {
+            playerManager.playSong(song, autoPlay = true)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 songRepository.recordSongPlayed(song.id)
@@ -615,12 +908,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun ensureTrackLoaded(autoPlay: Boolean = false) {
-        val cur = playerManager.state.value.currentSong ?: _songs.value.firstOrNull() ?: return
-        if (playerManager.state.value.currentSong == null) {
-            playerManager.loadSongSilently(cur, 0L)
+        val current = playerManager.state.value.currentSong
+        if (current == null) {
+            val savedId = prefsManager.loadLastPlayedSongId()
+            val savedMatch = if (savedId != null) _songs.value.find { it.id == savedId } else null
+            val targetSong = savedMatch ?: _songs.value.firstOrNull() ?: return
+            val targetPos = if (savedMatch != null) prefsManager.loadLastPositionMs() else 0L
+            hasRestoredLastPlayback = true
+            if (autoPlay) {
+                playerManager.playSong(targetSong, autoPlay = true, initialPositionMs = targetPos)
+            } else {
+                playerManager.loadSongSilently(targetSong, targetPos)
+            }
         } else if (autoPlay) {
             playerManager.play()
         }
+    }
+
+    fun savePlaybackState(syncCommit: Boolean = false) {
+        playerManager.saveCurrentPlaybackState(syncCommit = syncCommit)
     }
 
     fun togglePlayPause() = playerManager.togglePlayPause()
@@ -628,28 +934,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun playPrevious() = playerManager.playPrevious()
     fun seekTo(positionMs: Long) = playerManager.seekTo(positionMs)
     fun skipForward10() {
-        val pos = playerManager.state.value.currentPositionMs
-        val dur = playerManager.state.value.durationMs
+        val pos = playerManager.currentPositionMsNow
+        val dur = playerManager.currentDurationMsNow
         playerManager.seekTo((pos + 10_000L).coerceAtMost(dur))
     }
     fun skipBackward10() {
-        val pos = playerManager.state.value.currentPositionMs
+        val pos = playerManager.currentPositionMsNow
         playerManager.seekTo((pos - 10_000L).coerceAtLeast(0L))
     }
     fun toggleShuffle() = playerManager.toggleShuffle()
+    fun setSmartShuffleEnabled(enabled: Boolean) {
+        playerManager.setSmartShuffleEnabled(enabled)
+        prefsManager.saveSmartShuffleEnabled(enabled)
+    }
     fun cycleRepeatMode() = playerManager.cycleRepeatMode()
     fun startFastForward() = playerManager.startFastForward()
     fun stopFastForward() = playerManager.stopFastForward()
     fun startRewind() = playerManager.startRewind()
     fun stopRewind() = playerManager.stopRewind()
 
-    fun playAllShuffled() {
-        val list = sortedSongs.value.ifEmpty { _songs.value }
+    fun playAllShuffled(queueSongs: List<Song>? = null, isScopedQueue: Boolean = false) {
+        val list = queueSongs?.takeIf { it.isNotEmpty() } ?: sortedSongs.value.ifEmpty { _songs.value }
         if (list.isEmpty()) return
-        if (!playerManager.state.value.shuffleEnabled) {
-            playerManager.toggleShuffle()
-        }
-        playerManager.playSong(list.random(), autoPlay = true)
+        isCustomQueueActive = isScopedQueue
+        playerManager.playQueueShuffled(list)
     }
 
     fun toggleFavorite(songId: Long): Boolean {
@@ -674,9 +982,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun renameSong(songId: Long, newTitle: String, newArtist: String) {
         viewModelScope.launch(Dispatchers.IO) {
             songRepository.renameSong(songId, newTitle, newArtist)
-            _songs.value = _songs.value.map {
+            val updated = _songs.value.map {
                 if (it.id == songId) it.copy(title = newTitle, artist = newArtist) else it
             }
+            _songs.value = updated
+            playerManager.refreshActivePlaylistMetadata(updated)
         }
     }
 
@@ -684,12 +994,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val str = uri.toString()
         viewModelScope.launch(Dispatchers.IO) {
             songRepository.setCustomAlbumArt(songId, str)
-            _songs.value = _songs.value.map {
+            val updated = _songs.value.map {
                 if (it.id == songId) it.copy(customAlbumArtUri = str) else it
             }
+            _songs.value = updated
+            playerManager.refreshActivePlaylistMetadata(updated)
             if (playerManager.state.value.currentSong?.id == songId) {
                 playerManager.updateCurrentSongAlbumArt(str)
             }
+        }
+    }
+
+    fun setSongLanguage(songId: Long, language: SongLanguage?) {
+        val updated = _songLanguageOverrides.value.toMutableMap()
+        if (language == null) {
+            updated.remove(songId)
+        } else {
+            updated[songId] = language.name
+        }
+        _songLanguageOverrides.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsManager.saveSongLanguageOverrides(updated)
         }
     }
 
@@ -949,6 +1274,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveAppTextEditSettings(defaults)
     }
 
+    fun updateAppButtonStyleSettings(settings: AppButtonStyleSettings) {
+        _appButtonStyleSettings.value = settings
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsManager.saveAppButtonStyleSettings(settings)
+        }
+    }
+
+    fun applyButtonStylePreset(preset: ButtonStylePreset) {
+        val updated = preset.toSettings(enable = true)
+        updateAppButtonStyleSettings(updated)
+        setClickAnimationStyle(ClickAnimationStyle.fromId(preset.recommendedClickAnimId))
+    }
+
+    fun resetAppButtonStyleSettings() {
+        val defaults = AppButtonStyleSettings()
+        _appButtonStyleSettings.value = defaults
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsManager.saveAppButtonStyleSettings(defaults)
+        }
+    }
+
+    fun setSpringBounceEnabled(enabled: Boolean) {
+        _springBounceEnabled.value = enabled
+        prefsManager.saveSpringBounceEnabled(enabled)
+    }
+
+    fun setClickAnimationStyle(style: ClickAnimationStyle) {
+        _clickAnimationStyle.value = style
+        prefsManager.saveClickAnimationStyle(style)
+    }
+
     // --- Volume Gauge ---
     fun setVolumeGaugeSettings(settings: VolumeGaugeSettings) {
         _volumeGaugeSettings.value = settings
@@ -1190,14 +1546,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun saveAllSettingsNow() = prefsManager.saveSpatial(playerManager.state.value)
     fun resetAllSettings() {
         prefsManager.resetAllSettings()
+        setSmartShuffleEnabled(true)
+        setSpringBounceEnabled(true)
+        setClickAnimationStyle(ClickAnimationStyle.SPRING_BOUNCE)
         resetAudioSettings()
         resetThemeToDefault()
         resetAppTextEditSettings()
+        resetAppButtonStyleSettings()
     }
 
     override fun onCleared() {
         super.onCleared()
-        backgroundCheckJob?.cancel()
         speedometerHideJob?.cancel()
         sleepTimerJob?.cancel()
     }

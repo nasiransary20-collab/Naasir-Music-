@@ -34,22 +34,23 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.example.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import com.example.ui.components.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,7 +78,10 @@ import com.example.model.Song
 import com.example.model.SongSortOption
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.ThemedMusicNoteIcon
+import com.example.ui.components.springBounce
 import com.example.util.AppImageLoader
+import com.example.util.SongLanguage
+import com.example.util.SongLanguageClassifier
 
 @Composable
 fun GreenHiveLibraryScreen(
@@ -88,6 +92,7 @@ fun GreenHiveLibraryScreen(
     currentSong: Song?,
     isPlaying: Boolean,
     isScanning: Boolean,
+    isLoadingLibrary: Boolean = false,
     searchQuery: String,
     hasStoragePermission: Boolean,
     favoriteIds: Set<Long> = emptySet(),
@@ -97,18 +102,20 @@ fun GreenHiveLibraryScreen(
     onSortOptionSelected: (SongSortOption) -> Unit = {},
     onSelectCategory: (LibraryCategory) -> Unit = {},
     onSearchChange: (String) -> Unit,
-    onSongClick: (Song) -> Unit,
-    onShuffleAllClick: () -> Unit,
+    onSongClick: (Song, List<Song>, Boolean) -> Unit,
+    onShuffleAllClick: (List<Song>, Boolean) -> Unit,
     onRescanClick: () -> Unit,
     onRequestPermissionClick: () -> Unit,
     onToggleFavorite: (Long) -> Unit = {},
     onRenameSong: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeleteSong: (Long) -> Unit = {},
     onSetCustomAlbumArt: (Long, Uri) -> Unit = { _, _ -> },
+    onSetSongLanguage: (Long, SongLanguage?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf(activeCategory) }
     var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
+    var insideLanguagesFolder by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     var songForAlbumArt by remember { mutableStateOf<Song?>(null) }
@@ -125,19 +132,22 @@ fun GreenHiveLibraryScreen(
     var songToRename by remember { mutableStateOf<Song?>(null) }
     var renameTitleInput by remember { mutableStateOf("") }
     var renameArtistInput by remember { mutableStateOf("") }
+    var songForLanguage by remember { mutableStateOf<Song?>(null) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
 
     LaunchedEffect(categoryEventId) {
         if (categoryEventId > 0L) {
             selectedCategory = activeCategory
             selectedGroupFilter = null
+            insideLanguagesFolder = false
         }
     }
 
-    BackHandler(enabled = selectedGroupFilter != null || searchQuery.isNotBlank() || selectedCategory != LibraryCategory.SONGS) {
+    BackHandler(enabled = selectedGroupFilter != null || insideLanguagesFolder || searchQuery.isNotBlank() || selectedCategory != LibraryCategory.SONGS) {
         when {
             searchQuery.isNotBlank() -> onSearchChange("")
             selectedGroupFilter != null -> selectedGroupFilter = null
+            insideLanguagesFolder -> insideLanguagesFolder = false
             else -> {
                 selectedCategory = LibraryCategory.SONGS
                 onSelectCategory(LibraryCategory.SONGS)
@@ -145,10 +155,12 @@ fun GreenHiveLibraryScreen(
         }
     }
 
-    val effectiveSongs = when {
-        filteredSongs.isNotEmpty() || searchQuery.isNotBlank() -> filteredSongs
-        sortedSongs.isNotEmpty() -> sortedSongs
-        else -> songs
+    val effectiveSongs = remember(filteredSongs, sortedSongs, songs, searchQuery) {
+        when {
+            filteredSongs.isNotEmpty() || searchQuery.isNotBlank() -> filteredSongs
+            sortedSongs.isNotEmpty() -> sortedSongs
+            else -> songs
+        }
     }
 
     val artistsList = remember(categoryIndex, effectiveSongs) {
@@ -179,7 +191,11 @@ fun GreenHiveLibraryScreen(
                 .sortedBy { it.first.lowercase() }
         }
     }
+    val languageFoldersList = remember(categoryIndex.languageFoldersList) {
+        categoryIndex.languageFoldersList
+    }
 
+    val groupedListState = rememberLazyListState()
     val listState = rememberLazyListState()
 
     GreenHiveBackdrop(modifier = modifier.fillMaxSize()) {
@@ -197,20 +213,22 @@ fun GreenHiveLibraryScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (!hasStoragePermission && songs.isEmpty()) {
+            if (!hasStoragePermission && songs.isEmpty() && !isLoadingLibrary && !isScanning) {
                 GreenHivePermissionCard(onRequestPermissionClick = onRequestPermissionClick)
                 return@Column
             }
 
             // Horizontal category filter chips
-            val filterChips = listOf(
-                LibraryCategory.SONGS to "All Songs",
-                LibraryCategory.FAVORITES to "Favorites",
-                LibraryCategory.ARTISTS to "Artists",
-                LibraryCategory.ALBUMS to "Albums",
-                LibraryCategory.FOLDERS to "Folders",
-                LibraryCategory.GENRE to "Genres"
-            )
+            val filterChips = remember {
+                listOf(
+                    LibraryCategory.SONGS to "All Songs",
+                    LibraryCategory.FAVORITES to "Favorites",
+                    LibraryCategory.ARTISTS to "Artists",
+                    LibraryCategory.ALBUMS to "Albums",
+                    LibraryCategory.FOLDERS to "Folders",
+                    LibraryCategory.GENRE to "Genres"
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -221,16 +239,25 @@ fun GreenHiveLibraryScreen(
                     val isSelected = selectedCategory == cat && selectedGroupFilter == null
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (isSelected) GreenHiveColors.AcidLime else Color(0xFF232E0D),
+                        color = if (isSelected) GreenHiveColors.AcidLime else GreenHiveColors.CardOliveTop,
                         border = BorderStroke(
                             1.dp,
                             if (isSelected) GreenHiveColors.AcidLime else GreenHiveColors.AcidLime.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier
+                            .springBounce(
+                                shadowColor = GreenHiveColors.AcidLime,
+                                pressedScale = 0.93f,
+                                restingGlowAlpha = if (isSelected) 0.22f else 0.06f,
+                                pressedGlowAlpha = 0.48f,
+                                glowSpreadDp = 6.dp,
+                                cornerRadiusDp = 20.dp
+                            )
                             .clip(RoundedCornerShape(50))
                             .clickable {
                                 selectedCategory = cat
                                 selectedGroupFilter = null
+                                insideLanguagesFolder = false
                                 onSelectCategory(cat)
                             }
                     ) {
@@ -247,6 +274,81 @@ fun GreenHiveLibraryScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            val showingGroupedList = searchQuery.isBlank() &&
+                selectedGroupFilter == null &&
+                selectedCategory in listOf(
+                    LibraryCategory.ARTISTS,
+                    LibraryCategory.ALBUMS,
+                    LibraryCategory.GENRE,
+                    LibraryCategory.FOLDERS,
+                    LibraryCategory.ALBUM_ARTISTS,
+                    LibraryCategory.COMPILATIONS,
+                    LibraryCategory.COMPOSERS
+                )
+            val groups: List<Pair<String, List<Song>>> = remember(
+                selectedCategory, insideLanguagesFolder, artistsList, albumsList, genresList, foldersList, languageFoldersList, effectiveSongs
+            ) {
+                when (selectedCategory) {
+                    LibraryCategory.ARTISTS -> artistsList
+                    LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> albumsList
+                    LibraryCategory.GENRE -> genresList
+                    LibraryCategory.FOLDERS -> if (insideLanguagesFolder) languageFoldersList else foldersList
+                    LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.groupBy {
+                        it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } }
+                    }.map { it.key to it.value }.sortedByDescending { it.second.size }
+                    LibraryCategory.COMPOSERS -> effectiveSongs.groupBy {
+                        it.composer.ifBlank { "Unknown Composer" }
+                    }.map { it.key to it.value }.sortedByDescending { it.second.size }
+                    else -> emptyList()
+                }
+            }
+            val songsToShow = remember(
+                searchQuery, effectiveSongs, selectedCategory, selectedGroupFilter, insideLanguagesFolder, favoriteIds, categoryIndex
+            ) {
+                if (searchQuery.isNotBlank()) {
+                    effectiveSongs
+                } else if (selectedGroupFilter != null) {
+                    when (selectedCategory) {
+                        LibraryCategory.ARTISTS -> effectiveSongs.filter {
+                            it.artist.ifBlank { "Unknown Artist" } == selectedGroupFilter
+                        }
+                        LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> effectiveSongs.filter {
+                            it.album.ifBlank { "Unknown Album" } == selectedGroupFilter
+                        }
+                        LibraryCategory.GENRE -> effectiveSongs.filter {
+                            it.genre.ifBlank { "General" } == selectedGroupFilter
+                        }
+                        LibraryCategory.FOLDERS -> if (insideLanguagesFolder) {
+                            categoryIndex.languageSongsMap[selectedGroupFilter].orEmpty()
+                        } else {
+                            effectiveSongs.filter {
+                                it.folder.ifBlank { "Music" } == selectedGroupFilter
+                            }
+                        }
+                        LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.filter {
+                            it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } } == selectedGroupFilter
+                        }
+                        LibraryCategory.COMPOSERS -> effectiveSongs.filter {
+                            it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter
+                        }
+                        else -> effectiveSongs
+                    }
+                } else {
+                    when (selectedCategory) {
+                        LibraryCategory.FAVORITES, LibraryCategory.PLAYLISTS -> effectiveSongs.filter {
+                            favoriteIds.contains(it.id)
+                        }
+                        LibraryCategory.MOST_PLAYED -> effectiveSongs.filter { it.playCount > 0 }
+                            .sortedByDescending { it.playCount }
+                        else -> effectiveSongs
+                    }
+                }
+            }
+            val isScopedQueueContext = selectedCategory != LibraryCategory.SONGS ||
+                selectedGroupFilter != null ||
+                insideLanguagesFolder ||
+                searchQuery.isNotBlank()
+
             // Controls Row: Title / Back + Shuffle All / Rescan / Sort
             Row(
                 modifier = Modifier
@@ -260,16 +362,20 @@ fun GreenHiveLibraryScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .then(
-                            if (selectedGroupFilter != null || searchQuery.isNotBlank()) {
+                            if (selectedGroupFilter != null || insideLanguagesFolder || searchQuery.isNotBlank()) {
                                 Modifier.clickable {
-                                    if (searchQuery.isNotBlank()) onSearchChange("") else selectedGroupFilter = null
+                                    when {
+                                        searchQuery.isNotBlank() -> onSearchChange("")
+                                        selectedGroupFilter != null -> selectedGroupFilter = null
+                                        insideLanguagesFolder -> insideLanguagesFolder = false
+                                    }
                                 }
                             } else Modifier
                         )
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (selectedGroupFilter != null) {
+                    if (selectedGroupFilter != null || insideLanguagesFolder) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -282,6 +388,7 @@ fun GreenHiveLibraryScreen(
                         text = when {
                             searchQuery.isNotBlank() -> "Search (${effectiveSongs.size})"
                             selectedGroupFilter != null -> selectedGroupFilter!!
+                            insideLanguagesFolder -> SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME
                             selectedCategory == LibraryCategory.SONGS -> "${effectiveSongs.size} Tracks"
                             else -> selectedCategory.title
                         },
@@ -295,7 +402,14 @@ fun GreenHiveLibraryScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onShuffleAllClick,
+                        onClick = {
+                            val shuffleQueue = if (showingGroupedList) {
+                                groups.flatMap { it.second }.distinctBy { it.id }.ifEmpty { effectiveSongs }
+                            } else {
+                                songsToShow.ifEmpty { effectiveSongs }
+                            }
+                            onShuffleAllClick(shuffleQueue, isScopedQueueContext)
+                        },
                         modifier = Modifier.size(36.dp).testTag("green_hive_shuffle_all_button")
                     ) {
                         Icon(
@@ -346,48 +460,45 @@ fun GreenHiveLibraryScreen(
                 }
             }
 
-            val showingGroupedList = searchQuery.isBlank() &&
-                selectedGroupFilter == null &&
-                selectedCategory in listOf(
-                    LibraryCategory.ARTISTS,
-                    LibraryCategory.ALBUMS,
-                    LibraryCategory.GENRE,
-                    LibraryCategory.FOLDERS,
-                    LibraryCategory.ALBUM_ARTISTS,
-                    LibraryCategory.COMPILATIONS,
-                    LibraryCategory.COMPOSERS
-                )
-
             if (showingGroupedList) {
-                val groups: List<Pair<String, List<Song>>> = when (selectedCategory) {
-                    LibraryCategory.ARTISTS -> artistsList
-                    LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> albumsList
-                    LibraryCategory.GENRE -> genresList
-                    LibraryCategory.FOLDERS -> foldersList
-                    LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.groupBy {
-                        it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } }
-                    }.map { it.key to it.value }.sortedByDescending { it.second.size }
-                    LibraryCategory.COMPOSERS -> effectiveSongs.groupBy {
-                        it.composer.ifBlank { "Unknown Composer" }
-                    }.map { it.key to it.value }.sortedByDescending { it.second.size }
-                    else -> emptyList()
-                }
                 val groupIcon = when (selectedCategory) {
                     LibraryCategory.ARTISTS, LibraryCategory.ALBUM_ARTISTS, LibraryCategory.COMPOSERS -> Icons.Default.Person
                     LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> Icons.Default.Album
-                    LibraryCategory.FOLDERS -> Icons.Default.Folder
+                    LibraryCategory.FOLDERS -> if (insideLanguagesFolder) Icons.Default.Language else Icons.Default.Folder
                     else -> Icons.Default.Category
                 }
 
-                if (groups.isEmpty()) {
-                    GreenHiveEmptyStateCard("No items found in ${selectedCategory.title}")
+                val showLanguagesRootCard = selectedCategory == LibraryCategory.FOLDERS && !insideLanguagesFolder
+                if (groups.isEmpty() && !showLanguagesRootCard) {
+                    GreenHiveEmptyStateCard(
+                        if (isLoadingLibrary || isScanning) {
+                            "Loading hive library..."
+                        } else {
+                            "No items found in ${selectedCategory.title}"
+                        }
+                    )
                 } else {
                     LazyColumn(
+                        state = groupedListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(groups, key = { it.first }) { (groupName, groupSongs) ->
+                        if (showLanguagesRootCard) {
+                            item(key = "hive_languages_root", contentType = "group_row") {
+                                GreenHiveHierarchyCard(
+                                    title = SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME,
+                                    subtitle = "Hindi • Bhojpuri • Nepali • English (${effectiveSongs.size} tracks)",
+                                    icon = Icons.Default.Language,
+                                    onClick = { insideLanguagesFolder = true }
+                                )
+                            }
+                        }
+                        items(
+                            items = groups,
+                            key = { it.first },
+                            contentType = { "group_row" }
+                        ) { (groupName, groupSongs) ->
                             GreenHiveHierarchyCard(
                                 title = groupName,
                                 subtitle = "${groupSongs.size} ${if (groupSongs.size == 1) "track" else "tracks"}",
@@ -398,51 +509,13 @@ fun GreenHiveLibraryScreen(
                     }
                 }
             } else {
-                val songsToShow = remember(
-                    searchQuery, effectiveSongs, selectedCategory, selectedGroupFilter, favoriteIds
-                ) {
-                    if (searchQuery.isNotBlank()) {
-                        effectiveSongs
-                    } else if (selectedGroupFilter != null) {
-                        when (selectedCategory) {
-                            LibraryCategory.ARTISTS -> effectiveSongs.filter {
-                                it.artist.ifBlank { "Unknown Artist" } == selectedGroupFilter
-                            }
-                            LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> effectiveSongs.filter {
-                                it.album.ifBlank { "Unknown Album" } == selectedGroupFilter
-                            }
-                            LibraryCategory.GENRE -> effectiveSongs.filter {
-                                it.genre.ifBlank { "General" } == selectedGroupFilter
-                            }
-                            LibraryCategory.FOLDERS -> effectiveSongs.filter {
-                                it.folder.ifBlank { "Music" } == selectedGroupFilter
-                            }
-                            LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.filter {
-                                it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } } == selectedGroupFilter
-                            }
-                            LibraryCategory.COMPOSERS -> effectiveSongs.filter {
-                                it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter
-                            }
-                            else -> effectiveSongs
-                        }
-                    } else {
-                        when (selectedCategory) {
-                            LibraryCategory.FAVORITES, LibraryCategory.PLAYLISTS -> effectiveSongs.filter {
-                                favoriteIds.contains(it.id)
-                            }
-                            LibraryCategory.MOST_PLAYED -> effectiveSongs.filter { it.playCount > 0 }
-                                .sortedByDescending { it.playCount }
-                            else -> effectiveSongs
-                        }
-                    }
-                }
-
                 if (songsToShow.isEmpty()) {
                     GreenHiveEmptyStateCard(
-                        if (selectedCategory == LibraryCategory.FAVORITES || selectedCategory == LibraryCategory.PLAYLISTS) {
-                            "No favorite tracks yet — tap the heart icon on any track."
-                        } else {
-                            "No tracks found."
+                        when {
+                            isLoadingLibrary || isScanning -> "Loading hive library..."
+                            selectedCategory == LibraryCategory.FAVORITES || selectedCategory == LibraryCategory.PLAYLISTS ->
+                                "No favorite tracks yet — tap the heart icon on any track."
+                            else -> "No tracks found."
                         }
                     )
                 } else {
@@ -452,14 +525,18 @@ fun GreenHiveLibraryScreen(
                         contentPadding = PaddingValues(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(songsToShow, key = { it.id }) { song ->
+                        items(
+                            items = songsToShow,
+                            key = { it.id },
+                            contentType = { "song_row" }
+                        ) { song ->
                             val isCurrent = currentSong?.id == song.id
                             GreenHiveSongRow(
                                 song = song,
                                 isCurrent = isCurrent,
                                 isPlaying = isCurrent && isPlaying,
                                 isFavorite = favoriteIds.contains(song.id),
-                                onClick = { onSongClick(song) },
+                                onClick = { onSongClick(song, songsToShow, isScopedQueueContext) },
                                 onToggleFavorite = { onToggleFavorite(song.id) },
                                 onRenameClick = {
                                     songToRename = song
@@ -472,6 +549,7 @@ fun GreenHiveLibraryScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                onSetLanguageClick = { songForLanguage = song },
                                 onDeleteClick = { songToDelete = song }
                             )
                         }
@@ -520,6 +598,45 @@ fun GreenHiveLibraryScreen(
         )
     }
 
+    if (songForLanguage != null) {
+        val target = songForLanguage!!
+        AlertDialog(
+            onDismissRequest = { songForLanguage = null },
+            title = { Text("Set Song Language") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = target.title,
+                        fontSize = 12.sp,
+                        color = GreenHiveColors.InkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(
+                        onClick = {
+                            onSetSongLanguage(target.id, null)
+                            songForLanguage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Auto Detect (From Title)", modifier = Modifier.fillMaxWidth()) }
+                    SongLanguage.entries.forEach { lang ->
+                        TextButton(
+                            onClick = {
+                                onSetSongLanguage(target.id, lang)
+                                songForLanguage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(lang.displayName, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { songForLanguage = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (songToDelete != null) {
         val target = songToDelete!!
         AlertDialog(
@@ -551,6 +668,7 @@ private fun GreenHiveSongRow(
     onToggleFavorite: () -> Unit,
     onRenameClick: () -> Unit,
     onChangeArtClick: () -> Unit,
+    onSetLanguageClick: () -> Unit = {},
     onDeleteClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -564,6 +682,14 @@ private fun GreenHiveSongRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .springBounce(
+                shadowColor = GreenHiveColors.AcidLime,
+                pressedScale = 0.97f,
+                restingGlowAlpha = if (isCurrent) 0.20f else 0.08f,
+                pressedGlowAlpha = 0.46f,
+                glowSpreadDp = 7.dp,
+                cornerRadiusDp = 18.dp
+            )
             .shadow(if (isCurrent) 8.dp else 3.dp, cardShape, ambientColor = GreenHiveColors.AcidLime.copy(alpha = 0.25f))
             .clip(cardShape)
             .background(if (isCurrent) GreenHiveColors.SelectedCardBrush else GreenHiveColors.CardGradientBrush)
@@ -602,8 +728,17 @@ private fun GreenHiveSongRow(
                     )
                 }
                 if (artUri != null && artUri != Uri.EMPTY && !artFailed) {
+                    val thumbRequest = remember(context, song.id, artUri) {
+                        ImageRequest.Builder(context)
+                            .data(artUri)
+                            .size(128, 128)
+                            .crossfade(false)
+                            .memoryCacheKey("art_thumb_${song.id}_$artUri")
+                            .diskCacheKey("art_disk_${song.id}_$artUri")
+                            .build()
+                    }
                     AsyncImage(
-                        model = ImageRequest.Builder(context).data(artUri).crossfade(true).build(),
+                        model = thumbRequest,
                         imageLoader = imageLoader,
                         contentDescription = song.title,
                         contentScale = ContentScale.Crop,
@@ -698,6 +833,13 @@ private fun GreenHiveSongRow(
                         onClick = {
                             menuExpanded = false
                             onChangeArtClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Set Language") },
+                        onClick = {
+                            menuExpanded = false
+                            onSetLanguageClick()
                         }
                     )
                     DropdownMenuItem(

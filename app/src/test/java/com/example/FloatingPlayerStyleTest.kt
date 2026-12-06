@@ -1,0 +1,101 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.audio.AudioPlayerManager
+import com.example.model.AppNaturalTheme
+import com.example.model.FloatingUiPreset
+import com.example.model.getPaletteForPreset
+import com.example.model.resolveFloatingPlayerAppearance
+import com.example.storage.SettingsPreferencesManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class FloatingPlayerStyleTest {
+
+    @Test
+    fun `ten distinct floating UI presets exist with unique ids`() {
+        val presets = FloatingUiPreset.entries
+        assertEquals(10, presets.size)
+        assertEquals(10, presets.map { it.id }.toSet().size)
+        assertEquals(10, presets.map { it.title }.toSet().size)
+    }
+
+    @Test
+    fun `resolveFloatingPlayerAppearance matches Neon Ui, Green Hive, Neo Light, and Classic themes when synced`() {
+        val lightPalette = getPaletteForPreset(AppNaturalTheme.WHITE)
+        val darkPalette = getPaletteForPreset(AppNaturalTheme.DARK)
+
+        val neon = resolveFloatingPlayerAppearance(
+            syncWithAppUi = true,
+            selectedPreset = FloatingUiPreset.CYBER_FROST,
+            albumArtStyle = "Neon Ui",
+            naturalTheme = AppNaturalTheme.WHITE,
+            themePalette = lightPalette
+        )
+        assertEquals(FloatingUiPreset.NEON_PRISM.id, neon.id)
+
+        val hive = resolveFloatingPlayerAppearance(
+            syncWithAppUi = true,
+            selectedPreset = FloatingUiPreset.CYBER_FROST,
+            albumArtStyle = "Green Hive",
+            naturalTheme = AppNaturalTheme.WHITE,
+            themePalette = lightPalette
+        )
+        assertEquals(FloatingUiPreset.GREEN_HIVE.id, hive.id)
+
+        val neo = resolveFloatingPlayerAppearance(
+            syncWithAppUi = true,
+            selectedPreset = FloatingUiPreset.CYBER_FROST,
+            albumArtStyle = "Neo Light",
+            naturalTheme = AppNaturalTheme.WHITE,
+            themePalette = lightPalette
+        )
+        assertEquals(FloatingUiPreset.NEO_LIGHT.id, neo.id)
+
+        val classicDark = resolveFloatingPlayerAppearance(
+            syncWithAppUi = true,
+            selectedPreset = FloatingUiPreset.CYBER_FROST,
+            albumArtStyle = "Classic Cover",
+            naturalTheme = AppNaturalTheme.DARK,
+            themePalette = darkPalette
+        )
+        assertEquals("classic_dark_auto", classicDark.id)
+        assertFalse(classicDark.isLightSurface)
+
+        val customPreset = resolveFloatingPlayerAppearance(
+            syncWithAppUi = false,
+            selectedPreset = FloatingUiPreset.ROYAL_GOLD,
+            albumArtStyle = "Neon Ui",
+            naturalTheme = AppNaturalTheme.WHITE,
+            themePalette = lightPalette
+        )
+        assertEquals(FloatingUiPreset.ROYAL_GOLD.id, customPreset.id)
+    }
+
+    @Test
+    fun `SettingsPreferencesManager persists floating sync toggles and presets without touching player state`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = SettingsPreferencesManager(context)
+        val player = AudioPlayerManager(context)
+
+        assertTrue(prefs.loadFloatingSyncWithAppUi())
+        assertTrue(prefs.loadFloatingSyncButtonStyle())
+
+        prefs.saveFloatingSyncWithAppUi(false)
+        prefs.saveFloatingSyncButtonStyle(true)
+        prefs.saveFloatingUiPreset(FloatingUiPreset.SUNSET_SYNTHWAVE)
+
+        assertFalse(prefs.loadFloatingSyncWithAppUi())
+        assertTrue(prefs.loadFloatingSyncButtonStyle())
+        assertEquals(FloatingUiPreset.SUNSET_SYNTHWAVE, prefs.loadFloatingUiPreset())
+        assertEquals(0, player.getPlaylist().size)
+    }
+}

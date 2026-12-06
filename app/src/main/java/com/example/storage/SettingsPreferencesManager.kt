@@ -17,6 +17,7 @@ import com.example.model.SpatialEnvironment
 import com.example.model.VolumeGaugePosition
 import com.example.model.VolumeGaugeSettings
 import com.example.model.VolumeGaugeTheme
+import com.example.ui.components.ClickAnimationStyle
 
 /**
  * Manages persistent user preferences including audio equalizer, 3D spatial settings,
@@ -37,6 +38,10 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_PROGRESS_BAR_ANIM = "key_progress_bar_anim"
         private const val KEY_STORAGE_PERMISSION = "key_storage_permission_granted"
         private const val KEY_INITIAL_PERMISSIONS_PROMPTED = "key_initial_permissions_prompted_v2"
+        private const val KEY_SMART_SHUFFLE = "key_smart_shuffle"
+        private const val KEY_SPRING_BOUNCE_ENABLED = "key_spring_bounce_enabled"
+        private const val KEY_CLICK_ANIMATION_STYLE = "key_click_animation_style"
+        private const val KEY_SONG_LANGUAGE_OVERRIDES = "key_song_language_overrides"
 
         // Edge Lighting
         private const val KEY_EDGE_ENABLED = "key_edge_enabled"
@@ -181,7 +186,32 @@ class SettingsPreferencesManager(context: Context) {
         // Floating Desktop Player Overlay
         private const val KEY_FLOATING_PLAYER_ENABLED = "key_floating_player_enabled"
         private const val KEY_FLOATING_RAINBOW_EDGE_ENABLED = "key_floating_rainbow_edge_enabled"
+        private const val KEY_FLOATING_SYNC_WITH_APP_UI = "key_floating_sync_with_app_ui"
+        private const val KEY_FLOATING_SYNC_BUTTON_STYLE = "key_floating_sync_button_style"
+        private const val KEY_FLOATING_UI_PRESET_ID = "key_floating_ui_preset_id"
         private const val KEY_APP_THEME_MODE = "key_app_theme_mode"
+
+        // Whole-App Button Style Studio
+        private const val KEY_BTN_STYLE_ENABLED = "key_btn_style_enabled"
+        private const val KEY_BTN_PRESET_ID = "key_btn_preset_id"
+        private const val KEY_BTN_SHAPE_STYLE = "key_btn_shape_style"
+        private const val KEY_BTN_SURFACE_STYLE = "key_btn_surface_style"
+        private const val KEY_BTN_USE_CUSTOM_COLOR = "key_btn_use_custom_color"
+        private const val KEY_BTN_COLOR_HEX = "key_btn_color_hex"
+        private const val KEY_BTN_SECONDARY_COLOR_HEX = "key_btn_secondary_color_hex"
+        private const val KEY_BTN_USE_CUSTOM_TEXT_COLOR = "key_btn_use_custom_text_color"
+        private const val KEY_BTN_TEXT_COLOR_HEX = "key_btn_text_color_hex"
+        private const val KEY_BTN_BORDER_WIDTH_DP = "key_btn_border_width_dp"
+        private const val KEY_BTN_USE_CUSTOM_BORDER_COLOR = "key_btn_use_custom_border_color"
+        private const val KEY_BTN_BORDER_COLOR_HEX = "key_btn_border_color_hex"
+        private const val KEY_BTN_GLOW_ENABLED = "key_btn_glow_enabled"
+        private const val KEY_BTN_GLOW_INTENSITY = "key_btn_glow_intensity"
+        private const val KEY_BTN_CORNER_OVERRIDE = "key_btn_corner_override"
+        private const val KEY_BTN_TEXT_SIZE_SCALE = "key_btn_text_size_scale"
+        private const val KEY_BTN_LETTER_SPACING = "key_btn_letter_spacing"
+        private const val KEY_BTN_BOLD_TEXT = "key_btn_bold_text"
+        private const val KEY_BTN_ALL_CAPS = "key_btn_all_caps"
+        private const val KEY_BTN_PADDING_SCALE = "key_btn_padding_scale"
     }
 
     // --- APP THEME MODE (DARK / LIGHT / SYSTEM) ---
@@ -345,8 +375,9 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun loadAlbumArtStyle(): String {
-        val saved = prefs.getString(KEY_ALBUM_ART_STYLE, "Classic Cover") ?: "Classic Cover"
-        return if (saved in listOf("Classic Cover", "Walkman", "Cassette Tape", "Neon Ui", "Green Hive")) saved else "Classic Cover"
+        val raw = prefs.getString(KEY_ALBUM_ART_STYLE, "Classic Cover") ?: "Classic Cover"
+        val saved = if (raw == "Cassette Tape") "Neo Light" else raw
+        return if (saved in listOf("Classic Cover", "Walkman", "Neo Light", "Neon Ui", "Green Hive")) saved else "Classic Cover"
     }
 
     fun saveSeekIntervalSec(seconds: Int) {
@@ -794,7 +825,8 @@ class SettingsPreferencesManager(context: Context) {
         positionMs: Long,
         isDemo: Boolean,
         shuffle: Boolean,
-        repeatModeName: String
+        repeatModeName: String,
+        commitSync: Boolean = false
     ) {
         val editor = prefs.edit()
         if (songId != null) {
@@ -806,7 +838,11 @@ class SettingsPreferencesManager(context: Context) {
             .putBoolean(KEY_LAST_SONG_IS_DEMO, isDemo)
             .putBoolean(KEY_SHUFFLE, shuffle)
             .putString(KEY_REPEAT, repeatModeName)
-            .apply()
+        if (commitSync) {
+            editor.commit()
+        } else {
+            editor.apply()
+        }
     }
 
     fun loadLastSongId(): Long? {
@@ -946,6 +982,31 @@ class SettingsPreferencesManager(context: Context) {
         return prefs.getFloat("key_floating_window_opacity", 0.95f)
     }
 
+    fun saveFloatingSyncWithAppUi(sync: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_SYNC_WITH_APP_UI, sync).apply()
+    }
+
+    fun loadFloatingSyncWithAppUi(): Boolean {
+        return prefs.getBoolean(KEY_FLOATING_SYNC_WITH_APP_UI, true)
+    }
+
+    fun saveFloatingSyncButtonStyle(sync: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_SYNC_BUTTON_STYLE, sync).apply()
+    }
+
+    fun loadFloatingSyncButtonStyle(): Boolean {
+        return prefs.getBoolean(KEY_FLOATING_SYNC_BUTTON_STYLE, true)
+    }
+
+    fun saveFloatingUiPreset(preset: com.example.model.FloatingUiPreset) {
+        prefs.edit().putString(KEY_FLOATING_UI_PRESET_ID, preset.id).apply()
+    }
+
+    fun loadFloatingUiPreset(): com.example.model.FloatingUiPreset {
+        val id = prefs.getString(KEY_FLOATING_UI_PRESET_ID, com.example.model.FloatingUiPreset.CYBER_FROST.id)
+        return com.example.model.FloatingUiPreset.fromId(id)
+    }
+
     fun saveShowTopBar(show: Boolean) {
         prefs.edit().putBoolean("key_show_top_bar", show).apply()
     }
@@ -1029,6 +1090,114 @@ class SettingsPreferencesManager(context: Context) {
             shadowOffsetXDp = prefs.getFloat(KEY_APP_TEXT_SHADOW_OFFSET_X, 2.0f).coerceIn(-8.0f, 8.0f),
             shadowOffsetYDp = prefs.getFloat(KEY_APP_TEXT_SHADOW_OFFSET_Y, 2.0f).coerceIn(-8.0f, 8.0f),
             shadowColorHex = prefs.getLong(KEY_APP_TEXT_SHADOW_COLOR, 0xCC000000L)
+        )
+    }
+
+    fun saveSmartShuffleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SMART_SHUFFLE, enabled).apply()
+    }
+
+    fun loadSmartShuffleEnabled(): Boolean {
+        return prefs.getBoolean(KEY_SMART_SHUFFLE, true)
+    }
+
+    fun saveSpringBounceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SPRING_BOUNCE_ENABLED, enabled).apply()
+    }
+
+    fun loadSpringBounceEnabled(): Boolean {
+        return prefs.getBoolean(KEY_SPRING_BOUNCE_ENABLED, true)
+    }
+
+    fun saveClickAnimationStyle(style: ClickAnimationStyle) {
+        prefs.edit().putString(KEY_CLICK_ANIMATION_STYLE, style.id).apply()
+    }
+
+    fun loadClickAnimationStyle(): ClickAnimationStyle {
+        val id = prefs.getString(KEY_CLICK_ANIMATION_STYLE, ClickAnimationStyle.SPRING_BOUNCE.id)
+        return ClickAnimationStyle.fromId(id)
+    }
+
+    fun saveSongLanguageOverrides(overrides: Map<Long, String>) {
+        val json = org.json.JSONObject()
+        overrides.forEach { (id, lang) ->
+            json.put(id.toString(), lang)
+        }
+        prefs.edit().putString(KEY_SONG_LANGUAGE_OVERRIDES, json.toString()).apply()
+    }
+
+    fun loadSongLanguageOverrides(): Map<Long, String> {
+        val raw = prefs.getString(KEY_SONG_LANGUAGE_OVERRIDES, null) ?: return emptyMap()
+        return try {
+            val json = org.json.JSONObject(raw)
+            val result = HashMap<Long, String>(json.length())
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val songId = key.toLongOrNull() ?: continue
+                val lang = json.optString(key, "")
+                if (lang.isNotBlank()) {
+                    result[songId] = lang
+                }
+            }
+            result
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    fun saveAppButtonStyleSettings(settings: com.example.model.AppButtonStyleSettings) {
+        prefs.edit()
+            .putBoolean(KEY_BTN_STYLE_ENABLED, settings.isEnabled)
+            .putString(KEY_BTN_PRESET_ID, settings.presetId)
+            .putString(KEY_BTN_SHAPE_STYLE, settings.shapeStyle.id)
+            .putString(KEY_BTN_SURFACE_STYLE, settings.surfaceStyle.id)
+            .putBoolean(KEY_BTN_USE_CUSTOM_COLOR, settings.useCustomButtonColor)
+            .putLong(KEY_BTN_COLOR_HEX, settings.buttonColorHex)
+            .putLong(KEY_BTN_SECONDARY_COLOR_HEX, settings.secondaryColorHex)
+            .putBoolean(KEY_BTN_USE_CUSTOM_TEXT_COLOR, settings.useCustomTextColor)
+            .putLong(KEY_BTN_TEXT_COLOR_HEX, settings.textColorHex)
+            .putFloat(KEY_BTN_BORDER_WIDTH_DP, settings.borderWidthDp.coerceIn(0f, 3.5f))
+            .putBoolean(KEY_BTN_USE_CUSTOM_BORDER_COLOR, settings.useCustomBorderColor)
+            .putLong(KEY_BTN_BORDER_COLOR_HEX, settings.borderColorHex)
+            .putBoolean(KEY_BTN_GLOW_ENABLED, settings.glowEnabled)
+            .putFloat(KEY_BTN_GLOW_INTENSITY, settings.glowIntensity.coerceIn(0f, 1f))
+            .putFloat(KEY_BTN_CORNER_OVERRIDE, settings.cornerRadiusOverrideDp)
+            .putFloat(KEY_BTN_TEXT_SIZE_SCALE, settings.textSizeScale.coerceIn(0.85f, 1.25f))
+            .putFloat(KEY_BTN_LETTER_SPACING, settings.letterSpacingSp.coerceIn(-0.4f, 2.5f))
+            .putBoolean(KEY_BTN_BOLD_TEXT, settings.isBoldText)
+            .putBoolean(KEY_BTN_ALL_CAPS, settings.isAllCapsText)
+            .putFloat(KEY_BTN_PADDING_SCALE, settings.paddingScale.coerceIn(0.85f, 1.25f))
+            .apply()
+    }
+
+    fun loadAppButtonStyleSettings(): com.example.model.AppButtonStyleSettings {
+        return com.example.model.AppButtonStyleSettings(
+            isEnabled = prefs.getBoolean(KEY_BTN_STYLE_ENABLED, false),
+            presetId = prefs.getString(KEY_BTN_PRESET_ID, com.example.model.ButtonStylePreset.SYSTEM_DEFAULT.id)
+                ?: com.example.model.ButtonStylePreset.SYSTEM_DEFAULT.id,
+            shapeStyle = com.example.model.ButtonShapeStyle.fromId(
+                prefs.getString(KEY_BTN_SHAPE_STYLE, com.example.model.ButtonShapeStyle.PILL.id)
+            ),
+            surfaceStyle = com.example.model.ButtonSurfaceStyle.fromId(
+                prefs.getString(KEY_BTN_SURFACE_STYLE, com.example.model.ButtonSurfaceStyle.SOLID.id)
+            ),
+            useCustomButtonColor = prefs.getBoolean(KEY_BTN_USE_CUSTOM_COLOR, false),
+            buttonColorHex = prefs.getLong(KEY_BTN_COLOR_HEX, 0xFF00E5FFL),
+            secondaryColorHex = prefs.getLong(KEY_BTN_SECONDARY_COLOR_HEX, 0xFFA855F7L),
+            useCustomTextColor = prefs.getBoolean(KEY_BTN_USE_CUSTOM_TEXT_COLOR, false),
+            textColorHex = prefs.getLong(KEY_BTN_TEXT_COLOR_HEX, 0xFFFFFFFFL),
+            borderWidthDp = prefs.getFloat(KEY_BTN_BORDER_WIDTH_DP, 1.2f).coerceIn(0f, 3.5f),
+            useCustomBorderColor = prefs.getBoolean(KEY_BTN_USE_CUSTOM_BORDER_COLOR, false),
+            borderColorHex = prefs.getLong(KEY_BTN_BORDER_COLOR_HEX, 0xFFFFFFFFL),
+            glowEnabled = prefs.getBoolean(KEY_BTN_GLOW_ENABLED, true),
+            glowIntensity = prefs.getFloat(KEY_BTN_GLOW_INTENSITY, 0.65f).coerceIn(0f, 1f),
+            cornerRadiusOverrideDp = prefs.getFloat(KEY_BTN_CORNER_OVERRIDE, -1f),
+            textSizeScale = prefs.getFloat(KEY_BTN_TEXT_SIZE_SCALE, 1.0f).coerceIn(0.85f, 1.25f),
+            letterSpacingSp = prefs.getFloat(KEY_BTN_LETTER_SPACING, 0.2f).coerceIn(-0.4f, 2.5f),
+            isBoldText = prefs.getBoolean(KEY_BTN_BOLD_TEXT, true),
+            isAllCapsText = prefs.getBoolean(KEY_BTN_ALL_CAPS, false),
+            paddingScale = prefs.getFloat(KEY_BTN_PADDING_SCALE, 1.0f).coerceIn(0.85f, 1.25f)
         )
     }
 }

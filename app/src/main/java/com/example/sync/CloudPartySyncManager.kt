@@ -367,8 +367,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
         val playerMgr = AudioPlayerManager.getInstance(context)
         val activeSong = currentSong ?: playerMgr.state.value.currentSong
         val isPlaying = playerMgr.state.value.isPlaying
-        val positionMs = playerMgr.state.value.currentPositionMs.coerceAtLeast(0L)
-        val durationMs = (activeSong?.durationMs?.takeIf { it > 0L } ?: playerMgr.state.value.durationMs).coerceAtLeast(0L)
+        val positionMs = playerMgr.currentPositionMsNow.coerceAtLeast(0L)
+        val durationMs = (activeSong?.durationMs?.takeIf { it > 0L } ?: playerMgr.currentDurationMsNow).coerceAtLeast(0L)
 
         val now = System.currentTimeMillis()
         lastHandledActionTimestamp = now
@@ -542,8 +542,8 @@ class CloudPartySyncManager private constructor(private val context: Context) {
                 val playerMgr = AudioPlayerManager.getInstance(context)
                 val pState = playerMgr.state.value
                 val playing = pState.isPlaying
-                val pos = pState.currentPositionMs
-                val dur = pState.durationMs
+                val pos = playerMgr.currentPositionMsNow
+                val dur = playerMgr.currentDurationMsNow
 
                 if (pState.currentSong != null) {
                     sendHostRoomUpdate(
@@ -1257,7 +1257,7 @@ class CloudPartySyncManager private constructor(private val context: Context) {
             } else if (isPlaying) {
                 playerMgr.adjustSyncTempo(effectivePositionMs)
             } else {
-                val curPos = playerMgr.state.value.currentPositionMs
+                val curPos = playerMgr.currentPositionMsNow
                 if (abs(curPos - effectivePositionMs) > 450L && effectivePositionMs >= 0L) {
                     playerMgr.syncSeekTo(effectivePositionMs)
                 }

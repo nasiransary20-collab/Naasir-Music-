@@ -26,30 +26,28 @@ data class Song(
     val contentUri: Uri
         get() = uri
 
-    val albumArtUri: Uri?
-        get() {
-            if (!customAlbumArtUri.isNullOrBlank()) {
-                try {
-                    return Uri.parse(customAlbumArtUri)
-                } catch (_: Throwable) {
-                }
+    val albumArtUri: Uri? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (!customAlbumArtUri.isNullOrBlank()) {
+            try {
+                return@lazy Uri.parse(customAlbumArtUri)
+            } catch (_: Throwable) {
             }
-            return if (albumId > 0) {
-                try {
-                    ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_BASE_URI, albumId)
-                } catch (t: Throwable) {
-                    null
-                }
-            } else null
         }
+        if (albumId > 0) {
+            try {
+                ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_BASE_URI, albumId)
+            } catch (_: Throwable) {
+                null
+            }
+        } else null
+    }
 
-    val formattedDuration: String
-        get() {
-            val totalSeconds = (durationMs / 1000).coerceAtLeast(0)
-            val minutes = totalSeconds / 60
-            val seconds = totalSeconds % 60
-            return if (seconds < 10) "$minutes:0$seconds" else "$minutes:$seconds"
-        }
+    val formattedDuration: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val totalSeconds = (durationMs / 1000).coerceAtLeast(0)
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        if (seconds < 10) "$minutes:0$seconds" else "$minutes:$seconds"
+    }
 }
 
 private val MEDIA_STORE_ALBUM_ART_BASE_URI: Uri = Uri.parse("content://media/external/audio/albumart")

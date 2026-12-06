@@ -6,6 +6,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -34,6 +35,7 @@ import kotlin.math.abs
 
 val LocalAppTextEditSettings = compositionLocalOf { AppTextEditSettings() }
 val LocalBypassAppTextOverride = compositionLocalOf { false }
+val LocalBypassAppTextColorOverride = compositionLocalOf { false }
 
 fun buildAppShadow(settings: AppTextEditSettings, density: Density): Shadow? {
     if (!settings.isEnabled || !settings.shadowEnabled) return null
@@ -99,17 +101,18 @@ private fun resolveEffectiveColor(
     settings: AppTextEditSettings
 ): Color {
     val contentColor = LocalContentColor.current
+    val bypassTextColor = LocalBypassAppTextColorOverride.current
     val baseColor = when {
         callerColor != Color.Unspecified -> callerColor
         styleColor != Color.Unspecified -> styleColor
         else -> contentColor
     }
     return when {
-        settings.useCustomTextColor -> {
+        settings.useCustomTextColor && !bypassTextColor -> {
             val target = Color(settings.textColorHex)
             target.copy(alpha = (target.alpha * baseColor.alpha * settings.opacity).coerceIn(0.22f, 1f))
         }
-        settings.opacity < 0.999f -> {
+        settings.opacity < 0.999f && !bypassTextColor -> {
             baseColor.copy(alpha = (baseColor.alpha * settings.opacity).coerceIn(0.22f, 1f))
         }
         else -> callerColor
@@ -138,9 +141,11 @@ fun Text(
 ) {
     val settings = LocalAppTextEditSettings.current
     val bypass = LocalBypassAppTextOverride.current
+    val buttonAllCaps = LocalButtonForceAllCaps.current
+    val resolvedInputText = if (buttonAllCaps) text.uppercase() else text
     if (!settings.isEnabled || bypass) {
         androidx.compose.material3.Text(
-            text = text,
+            text = resolvedInputText,
             modifier = modifier,
             color = color,
             fontSize = fontSize,
@@ -162,7 +167,7 @@ fun Text(
     }
 
     val density = LocalDensity.current
-    val displayText = if (settings.isAllCaps) text.uppercase() else text
+    val displayText = if (settings.isAllCaps || buttonAllCaps) text.uppercase() else text
     val selectedFont = AppTextFontStyle.fromIndex(settings.fontStyleIndex)
     val selectedWeight = AppTextWeightMode.fromIndex(settings.weightModeIndex).fontWeight
     val resolvedFontFamily = if (selectedFont.index > 0) selectedFont.fontFamily else fontFamily
@@ -187,8 +192,14 @@ fun Text(
             shadow = null,
             drawStyle = null
         )
+        val boxAlignment = when (textAlign) {
+            TextAlign.Center -> Alignment.Center
+            TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
+            else -> Alignment.CenterStart
+        }
         Box(
             modifier = modifier,
+            contentAlignment = boxAlignment,
             propagateMinConstraints = true
         ) {
             androidx.compose.material3.Text(
@@ -335,8 +346,14 @@ fun Text(
             )
         )
         val fillStyle = style.copy(shadow = null, drawStyle = null)
+        val boxAlignment = when (textAlign) {
+            TextAlign.Center -> Alignment.Center
+            TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
+            else -> Alignment.CenterStart
+        }
         Box(
             modifier = modifier,
+            contentAlignment = boxAlignment,
             propagateMinConstraints = true
         ) {
             androidx.compose.material3.Text(

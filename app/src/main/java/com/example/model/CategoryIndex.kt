@@ -18,5 +18,7 @@ data class CategoryIndex(
     val artistSongsMap: Map<String, List<Song>> = emptyMap(),
     val albumSongsMap: Map<String, List<Song>> = emptyMap(),
     val folderSongsMap: Map<String, List<Song>> = emptyMap(),
-    val genreSongsMap: Map<String, List<Song>> = emptyMap()
+    val genreSongsMap: Map<String, List<Song>> = emptyMap(),
+    val languageFoldersList: List<Pair<String, List<Song>>> = emptyList(),
+    val languageSongsMap: Map<String, List<Song>> = emptyMap()
 )

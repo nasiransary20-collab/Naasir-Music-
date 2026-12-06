@@ -366,9 +366,12 @@ object MediaNotificationManager {
                     }
                     if (isValidArtworkBitmap(raw)) {
                         val scaled = Bitmap.createScaledBitmap(raw!!, targetSize, targetSize, true)
+                        if (scaled !== raw) raw.recycle()
                         cachedArtworkKey = cacheKey
                         cachedArtworkBitmap = scaled
                         return scaled
+                    } else {
+                        raw?.recycle()
                     }
                 }
             } catch (_: Throwable) {}
@@ -401,12 +404,27 @@ object MediaNotificationManager {
                     if (hasImage) {
                         val picture = mmr.embeddedPicture
                         if (picture != null) {
-                            val raw = BitmapFactory.decodeByteArray(picture, 0, picture.size)
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(picture, 0, picture.size, bounds)
+                            var sample = 1
+                            if (bounds.outWidth > 4 && bounds.outHeight > 4) {
+                                while (bounds.outWidth / (sample * 2) >= targetSize && bounds.outHeight / (sample * 2) >= targetSize) {
+                                    sample *= 2
+                                }
+                            }
+                            val decodeOpts = BitmapFactory.Options().apply {
+                                inSampleSize = sample
+                                inPreferredConfig = Bitmap.Config.ARGB_8888
+                            }
+                            val raw = BitmapFactory.decodeByteArray(picture, 0, picture.size, decodeOpts)
                             if (isValidArtworkBitmap(raw)) {
                                 val scaled = Bitmap.createScaledBitmap(raw!!, targetSize, targetSize, true)
+                                if (scaled !== raw) raw.recycle()
                                 cachedArtworkKey = cacheKey
                                 cachedArtworkBitmap = scaled
                                 return scaled
+                            } else {
+                                raw?.recycle()
                             }
                         }
                     }
@@ -429,9 +447,12 @@ object MediaNotificationManager {
                 )
                 if (isValidArtworkBitmap(bmp)) {
                     val scaled = Bitmap.createScaledBitmap(bmp, targetSize, targetSize, true)
+                    if (scaled !== bmp) bmp.recycle()
                     cachedArtworkKey = cacheKey
                     cachedArtworkBitmap = scaled
                     return scaled
+                } else {
+                    bmp.recycle()
                 }
             } catch (_: Throwable) {}
         }

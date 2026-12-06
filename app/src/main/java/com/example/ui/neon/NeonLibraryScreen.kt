@@ -36,16 +36,16 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.example.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.components.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import com.example.ui.components.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,7 +73,10 @@ import com.example.model.Song
 import com.example.model.SongSortOption
 import com.example.ui.components.EqualizerBars
 import com.example.ui.components.ThemedMusicNoteIcon
+import com.example.ui.components.springBounce
 import com.example.util.AppImageLoader
+import com.example.util.SongLanguage
+import com.example.util.SongLanguageClassifier
 
 private enum class NeonHubSection {
     HUB,
@@ -90,6 +93,7 @@ fun NeonLibraryScreen(
     currentSong: Song?,
     isPlaying: Boolean,
     isScanning: Boolean,
+    isLoadingLibrary: Boolean = false,
     searchQuery: String,
     hasStoragePermission: Boolean,
     favoriteIds: Set<Long> = emptySet(),
@@ -98,19 +102,21 @@ fun NeonLibraryScreen(
     sortOption: SongSortOption = SongSortOption.DATE_ADDED_DESC,
     onSortOptionSelected: (SongSortOption) -> Unit = {},
     onSearchChange: (String) -> Unit,
-    onSongClick: (Song) -> Unit,
-    onShuffleAllClick: () -> Unit,
+    onSongClick: (Song, List<Song>, Boolean) -> Unit,
+    onShuffleAllClick: (List<Song>, Boolean) -> Unit,
     onRescanClick: () -> Unit,
     onRequestPermissionClick: () -> Unit,
     onToggleFavorite: (Long) -> Unit = {},
     onRenameSong: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeleteSong: (Long) -> Unit = {},
     onSetCustomAlbumArt: (Long, Uri) -> Unit = { _, _ -> },
+    onSetSongLanguage: (Long, SongLanguage?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var hubSection by remember { mutableStateOf(NeonHubSection.HUB) }
     var selectedCategory by remember { mutableStateOf(LibraryCategory.SONGS) }
     var selectedGroupFilter by remember { mutableStateOf<String?>(null) }
+    var insideLanguagesFolder by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     var songForAlbumArt by remember { mutableStateOf<Song?>(null) }
@@ -127,6 +133,7 @@ fun NeonLibraryScreen(
     var songToRename by remember { mutableStateOf<Song?>(null) }
     var renameTitleInput by remember { mutableStateOf("") }
     var renameArtistInput by remember { mutableStateOf("") }
+    var songForLanguage by remember { mutableStateOf<Song?>(null) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
 
     // Sync external drawer category selection
@@ -134,6 +141,7 @@ fun NeonLibraryScreen(
         if (categoryEventId > 0L) {
             selectedCategory = activeCategory
             selectedGroupFilter = null
+            insideLanguagesFolder = false
             hubSection = if (activeCategory == LibraryCategory.SONGS) {
                 NeonHubSection.ALL_TRACKS
             } else {
@@ -142,10 +150,11 @@ fun NeonLibraryScreen(
         }
     }
 
-    BackHandler(enabled = hubSection != NeonHubSection.HUB || selectedGroupFilter != null || searchQuery.isNotBlank()) {
+    BackHandler(enabled = hubSection != NeonHubSection.HUB || selectedGroupFilter != null || insideLanguagesFolder || searchQuery.isNotBlank()) {
         when {
             searchQuery.isNotBlank() -> onSearchChange("")
             selectedGroupFilter != null -> selectedGroupFilter = null
+            insideLanguagesFolder -> insideLanguagesFolder = false
             else -> {
                 hubSection = NeonHubSection.HUB
                 selectedCategory = LibraryCategory.SONGS
@@ -153,10 +162,12 @@ fun NeonLibraryScreen(
         }
     }
 
-    val effectiveSongs = when {
-        filteredSongs.isNotEmpty() || searchQuery.isNotBlank() -> filteredSongs
-        sortedSongs.isNotEmpty() -> sortedSongs
-        else -> songs
+    val effectiveSongs = remember(filteredSongs, sortedSongs, songs, searchQuery) {
+        when {
+            filteredSongs.isNotEmpty() || searchQuery.isNotBlank() -> filteredSongs
+            sortedSongs.isNotEmpty() -> sortedSongs
+            else -> songs
+        }
     }
 
     val artistsList = remember(categoryIndex, effectiveSongs) {
@@ -187,7 +198,12 @@ fun NeonLibraryScreen(
                 .sortedBy { it.first.lowercase() }
         }
     }
+    val languageFoldersList = remember(categoryIndex.languageFoldersList) {
+        categoryIndex.languageFoldersList
+    }
 
+    val hubListState = rememberLazyListState()
+    val groupedListState = rememberLazyListState()
     val listState = rememberLazyListState()
 
     NeonFrostedBackdrop(modifier = modifier.fillMaxSize()) {
@@ -205,7 +221,7 @@ fun NeonLibraryScreen(
             )
             Spacer(modifier = Modifier.height(14.dp))
 
-            if (!hasStoragePermission && songs.isEmpty()) {
+            if (!hasStoragePermission && songs.isEmpty() && !isLoadingLibrary && !isScanning) {
                 NeonPermissionCard(
                     onRequestPermissionClick = onRequestPermissionClick
                 )
@@ -218,11 +234,12 @@ fun NeonLibraryScreen(
                 val firstGenre = genresList.firstOrNull()?.first
 
                 LazyColumn(
+                    state = hubListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item {
+                    item(key = "neon_hub_playlists", contentType = "hub_card") {
                         NeonLibraryHubCard(
                             title = "PLAYLISTS",
                             subtitle = if (favoriteIds.isNotEmpty()) {
@@ -239,7 +256,7 @@ fun NeonLibraryScreen(
                             }
                         )
                     }
-                    item {
+                    item(key = "neon_hub_artists", contentType = "hub_card") {
                         NeonLibraryHubCard(
                             title = "ARTISTS",
                             subtitle = if (!firstArtist.isNullOrBlank()) {
@@ -256,7 +273,7 @@ fun NeonLibraryScreen(
                             }
                         )
                     }
-                    item {
+                    item(key = "neon_hub_albums", contentType = "hub_card") {
                         NeonLibraryHubCard(
                             title = "ALBUMS",
                             subtitle = "All available albums (${albumsList.size})",
@@ -269,7 +286,7 @@ fun NeonLibraryScreen(
                             }
                         )
                     }
-                    item {
+                    item(key = "neon_hub_favorites", contentType = "hub_card") {
                         NeonLibraryHubCard(
                             title = "FAVORITES",
                             subtitle = if (favoriteIds.isNotEmpty()) {
@@ -286,7 +303,7 @@ fun NeonLibraryScreen(
                             }
                         )
                     }
-                    item {
+                    item(key = "neon_hub_downloads", contentType = "hub_card") {
                         NeonLibraryHubCard(
                             title = "DOWNLOADS",
                             subtitle = "For offline listening (${songs.size} tracks)",
@@ -299,7 +316,7 @@ fun NeonLibraryScreen(
                             }
                         )
                     }
-                    item {
+                    item(key = "neon_hub_genres", contentType = "hub_card") {
                         NeonLibraryHubCard(
                             title = "GENRES",
                             subtitle = if (!firstGenre.isNullOrBlank()) {
@@ -322,9 +339,86 @@ fun NeonLibraryScreen(
                 val headerTitle = when {
                     searchQuery.isNotBlank() -> "Search Results (${effectiveSongs.size})"
                     selectedGroupFilter != null -> selectedGroupFilter!!
+                    insideLanguagesFolder -> SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME
                     hubSection == NeonHubSection.ALL_TRACKS -> "Offline Songs (${effectiveSongs.size})"
                     else -> selectedCategory.title
                 }
+
+                val showingGroupedList = searchQuery.isBlank() &&
+                    selectedGroupFilter == null &&
+                    hubSection == NeonHubSection.CATEGORY_LIST &&
+                    selectedCategory in listOf(
+                        LibraryCategory.ARTISTS,
+                        LibraryCategory.ALBUMS,
+                        LibraryCategory.GENRE,
+                        LibraryCategory.FOLDERS,
+                        LibraryCategory.ALBUM_ARTISTS,
+                        LibraryCategory.COMPILATIONS,
+                        LibraryCategory.COMPOSERS
+                    )
+                val groups: List<Pair<String, List<Song>>> = remember(
+                    selectedCategory, insideLanguagesFolder, artistsList, albumsList, genresList, foldersList, languageFoldersList, effectiveSongs
+                ) {
+                    when (selectedCategory) {
+                        LibraryCategory.ARTISTS -> artistsList
+                        LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> albumsList
+                        LibraryCategory.GENRE -> genresList
+                        LibraryCategory.FOLDERS -> if (insideLanguagesFolder) languageFoldersList else foldersList
+                        LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.groupBy {
+                            it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } }
+                        }.map { it.key to it.value }.sortedByDescending { it.second.size }
+                        LibraryCategory.COMPOSERS -> effectiveSongs.groupBy {
+                            it.composer.ifBlank { "Unknown Composer" }
+                        }.map { it.key to it.value }.sortedByDescending { it.second.size }
+                        else -> emptyList()
+                    }
+                }
+                val songsToShow = remember(
+                    searchQuery, effectiveSongs, selectedCategory, selectedGroupFilter, insideLanguagesFolder, favoriteIds, categoryIndex
+                ) {
+                    if (searchQuery.isNotBlank()) {
+                        effectiveSongs
+                    } else if (selectedGroupFilter != null) {
+                        when (selectedCategory) {
+                            LibraryCategory.ARTISTS -> effectiveSongs.filter {
+                                it.artist.ifBlank { "Unknown Artist" } == selectedGroupFilter
+                            }
+                            LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> effectiveSongs.filter {
+                                it.album.ifBlank { "Unknown Album" } == selectedGroupFilter
+                            }
+                            LibraryCategory.GENRE -> effectiveSongs.filter {
+                                it.genre.ifBlank { "General" } == selectedGroupFilter
+                            }
+                            LibraryCategory.FOLDERS -> if (insideLanguagesFolder) {
+                                categoryIndex.languageSongsMap[selectedGroupFilter].orEmpty()
+                            } else {
+                                effectiveSongs.filter {
+                                    it.folder.ifBlank { "Music" } == selectedGroupFilter
+                                }
+                            }
+                            LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.filter {
+                                it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } } == selectedGroupFilter
+                            }
+                            LibraryCategory.COMPOSERS -> effectiveSongs.filter {
+                                it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter
+                            }
+                            else -> effectiveSongs
+                        }
+                    } else {
+                        when (selectedCategory) {
+                            LibraryCategory.FAVORITES, LibraryCategory.PLAYLISTS -> effectiveSongs.filter {
+                                favoriteIds.contains(it.id)
+                            }
+                            LibraryCategory.MOST_PLAYED -> effectiveSongs.filter { it.playCount > 0 }
+                                .sortedByDescending { it.playCount }
+                            else -> effectiveSongs
+                        }
+                    }
+                }
+                val isScopedQueueContext = selectedCategory != LibraryCategory.SONGS ||
+                    selectedGroupFilter != null ||
+                    insideLanguagesFolder ||
+                    searchQuery.isNotBlank()
 
                 Row(
                     modifier = Modifier
@@ -341,6 +435,7 @@ fun NeonLibraryScreen(
                                 when {
                                     searchQuery.isNotBlank() -> onSearchChange("")
                                     selectedGroupFilter != null -> selectedGroupFilter = null
+                                    insideLanguagesFolder -> insideLanguagesFolder = false
                                     else -> {
                                         hubSection = NeonHubSection.HUB
                                         selectedCategory = LibraryCategory.SONGS
@@ -369,7 +464,14 @@ fun NeonLibraryScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = onShuffleAllClick,
+                            onClick = {
+                                val shuffleQueue = if (showingGroupedList) {
+                                    groups.flatMap { it.second }.distinctBy { it.id }.ifEmpty { effectiveSongs }
+                                } else {
+                                    songsToShow.ifEmpty { effectiveSongs }
+                                }
+                                onShuffleAllClick(shuffleQueue, isScopedQueueContext)
+                            },
                             modifier = Modifier.size(36.dp).testTag("neon_shuffle_all_button")
                         ) {
                             Icon(
@@ -420,34 +522,7 @@ fun NeonLibraryScreen(
                     }
                 }
 
-                // Decide whether to render grouped cards (Artists/Albums/Genres/Folders) or song rows
-                val showingGroupedList = searchQuery.isBlank() &&
-                        selectedGroupFilter == null &&
-                        hubSection == NeonHubSection.CATEGORY_LIST &&
-                        selectedCategory in listOf(
-                            LibraryCategory.ARTISTS,
-                            LibraryCategory.ALBUMS,
-                            LibraryCategory.GENRE,
-                            LibraryCategory.FOLDERS,
-                            LibraryCategory.ALBUM_ARTISTS,
-                            LibraryCategory.COMPILATIONS,
-                            LibraryCategory.COMPOSERS
-                        )
-
                 if (showingGroupedList) {
-                    val groups: List<Pair<String, List<Song>>> = when (selectedCategory) {
-                        LibraryCategory.ARTISTS -> artistsList
-                        LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> albumsList
-                        LibraryCategory.GENRE -> genresList
-                        LibraryCategory.FOLDERS -> foldersList
-                        LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.groupBy {
-                            it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } }
-                        }.map { it.key to it.value }.sortedByDescending { it.second.size }
-                        LibraryCategory.COMPOSERS -> effectiveSongs.groupBy {
-                            it.composer.ifBlank { "Unknown Composer" }
-                        }.map { it.key to it.value }.sortedByDescending { it.second.size }
-                        else -> emptyList()
-                    }
                     val glyph = when (selectedCategory) {
                         LibraryCategory.ARTISTS, LibraryCategory.ALBUM_ARTISTS, LibraryCategory.COMPOSERS -> NeonCategoryGlyphType.ARTISTS
                         LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> NeonCategoryGlyphType.ALBUMS
@@ -455,15 +530,38 @@ fun NeonLibraryScreen(
                         else -> NeonCategoryGlyphType.GENRES
                     }
 
-                    if (groups.isEmpty()) {
-                        NeonEmptyStateCard("No items found in ${selectedCategory.title}")
+                    val showLanguagesRootCard = selectedCategory == LibraryCategory.FOLDERS && !insideLanguagesFolder
+                    if (groups.isEmpty() && !showLanguagesRootCard) {
+                        NeonEmptyStateCard(
+                            if (isLoadingLibrary || isScanning) {
+                                "Loading your music library..."
+                            } else {
+                                "No items found in ${selectedCategory.title}"
+                            }
+                        )
                     } else {
                         LazyColumn(
+                            state = groupedListState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(groups, key = { it.first }) { (groupName, groupSongs) ->
+                            if (showLanguagesRootCard) {
+                                item(key = "neon_languages_root", contentType = "group_row") {
+                                    NeonLibraryHubCard(
+                                        title = SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME,
+                                        subtitle = "Hindi • Bhojpuri • Nepali • English (${effectiveSongs.size} tracks)",
+                                        glyph = NeonCategoryGlyphType.GENRES,
+                                        onClick = { insideLanguagesFolder = true },
+                                        testTag = "folders_item_languages"
+                                    )
+                                }
+                            }
+                            items(
+                                items = groups,
+                                key = { it.first },
+                                contentType = { "group_row" }
+                            ) { (groupName, groupSongs) ->
                                 NeonLibraryHubCard(
                                     title = groupName,
                                     subtitle = "${groupSongs.size} ${if (groupSongs.size == 1) "track" else "tracks"}",
@@ -474,51 +572,13 @@ fun NeonLibraryScreen(
                         }
                     }
                 } else {
-                    val songsToShow = remember(
-                        searchQuery, effectiveSongs, selectedCategory, selectedGroupFilter, favoriteIds
-                    ) {
-                        if (searchQuery.isNotBlank()) {
-                            effectiveSongs
-                        } else if (selectedGroupFilter != null) {
-                            when (selectedCategory) {
-                                LibraryCategory.ARTISTS -> effectiveSongs.filter {
-                                    it.artist.ifBlank { "Unknown Artist" } == selectedGroupFilter
-                                }
-                                LibraryCategory.ALBUMS, LibraryCategory.COMPILATIONS -> effectiveSongs.filter {
-                                    it.album.ifBlank { "Unknown Album" } == selectedGroupFilter
-                                }
-                                LibraryCategory.GENRE -> effectiveSongs.filter {
-                                    it.genre.ifBlank { "General" } == selectedGroupFilter
-                                }
-                                LibraryCategory.FOLDERS -> effectiveSongs.filter {
-                                    it.folder.ifBlank { "Music" } == selectedGroupFilter
-                                }
-                                LibraryCategory.ALBUM_ARTISTS -> effectiveSongs.filter {
-                                    it.albumArtist.ifBlank { it.artist.ifBlank { "Unknown Artist" } } == selectedGroupFilter
-                                }
-                                LibraryCategory.COMPOSERS -> effectiveSongs.filter {
-                                    it.composer.ifBlank { "Unknown Composer" } == selectedGroupFilter
-                                }
-                                else -> effectiveSongs
-                            }
-                        } else {
-                            when (selectedCategory) {
-                                LibraryCategory.FAVORITES, LibraryCategory.PLAYLISTS -> effectiveSongs.filter {
-                                    favoriteIds.contains(it.id)
-                                }
-                                LibraryCategory.MOST_PLAYED -> effectiveSongs.filter { it.playCount > 0 }
-                                    .sortedByDescending { it.playCount }
-                                else -> effectiveSongs
-                            }
-                        }
-                    }
-
                     if (songsToShow.isEmpty()) {
                         NeonEmptyStateCard(
-                            if (selectedCategory == LibraryCategory.FAVORITES || selectedCategory == LibraryCategory.PLAYLISTS) {
-                                "No favorite songs yet — tap the heart icon on any track."
-                            } else {
-                                "No tracks found."
+                            when {
+                                isLoadingLibrary || isScanning -> "Loading your music library..."
+                                selectedCategory == LibraryCategory.FAVORITES || selectedCategory == LibraryCategory.PLAYLISTS ->
+                                    "No favorite songs yet — tap the heart icon on any track."
+                                else -> "No tracks found."
                             }
                         )
                     } else {
@@ -528,14 +588,18 @@ fun NeonLibraryScreen(
                             contentPadding = PaddingValues(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(songsToShow, key = { it.id }) { song ->
+                            items(
+                                items = songsToShow,
+                                key = { it.id },
+                                contentType = { "song_row" }
+                            ) { song ->
                                 val isCurrent = currentSong?.id == song.id
                                 NeonSongRow(
                                     song = song,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isPlaying,
                                     isFavorite = favoriteIds.contains(song.id),
-                                    onClick = { onSongClick(song) },
+                                    onClick = { onSongClick(song, songsToShow, isScopedQueueContext) },
                                     onToggleFavorite = { onToggleFavorite(song.id) },
                                     onRenameClick = {
                                         songToRename = song
@@ -548,6 +612,7 @@ fun NeonLibraryScreen(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
+                                    onSetLanguageClick = { songForLanguage = song },
                                     onDeleteClick = { songToDelete = song }
                                 )
                             }
@@ -597,6 +662,45 @@ fun NeonLibraryScreen(
         )
     }
 
+    if (songForLanguage != null) {
+        val target = songForLanguage!!
+        AlertDialog(
+            onDismissRequest = { songForLanguage = null },
+            title = { Text("Set Song Language") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = target.title,
+                        fontSize = 12.sp,
+                        color = NeonUiColors.InkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(
+                        onClick = {
+                            onSetSongLanguage(target.id, null)
+                            songForLanguage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Auto Detect (From Title)", modifier = Modifier.fillMaxWidth()) }
+                    SongLanguage.entries.forEach { lang ->
+                        TextButton(
+                            onClick = {
+                                onSetSongLanguage(target.id, lang)
+                                songForLanguage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(lang.displayName, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { songForLanguage = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (songToDelete != null) {
         val target = songToDelete!!
         AlertDialog(
@@ -631,6 +735,14 @@ private fun NeonLibraryHubCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .springBounce(
+                shadowColor = NeonUiColors.PurpleNeon,
+                pressedScale = 0.97f,
+                restingGlowAlpha = 0.12f,
+                pressedGlowAlpha = 0.48f,
+                glowSpreadDp = 8.dp,
+                cornerRadiusDp = 22.dp
+            )
             .shadow(
                 elevation = 8.dp,
                 shape = cardShape,
@@ -692,6 +804,7 @@ private fun NeonSongRow(
     onToggleFavorite: () -> Unit,
     onRenameClick: () -> Unit,
     onChangeArtClick: () -> Unit,
+    onSetLanguageClick: () -> Unit = {},
     onDeleteClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -705,6 +818,14 @@ private fun NeonSongRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .springBounce(
+                shadowColor = if (isCurrent) NeonUiColors.CyanBright else NeonUiColors.PurpleNeon,
+                pressedScale = 0.97f,
+                restingGlowAlpha = if (isCurrent) 0.20f else 0.08f,
+                pressedGlowAlpha = 0.46f,
+                glowSpreadDp = 7.dp,
+                cornerRadiusDp = 18.dp
+            )
             .shadow(if (isCurrent) 8.dp else 4.dp, cardShape)
             .clip(cardShape)
             .background(NeonUiColors.CardGradientBrush)
@@ -743,8 +864,17 @@ private fun NeonSongRow(
                     )
                 }
                 if (artUri != null && artUri != Uri.EMPTY && !artFailed) {
+                    val thumbRequest = remember(context, song.id, artUri) {
+                        ImageRequest.Builder(context)
+                            .data(artUri)
+                            .size(128, 128)
+                            .crossfade(false)
+                            .memoryCacheKey("art_thumb_${song.id}_$artUri")
+                            .diskCacheKey("art_disk_${song.id}_$artUri")
+                            .build()
+                    }
                     AsyncImage(
-                        model = ImageRequest.Builder(context).data(artUri).crossfade(true).build(),
+                        model = thumbRequest,
                         imageLoader = imageLoader,
                         contentDescription = song.title,
                         contentScale = ContentScale.Crop,
@@ -842,6 +972,13 @@ private fun NeonSongRow(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("Set Language") },
+                        onClick = {
+                            menuExpanded = false
+                            onSetLanguageClick()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Delete Track") },
                         onClick = {
                             menuExpanded = false
@@ -858,7 +995,7 @@ private fun NeonSongRow(
 private fun NeonPermissionCard(onRequestPermissionClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFFE7ECF4),
+        color = NeonUiColors.CardTop,
         border = BorderStroke(1.dp, NeonUiColors.CardHighlightBorder),
         shadowElevation = 6.dp,
         modifier = Modifier.fillMaxWidth()
@@ -894,7 +1031,7 @@ private fun NeonPermissionCard(onRequestPermissionClick: () -> Unit) {
 private fun NeonEmptyStateCard(message: String) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xFFE5EAF2),
+        color = NeonUiColors.CardTop,
         border = BorderStroke(1.dp, NeonUiColors.CardHighlightBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
