@@ -328,10 +328,11 @@ fun SettingsScreen(
                 )
             }
             activeLookHierarchy != null -> {
+                val look = activeLookHierarchy ?: return@Box
                 val activeCat = SettingsSubCategory.LOOK_AND_FEEL
                 SubScreenContainer(
                     category = activeCat,
-                    title = when (activeLookHierarchy!!) {
+                    title = when (look) {
                         LookHierarchy.PLAYER_UI_DESIGNS -> "Player Ui Designs"
                         LookHierarchy.ALBUM_ART_STYLE -> "Album Art Style"
                         LookHierarchy.FOUR_COLOR_THEMES -> "Themes"
@@ -349,7 +350,7 @@ fun SettingsScreen(
                     onBack = { activeLookHierarchy = null },
                     onOpenEqualizer = onNavigateToEqualizer
                 ) {
-                    when (activeLookHierarchy!!) {
+                    when (look) {
                         LookHierarchy.PLAYER_UI_DESIGNS -> {
                             PlayerUiDesignsSubScreen(
                                 albumArtStyle = albumArtStyle,
@@ -513,7 +514,7 @@ fun SettingsScreen(
                 }
             }
             else -> {
-                val activeCat = selectedCategory!!
+                val activeCat = selectedCategory ?: return@Box
                 SubScreenContainer(
                     category = activeCat,
                     title = activeCat.title,

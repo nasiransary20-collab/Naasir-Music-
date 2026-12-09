@@ -336,9 +336,10 @@ fun NeonLibraryScreen(
                 }
             } else {
                 // Drill-down Header Row (Back + Title + Shuffle / Rescan / Sort)
+                val activeGroupFilter = selectedGroupFilter
                 val headerTitle = when {
                     searchQuery.isNotBlank() -> "Search Results (${effectiveSongs.size})"
-                    selectedGroupFilter != null -> selectedGroupFilter!!
+                    activeGroupFilter != null -> activeGroupFilter
                     insideLanguagesFolder -> SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME
                     hubSection == NeonHubSection.ALL_TRACKS -> "Offline Songs (${effectiveSongs.size})"
                     else -> selectedCategory.title
@@ -371,7 +372,7 @@ fun NeonLibraryScreen(
                             it.composer.ifBlank { "Unknown Composer" }
                         }.map { it.key to it.value }.sortedByDescending { it.second.size }
                         else -> emptyList()
-                    }
+                    }.distinctBy { it.first }
                 }
                 val songsToShow = remember(
                     searchQuery, effectiveSongs, selectedCategory, selectedGroupFilter, insideLanguagesFolder, favoriteIds, categoryIndex
@@ -413,7 +414,7 @@ fun NeonLibraryScreen(
                                 .sortedByDescending { it.playCount }
                             else -> effectiveSongs
                         }
-                    }
+                    }.distinctBy { it.id }
                 }
                 val isScopedQueueContext = selectedCategory != LibraryCategory.SONGS ||
                     selectedGroupFilter != null ||
@@ -623,8 +624,7 @@ fun NeonLibraryScreen(
         }
     }
 
-    if (songToRename != null) {
-        val target = songToRename!!
+    songToRename?.let { target ->
         AlertDialog(
             onDismissRequest = { songToRename = null },
             title = { Text("Rename Track") },
@@ -662,8 +662,7 @@ fun NeonLibraryScreen(
         )
     }
 
-    if (songForLanguage != null) {
-        val target = songForLanguage!!
+    songForLanguage?.let { target ->
         AlertDialog(
             onDismissRequest = { songForLanguage = null },
             title = { Text("Set Song Language") },
@@ -701,8 +700,7 @@ fun NeonLibraryScreen(
         )
     }
 
-    if (songToDelete != null) {
-        val target = songToDelete!!
+    songToDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { songToDelete = null },
             title = { Text("Delete Track") },

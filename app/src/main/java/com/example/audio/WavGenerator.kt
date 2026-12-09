@@ -91,7 +91,7 @@ object SampleAudioGenerator {
                 composer = "Naasir Audio Lab",
                 albumArtist = def.artist,
                 folder = "Samples",
-                dateAdded = System.currentTimeMillis()
+                dateAdded = 1700000000L + index
             )
         }
     }

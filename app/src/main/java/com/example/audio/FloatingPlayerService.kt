@@ -203,12 +203,15 @@ class FloatingPlayerService : Service() {
         const val EXTRA_RAINBOW_ANIM_SPEED = "extra_rainbow_anim_speed"
         const val EXTRA_FLOATING_OPACITY = "extra_floating_opacity"
 
+        @Volatile
         var isRunning: Boolean = false
             private set
 
+        @Volatile
         var isPreviewMode: Boolean = false
             private set
 
+        @Volatile
         var isAppInForeground: Boolean = false
             private set
 
@@ -447,8 +450,10 @@ class FloatingPlayerService : Service() {
                         windowOpacity = windowOpacity,
                         externalStyleTick = styleSyncTick,
                         onDismiss = {
-                            removeOverlayView()
-                            stopSelf()
+                            Handler(Looper.getMainLooper()).post {
+                                removeOverlayView()
+                                stopSelf()
+                            }
                         },
                         onOpenApp = {
                             val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
@@ -474,13 +479,20 @@ class FloatingPlayerService : Service() {
             isRunning = true
         } catch (t: Throwable) {
             Log.e(TAG, "Error attaching floating player window: ${t.message}", t)
+            composeView = null
+            lifecycleOwner?.destroy()
+            lifecycleOwner = null
+            isViewAttached = false
+            isRunning = false
             stopSelf()
         }
     }
 
     private fun handleWindowDrag(dx: Float, dy: Float) {
+        if (!isViewAttached) return
         val params = windowLayoutParams ?: return
         val view = composeView ?: return
+        if (!view.isAttachedToWindow) return
         val newX = params.x + dx.toInt()
         val newY = params.y + dy.toInt()
         val maxX = (screenWidthPx - params.width).coerceAtLeast(0)

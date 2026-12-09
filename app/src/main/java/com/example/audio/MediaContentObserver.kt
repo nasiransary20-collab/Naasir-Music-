@@ -23,8 +23,12 @@ class MediaContentObserver(
     private val onMediaChanged: suspend () -> Unit
 ) : ContentObserver(Handler(Looper.getMainLooper())) {
 
+    private val observerLock = Any()
     private var debounceJob: Job? = null
+    @Volatile
     private var isRegistered = false
+    @Volatile
+    private var isDisposed = false
 
     override fun onChange(selfChange: Boolean) {
         onChange(selfChange, null)
@@ -32,44 +36,56 @@ class MediaContentObserver(
 
     override fun onChange(selfChange: Boolean, uri: Uri?) {
         super.onChange(selfChange, uri)
+        if (isDisposed) return
         Log.d(TAG, "MediaStore audio change detected: uri=$uri, selfChange=$selfChange")
-        // Debounce ~1.5s in case multiple audio files are downloaded sequentially
-        debounceJob?.cancel()
-        debounceJob = coroutineScope.launch {
-            delay(1500)
-            try {
-                onMediaChanged()
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error in onMediaChanged: ${t.message}", t)
+        // Coalesce rapid MediaStore copy/download bursts (~1.8s) so partial file writes settle first
+        synchronized(observerLock) {
+            if (isDisposed || !isRegistered) return
+            debounceJob?.cancel()
+            debounceJob = coroutineScope.launch {
+                delay(1800L)
+                if (isDisposed || !isRegistered) return@launch
+                try {
+                    onMediaChanged()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Error in onMediaChanged: ${t.message}", t)
+                }
             }
         }
     }
 
     fun register() {
-        if (!isRegistered) {
-            try {
-                context.contentResolver.registerContentObserver(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    true,
-                    this
-                )
-                isRegistered = true
-                Log.d(TAG, "MediaContentObserver registered successfully")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to register MediaContentObserver: ${e.message}", e)
+        synchronized(observerLock) {
+            if (!isRegistered && !isDisposed) {
+                try {
+                    context.contentResolver.registerContentObserver(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        true,
+                        this
+                    )
+                    isRegistered = true
+                    Log.d(TAG, "MediaContentObserver registered successfully")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to register MediaContentObserver: ${e.message}", e)
+                }
             }
         }
     }
 
     fun unregister() {
-        if (isRegistered) {
-            try {
-                debounceJob?.cancel()
-                context.contentResolver.unregisterContentObserver(this)
-                isRegistered = false
-                Log.d(TAG, "MediaContentObserver unregistered successfully")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to unregister MediaContentObserver: ${e.message}", e)
+        synchronized(observerLock) {
+            isDisposed = true
+            debounceJob?.cancel()
+            debounceJob = null
+            if (isRegistered) {
+                try {
+                    context.contentResolver.unregisterContentObserver(this)
+                    Log.d(TAG, "MediaContentObserver unregistered successfully")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to unregister MediaContentObserver: ${e.message}", e)
+                } finally {
+                    isRegistered = false
+                }
             }
         }
     }

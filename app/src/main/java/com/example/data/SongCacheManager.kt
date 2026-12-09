@@ -23,11 +23,11 @@ class SongCacheManager(private val context: Context) {
      * Reads and parses cached songs synchronously in ~1ms without suspending.
      * Ideal for instant StateFlow initialization upon ViewModel construction.
      */
-    fun getCachedSongsSync(maxBytes: Long = Long.MAX_VALUE): List<Song>? {
+    fun getCachedSongsSync(maxBytes: Long = Long.MAX_VALUE): List<Song>? = synchronized(fileLock) {
         if (!cacheFile.exists() || cacheFile.length() == 0L || cacheFile.length() > maxBytes) {
-            return null
+            return@synchronized null
         }
-        return try {
+        return@synchronized try {
             val jsonText = cacheFile.readText(Charsets.UTF_8)
             if (jsonText.isBlank()) return null
 
@@ -108,44 +108,46 @@ class SongCacheManager(private val context: Context) {
      */
     suspend fun saveSongs(songs: List<Song>) = withContext(Dispatchers.IO) {
         if (songs.isEmpty()) return@withContext
-        try {
-            val jsonArray = JSONArray()
-            for (song in songs) {
-                val obj = JSONObject()
-                obj.put("id", song.id)
-                obj.put("title", song.title)
-                obj.put("artist", song.artist)
-                obj.put("album", song.album)
-                obj.put("durationMs", song.durationMs)
-                obj.put("uri", song.uri.toString())
-                obj.put("path", song.path)
-                obj.put("isDemoTrack", song.isDemoTrack)
-                obj.put("genre", song.genre)
-                obj.put("composer", song.composer)
-                obj.put("albumArtist", song.albumArtist)
-                obj.put("folder", song.folder)
-                obj.put("albumId", song.albumId)
-                obj.put("dateAdded", song.dateAdded)
-                if (song.customAlbumArtUri != null) {
-                    obj.put("customAlbumArtUri", song.customAlbumArtUri)
+        synchronized(fileLock) {
+            try {
+                val jsonArray = JSONArray()
+                for (song in songs) {
+                    val obj = JSONObject()
+                    obj.put("id", song.id)
+                    obj.put("title", song.title)
+                    obj.put("artist", song.artist)
+                    obj.put("album", song.album)
+                    obj.put("durationMs", song.durationMs)
+                    obj.put("uri", song.uri.toString())
+                    obj.put("path", song.path)
+                    obj.put("isDemoTrack", song.isDemoTrack)
+                    obj.put("genre", song.genre)
+                    obj.put("composer", song.composer)
+                    obj.put("albumArtist", song.albumArtist)
+                    obj.put("folder", song.folder)
+                    obj.put("albumId", song.albumId)
+                    obj.put("dateAdded", song.dateAdded)
+                    if (song.customAlbumArtUri != null) {
+                        obj.put("customAlbumArtUri", song.customAlbumArtUri)
+                    }
+                    obj.put("playCount", song.playCount)
+                    jsonArray.put(obj)
                 }
-                obj.put("playCount", song.playCount)
-                jsonArray.put(obj)
-            }
 
-            // Write atomically via temporary file
-            val tempFile = File(context.filesDir, "$CACHE_FILE_NAME.tmp")
-            tempFile.writeText(jsonArray.toString(), Charsets.UTF_8)
-            if (!tempFile.renameTo(cacheFile)) {
-                cacheFile.delete()
+                // Write atomically via temporary file under fileLock
+                val tempFile = File(context.filesDir, "$CACHE_FILE_NAME.tmp")
+                tempFile.writeText(jsonArray.toString(), Charsets.UTF_8)
                 if (!tempFile.renameTo(cacheFile)) {
-                    cacheFile.writeText(jsonArray.toString(), Charsets.UTF_8)
-                    tempFile.delete()
+                    cacheFile.delete()
+                    if (!tempFile.renameTo(cacheFile)) {
+                        cacheFile.writeText(jsonArray.toString(), Charsets.UTF_8)
+                        tempFile.delete()
+                    }
                 }
+                Log.d(TAG, "Saved ${songs.size} songs to $CACHE_FILE_NAME")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to save cached songs JSON: ${e.message}", e)
             }
-            Log.d(TAG, "Saved ${songs.size} songs to $CACHE_FILE_NAME")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to save cached songs JSON: ${e.message}", e)
         }
     }
 
@@ -153,22 +155,25 @@ class SongCacheManager(private val context: Context) {
      * Clears the JSON cache file upon manual rescan or library reset.
      */
     fun clearCache() {
-        try {
-            if (cacheFile.exists()) {
-                cacheFile.delete()
+        synchronized(fileLock) {
+            try {
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+                val tempFile = File(context.filesDir, "$CACHE_FILE_NAME.tmp")
+                if (tempFile.exists()) {
+                    tempFile.delete()
+                }
+                Log.d(TAG, "Cleared $CACHE_FILE_NAME")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to clear cache: ${e.message}", e)
             }
-            val tempFile = File(context.filesDir, "$CACHE_FILE_NAME.tmp")
-            if (tempFile.exists()) {
-                tempFile.delete()
-            }
-            Log.d(TAG, "Cleared $CACHE_FILE_NAME")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to clear cache: ${e.message}", e)
         }
     }
 
     companion object {
         private const val TAG = "SongCacheManager"
         const val CACHE_FILE_NAME = "songs_cache.json"
+        private val fileLock = Any()
     }
 }

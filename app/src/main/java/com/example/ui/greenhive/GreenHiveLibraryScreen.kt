@@ -300,7 +300,7 @@ fun GreenHiveLibraryScreen(
                         it.composer.ifBlank { "Unknown Composer" }
                     }.map { it.key to it.value }.sortedByDescending { it.second.size }
                     else -> emptyList()
-                }
+                }.distinctBy { it.first }
             }
             val songsToShow = remember(
                 searchQuery, effectiveSongs, selectedCategory, selectedGroupFilter, insideLanguagesFolder, favoriteIds, categoryIndex
@@ -342,7 +342,7 @@ fun GreenHiveLibraryScreen(
                             .sortedByDescending { it.playCount }
                         else -> effectiveSongs
                     }
-                }
+                }.distinctBy { it.id }
             }
             val isScopedQueueContext = selectedCategory != LibraryCategory.SONGS ||
                 selectedGroupFilter != null ||
@@ -384,10 +384,11 @@ fun GreenHiveLibraryScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
+                    val activeFilter = selectedGroupFilter
                     Text(
                         text = when {
                             searchQuery.isNotBlank() -> "Search (${effectiveSongs.size})"
-                            selectedGroupFilter != null -> selectedGroupFilter!!
+                            activeFilter != null -> activeFilter
                             insideLanguagesFolder -> SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME
                             selectedCategory == LibraryCategory.SONGS -> "${effectiveSongs.size} Tracks"
                             else -> selectedCategory.title
@@ -559,8 +560,7 @@ fun GreenHiveLibraryScreen(
         }
     }
 
-    if (songToRename != null) {
-        val target = songToRename!!
+    songToRename?.let { target ->
         AlertDialog(
             onDismissRequest = { songToRename = null },
             title = { Text("Rename Track") },
@@ -598,8 +598,7 @@ fun GreenHiveLibraryScreen(
         )
     }
 
-    if (songForLanguage != null) {
-        val target = songForLanguage!!
+    songForLanguage?.let { target ->
         AlertDialog(
             onDismissRequest = { songForLanguage = null },
             title = { Text("Set Song Language") },
@@ -637,8 +636,7 @@ fun GreenHiveLibraryScreen(
         )
     }
 
-    if (songToDelete != null) {
-        val target = songToDelete!!
+    songToDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { songToDelete = null },
             title = { Text("Delete Track") },

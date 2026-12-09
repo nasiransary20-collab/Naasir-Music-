@@ -143,6 +143,7 @@ class AudioPlayerManager(
     private val TAG = "AudioPlayerManager"
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
     private var virtualizer: Virtualizer? = null
     private var bassBoost: BassBoost? = null
@@ -226,9 +227,13 @@ class AudioPlayerManager(
     private var currentShufflePointer: Int = 0
     private val recentPlayedSongIds = ArrayDeque<Long>()
 
+    @Volatile
     private var isUserInitiatedPlay: Boolean = false
     @Volatile
     private var isSwitchingTrack: Boolean = false
+    @Volatile
+    private var consecutiveErrorSkipCount: Int = 0
+    private val activeMissingSongIds = HashSet<Long>()
 
     private var audioFocusRequest: AudioFocusRequest? = null
     private var pausedByAudioFocusLoss: Boolean = false
@@ -328,7 +333,7 @@ class AudioPlayerManager(
     private var allLibrarySongs: List<Song> = emptyList()
 
     fun setAllLibrarySongs(songs: List<Song>) {
-        if (songs.isNotEmpty()) {
+        synchronized(playlistLock) {
             allLibrarySongs = songs.distinctBy { it.id }
         }
     }
@@ -339,7 +344,8 @@ class AudioPlayerManager(
 
     fun findSongByTitle(title: String): Song? {
         if (title.isBlank()) return null
-        val inPlaylist = playlist.find { titlesMatch(it.title, title) }
+        val playlistSnapshot = synchronized(playlistLock) { playlist }
+        val inPlaylist = playlistSnapshot.find { titlesMatch(it.title, title) }
         if (inPlaylist != null) return inPlaylist
 
         val inLibrary = allLibrarySongs.find { titlesMatch(it.title, title) }
@@ -365,7 +371,8 @@ class AudioPlayerManager(
             return true
         }
 
-        return playlist.find(::matchesStrictly) ?: allLibrarySongs.find(::matchesStrictly)
+        val playlistSnapshot = synchronized(playlistLock) { playlist }
+        return playlistSnapshot.find(::matchesStrictly) ?: allLibrarySongs.find(::matchesStrictly)
     }
 
     private fun normalizeTitle(raw: String): String {
@@ -502,98 +509,153 @@ class AudioPlayerManager(
 
     fun setPlaylist(songs: List<Song>) {
         val dedupedSongs = songs.distinctBy { it.id }
-        val cur = _state.value.currentSong
-        val isActivelyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Throwable) { false })
-
-        val updated = cur?.let { c -> dedupedSongs.find { it.id == c.id } }
-        val isProtectedCurrentTrack = cur != null && (
-            cur.isDemoTrack || cur.id < 0L || cur.id == 999999L || cur.id == 888888L
-        )
-        val shouldPreserveCurrentInPlaylist = cur != null &&
-            updated == null &&
-            (isActivelyPlaying || isProtectedCurrentTrack || mediaPlayer != null)
-
-        val effectivePlaylist = if (shouldPreserveCurrentInPlaylist && cur != null) {
-            listOf(cur) + dedupedSongs
-        } else {
-            dedupedSongs
-        }
-
         synchronized(playlistLock) {
-            if (dedupedSongs.isNotEmpty() && (allLibrarySongs.isEmpty() || dedupedSongs.size >= allLibrarySongs.size)) {
-                allLibrarySongs = dedupedSongs
-            }
-            val idsChanged = playlist.map { it.id } != effectivePlaylist.map { it.id }
-            playlist = effectivePlaylist
-            _activePlaylistState.value = effectivePlaylist
-            if (idsChanged) {
-                updateShuffleList()
-            }
+            allLibrarySongs = dedupedSongs
+        }
+        val curSnapshot = _state.value.currentSong
+        val isProtectedSnapshot = curSnapshot != null && (
+            curSnapshot.isDemoTrack || curSnapshot.id < 0L || curSnapshot.id == 999999L || curSnapshot.id == 888888L
+        )
+        val missingCurId = if (curSnapshot != null && !isProtectedSnapshot && dedupedSongs.none { it.id == curSnapshot.id } && isTrackSourceMissing(curSnapshot)) {
+            curSnapshot.id
+        } else {
+            null
+        }
+        val firstPlayableCandidate = if (dedupedSongs.isNotEmpty()) {
+            dedupedSongs.firstOrNull { !isTrackSourceMissing(it) }
+        } else {
+            null
         }
 
-        if (cur != null) {
-            if (updated != null) {
-                val metadataChanged = updated.title != cur.title ||
-                    updated.artist != cur.artist ||
-                    updated.album != cur.album ||
-                    updated.customAlbumArtUri != cur.customAlbumArtUri ||
-                    updated.albumArtUri != cur.albumArtUri ||
-                    updated.uri != cur.uri ||
-                    updated.path != cur.path ||
-                    updated.playCount != cur.playCount
+        scope.launch(Dispatchers.Main.immediate) {
+            val cur = _state.value.currentSong
+            val activePlayer = mediaPlayer
+            val isActivelyPlaying = _state.value.isPlaying ||
+                (!isSwitchingTrack && activePlayer != null && try { activePlayer.isPlaying } catch (_: Throwable) { false })
 
-                if (metadataChanged) {
-                    _state.update { it.copy(currentSong = updated) }
-                    val displayChanged = updated.title != cur.title ||
+            val updated = cur?.let { c -> dedupedSongs.find { it.id == c.id } }
+            val isProtectedCurrentTrack = cur != null && (
+                cur.isDemoTrack || cur.id < 0L || cur.id == 999999L || cur.id == 888888L
+            )
+            val isCurrentSourceMissing = cur != null && !isProtectedCurrentTrack && updated == null && (
+                cur.id == missingCurId || isTrackSourceMissing(cur)
+            )
+            val shouldPreserveCurrentInPlaylist = cur != null &&
+                updated == null &&
+                !isCurrentSourceMissing &&
+                (isActivelyPlaying || isUserInitiatedPlay || isProtectedCurrentTrack || isPreparingAnyTrack() || isSwitchingTrack || activePlayer != null)
+
+            val effectivePlaylist = if (shouldPreserveCurrentInPlaylist && cur != null) {
+                listOf(cur) + dedupedSongs
+            } else {
+                dedupedSongs
+            }
+
+            synchronized(playlistLock) {
+                allLibrarySongs = dedupedSongs
+                val idsChanged = playlist.map { it.id } != effectivePlaylist.map { it.id }
+                playlist = effectivePlaylist
+                _activePlaylistState.value = effectivePlaylist
+                if (idsChanged) {
+                    updateShuffleList()
+                }
+            }
+
+            if (cur != null) {
+                if (updated != null) {
+                    val metadataChanged = updated.title != cur.title ||
                         updated.artist != cur.artist ||
                         updated.album != cur.album ||
                         updated.customAlbumArtUri != cur.customAlbumArtUri ||
-                        updated.albumArtUri != cur.albumArtUri
-                    if (displayChanged && MediaPlaybackService.isServiceRunning) {
-                        MediaPlaybackService.startOrUpdate(
-                            context = context,
-                            song = updated,
-                            isPlaying = _state.value.isPlaying,
-                            positionMs = _state.value.currentPositionMs,
-                            durationMs = _state.value.durationMs
-                        )
+                        updated.albumArtUri != cur.albumArtUri ||
+                        updated.uri != cur.uri ||
+                        updated.path != cur.path ||
+                        updated.playCount != cur.playCount
+
+                    if (metadataChanged) {
+                        _state.update { it.copy(currentSong = updated) }
+                        val displayChanged = updated.title != cur.title ||
+                            updated.artist != cur.artist ||
+                            updated.album != cur.album ||
+                            updated.customAlbumArtUri != cur.customAlbumArtUri ||
+                            updated.albumArtUri != cur.albumArtUri
+                        if (displayChanged && MediaPlaybackService.isServiceRunning) {
+                            notifyServiceState(
+                                song = updated,
+                                isPlaying = _state.value.isPlaying,
+                                pos = _state.value.currentPositionMs,
+                                dur = _state.value.durationMs
+                            )
+                        }
+                    }
+                } else if (!shouldPreserveCurrentInPlaylist) {
+                    if (isCurrentSourceMissing) {
+                        val activeJob = prepareJob
+                        if (preparingSongId == cur.id || activeJob != null) {
+                            try { activeJob?.cancel() } catch (_: Throwable) {}
+                            prepareJob = null
+                            preparingSongId = null
+                            preparingTrackKey = ""
+                            if (activeJob != null) {
+                                withTimeoutOrNull(800L) {
+                                    try { activeJob.join() } catch (_: Throwable) {}
+                                }
+                            }
+                        }
+                        rewindJob?.cancel()
+                        rewindJob = null
+                        releaseCurrentMediaPlayerSafe()
+                        stopProgressTracker()
+                    }
+                    if (dedupedSongs.isNotEmpty()) {
+                        if (isPartyGuest()) {
+                            Log.d(TAG, "setPlaylist: suppressed autoloading local track while connected as party guest")
+                            return@launch
+                        }
+                        val nextSong = firstPlayableCandidate?.takeIf { cand -> dedupedSongs.any { it.id == cand.id } }
+                            ?: dedupedSongs.firstOrNull { !isTrackSourceMissing(it) }
+                            ?: dedupedSongs.first()
+                        val canAutoPlayNext = isCurrentSourceMissing &&
+                            isActivelyPlaying &&
+                            isUserInitiatedPlay &&
+                            (FloatingPlayerService.isAppInForeground || MediaPlaybackService.isServiceRunning)
+                        if (canAutoPlayNext) {
+                            playSong(nextSong, autoPlay = true, resetErrorCounter = true)
+                        } else {
+                            syncProgress(0L, nextSong.durationMs)
+                            _state.update {
+                                it.copy(
+                                    currentSong = nextSong,
+                                    isPlaying = false,
+                                    isFastForwarding = false,
+                                    isRewinding = false,
+                                    durationMs = nextSong.durationMs,
+                                    currentPositionMs = 0L
+                                )
+                            }
+                            if (isCurrentSourceMissing) {
+                                VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                            }
+                            if (MediaPlaybackService.isServiceRunning) {
+                                notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
+                            }
+                        }
+                    } else {
+                        syncProgress(0L, 0L)
+                        _state.update {
+                            it.copy(
+                                currentSong = null,
+                                isPlaying = false,
+                                isFastForwarding = false,
+                                isRewinding = false,
+                                durationMs = 0L,
+                                currentPositionMs = 0L
+                            )
+                        }
+                        VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                        MediaPlaybackService.stop(context)
                     }
                 }
-            } else if (!shouldPreserveCurrentInPlaylist && dedupedSongs.isNotEmpty()) {
-                if (isPartyGuest()) {
-                    Log.d(TAG, "setPlaylist: suppressed autoloading local track while connected as party guest")
-                    return
-                }
-                val wasPlaying = _state.value.isPlaying
-                releaseCurrentMediaPlayerSafe()
-                stopProgressTracker()
-                val nextSong = dedupedSongs.first()
-                _state.update {
-                    it.copy(
-                        currentSong = nextSong,
-                        isPlaying = false,
-                        durationMs = nextSong.durationMs,
-                        currentPositionMs = 0L
-                    )
-                }
-                if (wasPlaying && isUserInitiatedPlay) {
-                    playSong(nextSong, autoPlay = true)
-                } else if (MediaPlaybackService.isServiceRunning) {
-                    notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
-                }
-            } else if (!shouldPreserveCurrentInPlaylist && dedupedSongs.isEmpty()) {
-                releaseCurrentMediaPlayerSafe()
-                stopProgressTracker()
-                _state.update {
-                    it.copy(
-                        currentSong = null,
-                        isPlaying = false,
-                        durationMs = 0L,
-                        currentPositionMs = 0L
-                    )
-                }
-                VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
-                MediaPlaybackService.stop(context)
             }
         }
     }
@@ -727,12 +789,18 @@ class AudioPlayerManager(
     }
 
     fun stopPlayback() {
-        prepareJob?.cancel()
-        prepareJob = null
-        preparingSongId = null
-        preparingTrackKey = ""
         lastSyncSpeedApplied = 1.0f
         scope.launch(Dispatchers.Main.immediate) {
+            val activeJob = prepareJob
+            try { activeJob?.cancel() } catch (_: Throwable) {}
+            prepareJob = null
+            preparingSongId = null
+            preparingTrackKey = ""
+            if (activeJob != null) {
+                withTimeoutOrNull(800L) {
+                    try { activeJob.join() } catch (_: Throwable) {}
+                }
+            }
             rewindJob?.cancel()
             rewindJob = null
             releaseCurrentMediaPlayerSafe()
@@ -776,39 +844,144 @@ class AudioPlayerManager(
 
     fun refreshActivePlaylistMetadata(latestLibrary: List<Song>) {
         val dedupedLib = latestLibrary.distinctBy { it.id }
-        if (dedupedLib.isEmpty()) return
         val libById = dedupedLib.associateBy { it.id }
-        var updatedCurrent: Song? = null
-        synchronized(playlistLock) {
+        val playlistSnapshot = synchronized(playlistLock) {
             allLibrarySongs = dedupedLib
-            if (playlist.isEmpty()) return
-            val refreshed = playlist.mapNotNull { existing ->
-                libById[existing.id]
-            }.ifEmpty { playlist }
-            val idsChanged = refreshed.map { it.id } != playlist.map { it.id }
-            playlist = refreshed
-            _activePlaylistState.value = refreshed
-            if (idsChanged) {
-                updateShuffleList()
-            }
-            val cur = _state.value.currentSong
-            if (cur != null) {
-                val match = libById[cur.id]
-                if (match != null && match != cur) {
-                    updatedCurrent = match
+            playlist
+        }
+        if (playlistSnapshot.isEmpty()) return
+
+        val missingIdsSnapshot = HashSet<Long>()
+        for (existing in playlistSnapshot) {
+            if (!libById.containsKey(existing.id)) {
+                val isProtected = existing.isDemoTrack || existing.id < 0L || existing.id == 999999L || existing.id == 888888L
+                if (!isProtected && isTrackSourceMissing(existing)) {
+                    missingIdsSnapshot.add(existing.id)
                 }
             }
         }
-        updatedCurrent?.let { updated ->
-            _state.update { it.copy(currentSong = updated) }
-            if (MediaPlaybackService.isServiceRunning) {
-                MediaPlaybackService.startOrUpdate(
-                    context = context,
-                    song = updated,
-                    isPlaying = _state.value.isPlaying,
-                    positionMs = _state.value.currentPositionMs,
-                    durationMs = _state.value.durationMs
-                )
+        val curSnapshot = _state.value.currentSong
+        if (curSnapshot != null && !libById.containsKey(curSnapshot.id)) {
+            val isProtected = curSnapshot.isDemoTrack || curSnapshot.id < 0L || curSnapshot.id == 999999L || curSnapshot.id == 888888L
+            if (!isProtected && isTrackSourceMissing(curSnapshot)) {
+                missingIdsSnapshot.add(curSnapshot.id)
+            }
+        }
+        val firstPlayableLibCandidate = dedupedLib.firstOrNull { !isTrackSourceMissing(it) }
+
+        scope.launch(Dispatchers.Main.immediate) {
+            var updatedCurrent: Song? = null
+            var missingCurrent: Song? = null
+            var nextCandidateAfterRemoval: Song? = null
+            synchronized(playlistLock) {
+                allLibrarySongs = dedupedLib
+                if (playlist.isEmpty()) return@launch
+                val refreshed = playlist.mapNotNull { existing ->
+                    val match = libById[existing.id]
+                    if (match != null) {
+                        match
+                    } else {
+                        val isProtected = existing.isDemoTrack || existing.id < 0L || existing.id == 999999L || existing.id == 888888L
+                        if (isProtected || (!missingIdsSnapshot.contains(existing.id) && !isTrackSourceMissing(existing))) {
+                            existing
+                        } else {
+                            null
+                        }
+                    }
+                }
+                val idsChanged = refreshed.map { it.id } != playlist.map { it.id }
+                playlist = refreshed
+                _activePlaylistState.value = refreshed
+                if (idsChanged) {
+                    updateShuffleList()
+                }
+                val cur = _state.value.currentSong
+                if (cur != null) {
+                    val match = libById[cur.id]
+                    if (match != null && match != cur) {
+                        updatedCurrent = match
+                    } else if (match == null &&
+                        !(cur.isDemoTrack || cur.id < 0L || cur.id == 999999L || cur.id == 888888L) &&
+                        (missingIdsSnapshot.contains(cur.id) || isTrackSourceMissing(cur))
+                    ) {
+                        missingCurrent = cur
+                        nextCandidateAfterRemoval = refreshed.firstOrNull()
+                            ?: firstPlayableLibCandidate?.takeIf { cand -> dedupedLib.any { it.id == cand.id } }
+                            ?: dedupedLib.firstOrNull { !isTrackSourceMissing(it) }
+                    }
+                }
+            }
+            val removedCur = missingCurrent
+            if (removedCur != null) {
+                val wasPlaying = _state.value.isPlaying
+                val activeJob = prepareJob
+                if (preparingSongId == removedCur.id || activeJob != null) {
+                    try { activeJob?.cancel() } catch (_: Throwable) {}
+                    prepareJob = null
+                    preparingSongId = null
+                    preparingTrackKey = ""
+                    if (activeJob != null) {
+                        withTimeoutOrNull(800L) {
+                            try { activeJob.join() } catch (_: Throwable) {}
+                        }
+                    }
+                }
+                rewindJob?.cancel()
+                rewindJob = null
+                releaseCurrentMediaPlayerSafe()
+                stopProgressTracker()
+                val nextSong = nextCandidateAfterRemoval
+                if (nextSong != null && !isPartyGuest()) {
+                    val canAutoPlayNext = wasPlaying &&
+                        isUserInitiatedPlay &&
+                        (FloatingPlayerService.isAppInForeground || MediaPlaybackService.isServiceRunning)
+                    if (canAutoPlayNext) {
+                        playSong(nextSong, autoPlay = true, resetErrorCounter = true)
+                    } else {
+                        syncProgress(0L, nextSong.durationMs)
+                        _state.update {
+                            it.copy(
+                                currentSong = nextSong,
+                                isPlaying = false,
+                                isFastForwarding = false,
+                                isRewinding = false,
+                                durationMs = nextSong.durationMs,
+                                currentPositionMs = 0L
+                            )
+                        }
+                        VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                        if (MediaPlaybackService.isServiceRunning) {
+                            notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
+                        }
+                    }
+                } else if (!isPartyGuest()) {
+                    syncProgress(0L, 0L)
+                    _state.update {
+                        it.copy(
+                            currentSong = null,
+                            isPlaying = false,
+                            isFastForwarding = false,
+                            isRewinding = false,
+                            durationMs = 0L,
+                            currentPositionMs = 0L
+                        )
+                    }
+                    VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                    MediaPlaybackService.stop(context)
+                }
+                return@launch
+            }
+            updatedCurrent?.let { updated ->
+                _state.update { it.copy(currentSong = updated) }
+                if (MediaPlaybackService.isServiceRunning) {
+                    MediaPlaybackService.startOrUpdate(
+                        context = context,
+                        song = updated,
+                        isPlaying = _state.value.isPlaying,
+                        positionMs = _state.value.currentPositionMs,
+                        durationMs = _state.value.durationMs
+                    )
+                }
             }
         }
     }
@@ -975,6 +1148,9 @@ class AudioPlayerManager(
 
     fun loadSongSilently(song: Song, initialPositionMs: Long = 0L) {
         if (isPartyGuest()) return
+        if (!song.isDemoTrack && song.id > 0L && song.id != 999999L && song.id != 888888L && isTrackSourceMissing(song)) {
+            return
+        }
         if ((_state.value.currentSong?.id == song.id && mediaPlayer != null) || preparingSongId == song.id) {
             return
         }
@@ -1010,7 +1186,13 @@ class AudioPlayerManager(
         }
     }
 
-    fun playSong(song: Song, autoPlay: Boolean = true, initialPositionMs: Long = 0L, isSyncCommand: Boolean = false) {
+    fun playSong(
+        song: Song,
+        autoPlay: Boolean = true,
+        initialPositionMs: Long = 0L,
+        isSyncCommand: Boolean = false,
+        resetErrorCounter: Boolean = true
+    ) {
         if (isPartyGuest() && !isSyncCommand) {
             val cloudTitle = try { com.example.sync.CloudPartySyncManager.getInstance(context).cloudState.value.syncedTitle } catch (_: Throwable) { "" }
             val localTitle = try { com.example.sync.ListenTogetherSyncManager.getInstance(context).sessionState.value.syncedSongTitle } catch (_: Throwable) { "" }
@@ -1021,6 +1203,9 @@ class AudioPlayerManager(
                 Log.w(TAG, "Blocked playback of local song '${song.title}' while connected as party guest!")
                 return
             }
+        }
+        if (resetErrorCounter) {
+            consecutiveErrorSkipCount = 0
         }
         val trackKey = buildTrackKey(song.title, song.uri)
         if (isSyncCommand && preparingTrackKey == trackKey && prepareJob?.isActive == true) {
@@ -1055,8 +1240,9 @@ class AudioPlayerManager(
     }
 
     private suspend fun prepareAndSetup(song: Song, autoPlay: Boolean, initialSeekPos: Long = 0L) = withContext(Dispatchers.IO) {
+        var unplayableSongFailure = false
         prepareMutex.withLock {
-            if (!coroutineContext.isActive) return@withContext
+            if (!coroutineContext.isActive) return@withLock
 
             val currentLoadedSong = _state.value.currentSong
             val activePlayer = mediaPlayer
@@ -1073,7 +1259,7 @@ class AudioPlayerManager(
                         play()
                     }
                 }
-                return@withContext
+                return@withLock
             }
 
             isSwitchingTrack = true
@@ -1104,31 +1290,38 @@ class AudioPlayerManager(
 
             if (!coroutineContext.isActive) {
                 isSwitchingTrack = false
-                return@withContext
+                return@withLock
             }
 
             // Fresh instance in clean IDLE state
             val player = MediaPlayer().apply {
                 setOnErrorListener { mp, what, extra ->
+                    if (isSwitchingTrack || mp !== mediaPlayer) {
+                        return@setOnErrorListener true
+                    }
                     Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
                     val curSong = _state.value.currentSong
-                    val fileMissing = curSong != null && curSong.path.isNotEmpty() && !java.io.File(curSong.path).exists()
+                    val fileMissing = curSong != null && isTrackSourceMissing(curSong)
                     if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED || fileMissing) {
                         scope.launch(Dispatchers.Main.immediate) {
+                            if (mp !== mediaPlayer) return@launch
                             _state.update { it.copy(isPlaying = false) }
-                            try { mp.reset() } catch (_: Throwable) {}
-                            if (fileMissing && curSong != null && !isPartyGuest()) {
-                                val remaining = removeFromPlaylistSafe(curSong.id)
-                                if (remaining.isNotEmpty() && isUserInitiatedPlay) {
-                                    playNext(forceAutoPlay = true)
-                                }
+                            if (fileMissing && curSong != null) {
+                                handleMissingOrUnplayableSong(curSong, shouldAutoAdvance = true)
+                            } else {
+                                releaseCurrentMediaPlayerSafe()
+                                stopProgressTracker()
+                                VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                                MediaPlaybackService.stop(context)
                             }
                         }
                     } else {
                         val stillAlive = try { mp.isPlaying } catch (_: Throwable) { false }
                         if (!stillAlive) {
                             scope.launch(Dispatchers.Main.immediate) {
-                                _state.update { it.copy(isPlaying = false) }
+                                if (mp === mediaPlayer) {
+                                    _state.update { it.copy(isPlaying = false) }
+                                }
                             }
                         }
                         if (isPartyGuest() && curSong != null) {
@@ -1164,80 +1357,40 @@ class AudioPlayerManager(
                 if (song.isDemoTrack && song.path.isNotEmpty() && !java.io.File(song.path).exists()) {
                     SampleAudioGenerator.ensureSampleTracksExist(context)
                 }
-                if (song.path.isNotEmpty() && !song.isDemoTrack && !java.io.File(song.path).exists()) {
-                    Log.w(TAG, "Device file does not exist: ${song.path}")
+                if (!song.isDemoTrack && song.id > 0L && song.id != 999999L && song.id != 888888L && isTrackSourceMissing(song)) {
+                    Log.w(TAG, "Device file does not exist or is trashed: ${song.path}")
                     isSwitchingTrack = false
                     try { player.release() } catch (_: Throwable) {}
-                    if (!isPartyGuest()) {
-                        val remaining = removeFromPlaylistSafe(song.id)
-                        if (remaining.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
-                            scope.launch(Dispatchers.Main.immediate) {
-                                playNext(forceAutoPlay = true)
-                            }
-                        } else {
-                            val nextSong = remaining.firstOrNull()
-                            val nextDur = nextSong?.durationMs ?: 0L
-                            syncProgress(0L, nextDur)
-                            _state.update {
-                                it.copy(
-                                    currentSong = nextSong,
-                                    isPlaying = false,
-                                    durationMs = nextDur,
-                                    currentPositionMs = 0L
-                                )
-                            }
-                        }
-                    } else {
-                        _state.update { it.copy(isPlaying = false) }
-                    }
-                    return@withContext
+                    unplayableSongFailure = true
+                    return@withLock
                 }
 
-                if (song.path.isNotEmpty() && java.io.File(song.path).exists()) {
+                val localFile = if (song.path.isNotEmpty()) java.io.File(song.path) else null
+                if (localFile != null && localFile.exists() && localFile.canRead() && localFile.length() > 0L) {
                     player.setDataSource(song.path)
                 } else if (song.uri != Uri.EMPTY) {
                     if (song.uri.scheme == "file") {
                         val filePath = song.uri.path
-                        if (filePath != null && !java.io.File(filePath).exists()) {
+                        if (filePath.isNullOrBlank() || !java.io.File(filePath).exists()) {
                             Log.w(TAG, "File does not exist: $filePath, skipping MediaPlayer data source")
                             isSwitchingTrack = false
                             try { player.release() } catch (_: Throwable) {}
-                            if (!isPartyGuest()) {
-                                val remaining = removeFromPlaylistSafe(song.id)
-                                if (remaining.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
-                                    scope.launch(Dispatchers.Main.immediate) {
-                                        playNext(forceAutoPlay = true)
-                                    }
-                                } else {
-                                    val nextSong = remaining.firstOrNull()
-                                    val nextDur = nextSong?.durationMs ?: 0L
-                                    syncProgress(0L, nextDur)
-                                    _state.update {
-                                        it.copy(
-                                            currentSong = nextSong,
-                                            isPlaying = false,
-                                            durationMs = nextDur,
-                                            currentPositionMs = 0L
-                                        )
-                                    }
-                                }
-                            } else {
-                                _state.update { it.copy(isPlaying = false) }
-                            }
-                            return@withContext
+                            unplayableSongFailure = true
+                            return@withLock
                         }
                     }
                     player.setDataSource(context, song.uri)
                 } else {
                     isSwitchingTrack = false
                     try { player.release() } catch (_: Throwable) {}
-                    return@withContext
+                    unplayableSongFailure = true
+                    return@withLock
                 }
 
                 if (!coroutineContext.isActive) {
                     isSwitchingTrack = false
                     try { player.release() } catch (_: Throwable) {}
-                    return@withContext
+                    return@withLock
                 }
 
                 player.prepare()
@@ -1245,39 +1398,17 @@ class AudioPlayerManager(
                 Log.w(TAG, "MediaPlayer setDataSource/prepare error: ${t.message}")
                 isSwitchingTrack = false
                 try { player.release() } catch (_: Throwable) {}
-                if (!isPartyGuest()) {
-                    val remaining = removeFromPlaylistSafe(song.id)
-                    if (remaining.isNotEmpty() && autoPlay && isUserInitiatedPlay) {
-                        scope.launch(Dispatchers.Main.immediate) {
-                            playNext(forceAutoPlay = true)
-                        }
-                    } else {
-                        val nextSong = remaining.firstOrNull()
-                        val nextDur = nextSong?.durationMs ?: 0L
-                        syncProgress(0L, nextDur)
-                        _state.update {
-                            it.copy(
-                                currentSong = nextSong,
-                                isPlaying = false,
-                                durationMs = nextDur,
-                                currentPositionMs = 0L
-                            )
-                        }
-                    }
-                } else {
-                    Log.w(TAG, "Party guest prepare error suppressed from falling back to local songs")
-                    _state.update { it.copy(isPlaying = false) }
-                    onPartyStreamError?.invoke(song)
-                }
-                return@withContext
+                unplayableSongFailure = true
+                return@withLock
             }
 
             if (!coroutineContext.isActive) {
                 isSwitchingTrack = false
                 try { player.release() } catch (_: Throwable) {}
-                return@withContext
+                return@withLock
             }
 
+            consecutiveErrorSkipCount = 0
             mediaPlayer = player
 
             val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
@@ -1381,6 +1512,11 @@ class AudioPlayerManager(
             }
             lastSyncSpeedApplied = 1.0f
             isSwitchingTrack = false
+        }
+        if (unplayableSongFailure && coroutineContext.isActive) {
+            withContext(Dispatchers.Main.immediate) {
+                handleMissingOrUnplayableSong(song, shouldAutoAdvance = autoPlay)
+            }
         }
     }
 
@@ -1561,7 +1697,7 @@ class AudioPlayerManager(
         }
     }
 
-    fun playNext(forceAutoPlay: Boolean? = null) {
+    fun playNext(forceAutoPlay: Boolean? = null, isErrorSkip: Boolean = false) {
         if (isPartyGuest()) {
             Log.d(TAG, "playNext suppressed on party guest: host-only control enforced")
             return
@@ -1616,7 +1752,7 @@ class AudioPlayerManager(
                 playlist.getOrElse(nextIdx) { playlist.first() }
             }
         }
-        playSong(nextSong, autoPlay = shouldAutoPlay)
+        playSong(nextSong, autoPlay = shouldAutoPlay, resetErrorCounter = !isErrorSkip)
     }
 
     fun playPrevious(forceAutoPlay: Boolean? = null) {
@@ -1767,7 +1903,12 @@ class AudioPlayerManager(
             } else {
                 null
             }
-            val current = existingCurrent ?: restoredFromPrefs ?: playlist.firstOrNull() ?: return@launch
+            val current = existingCurrent ?: restoredFromPrefs ?: synchronized(playlistLock) { playlist.firstOrNull() } ?: return@launch
+            if (!current.isDemoTrack && current.id > 0L && current.id != 999999L && current.id != 888888L && isTrackSourceMissing(current)) {
+                isUserInitiatedPlay = true
+                handleMissingOrUnplayableSong(current, shouldAutoAdvance = true)
+                return@launch
+            }
             val resumePosMs = if (existingCurrent == null && restoredFromPrefs != null) {
                 prefsManager.loadLastPositionMs()
             } else {
@@ -1850,8 +1991,18 @@ class AudioPlayerManager(
         pos: Long = currentPositionMsNow,
         dur: Long = currentDurationMsNow
     ) {
-        if (song != null) {
-            if (isPlaying || MediaPlaybackService.isServiceRunning) {
+        if (song == null) return
+        if (!isPlaying && !MediaPlaybackService.isServiceRunning) return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            MediaPlaybackService.startOrUpdate(
+                context = context,
+                song = song,
+                isPlaying = isPlaying,
+                positionMs = pos,
+                durationMs = dur
+            )
+        } else {
+            scope.launch(Dispatchers.Main.immediate) {
                 MediaPlaybackService.startOrUpdate(
                     context = context,
                     song = song,
@@ -2041,35 +2192,129 @@ class AudioPlayerManager(
         }
     }
 
-    private fun handleTrackCompletion() {
-        rewindJob?.cancel()
-        rewindJob = null
-        _state.update { it.copy(isFastForwarding = false, isRewinding = false) }
-        if (isPartyGuest()) {
-            Log.d(TAG, "Track completed on party guest - pausing and waiting for host sync")
-            _state.update { it.copy(isPlaying = false) }
+    private fun handleMissingOrUnplayableSong(failedSong: Song, shouldAutoAdvance: Boolean) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main.immediate) {
+                handleMissingOrUnplayableSong(failedSong, shouldAutoAdvance)
+            }
             return
         }
-        when (_state.value.repeatMode) {
-            RepeatMode.ONE -> {
-                seekTo(0L)
-                try {
-                    mediaPlayer?.start()
-                    _state.update { it.copy(isPlaying = true, playSessionId = it.playSessionId + 1) }
-                    notifyServiceState(isPlaying = true)
-                } catch (t: Throwable) {}
+        if (isPartyGuest()) {
+            _state.update { it.copy(isPlaying = false) }
+            onPartyStreamError?.invoke(failedSong)
+            return
+        }
+        if (!activeMissingSongIds.add(failedSong.id)) return
+        try {
+            val isStillRelevant = _state.value.currentSong?.id == failedSong.id ||
+                synchronized(playlistLock) { playlist.any { it.id == failedSong.id } }
+            if (!isStillRelevant) {
+                return
             }
-            RepeatMode.ALL -> {
-                playNext(forceAutoPlay = true)
+            if (preparingSongId == failedSong.id) {
+                try { prepareJob?.cancel() } catch (_: Throwable) {}
+                prepareJob = null
+                preparingSongId = null
+                preparingTrackKey = ""
             }
-            RepeatMode.OFF -> {
-                val current = _state.value.currentSong
-                val currentIndex = playlist.indexOfFirst { it.id == current?.id }
-                if (!_state.value.shuffleEnabled && currentIndex == playlist.size - 1) {
-                    syncProgress(0L, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
-                    _state.update { it.copy(isPlaying = false, currentPositionMs = 0L) }
-                } else {
+            val remaining = removeFromPlaylistSafe(failedSong.id)
+            synchronized(playlistLock) {
+                allLibrarySongs = allLibrarySongs.filter { it.id != failedSong.id }
+            }
+            val playableRemaining = remaining.filter {
+                it.isDemoTrack || it.id < 0L || it.id == 999999L || it.id == 888888L || !isTrackSourceMissing(it)
+            }
+            val isForegroundOrServiceActive = FloatingPlayerService.isAppInForeground || MediaPlaybackService.isServiceRunning
+            if (playableRemaining.isNotEmpty() && shouldAutoAdvance && isUserInitiatedPlay && consecutiveErrorSkipCount < 6 && isForegroundOrServiceActive) {
+                consecutiveErrorSkipCount++
+                synchronized(playlistLock) {
+                    playlist = playableRemaining
+                    _activePlaylistState.value = playableRemaining
+                    updateShuffleList()
+                }
+                playNext(forceAutoPlay = true, isErrorSkip = true)
+            } else {
+                consecutiveErrorSkipCount = 0
+                releaseCurrentMediaPlayerSafe()
+                stopProgressTracker()
+                val fallbackSong = playableRemaining.firstOrNull()
+                val fallbackDur = fallbackSong?.durationMs ?: 0L
+                syncProgress(0L, fallbackDur)
+                _state.update {
+                    it.copy(
+                        currentSong = fallbackSong,
+                        isPlaying = false,
+                        isFastForwarding = false,
+                        isRewinding = false,
+                        durationMs = fallbackDur,
+                        currentPositionMs = 0L
+                    )
+                }
+                VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
+                if (fallbackSong == null) {
+                    MediaPlaybackService.stop(context)
+                } else if (MediaPlaybackService.isServiceRunning) {
+                    notifyServiceState(song = fallbackSong, isPlaying = false, pos = 0L, dur = fallbackDur)
+                }
+            }
+        } finally {
+            activeMissingSongIds.remove(failedSong.id)
+        }
+    }
+
+    private fun isTrackSourceMissing(song: Song): Boolean {
+        if (song.isDemoTrack) {
+            return song.path.isNotEmpty() && !java.io.File(song.path).exists()
+        }
+        val uri = song.uri
+        if (uri != Uri.EMPTY && uri.scheme == "content") {
+            return !AudioScanner.isContentUriAccessible(context, uri)
+        }
+        if (uri != Uri.EMPTY && uri.scheme == "file") {
+            val filePath = uri.path
+            return filePath.isNullOrBlank() || !java.io.File(filePath).exists()
+        }
+        if (song.path.isNotEmpty()) {
+            return !AudioScanner.isMediaFileAccessibleOrUnknown(song.path)
+        }
+        return uri == Uri.EMPTY
+    }
+
+    private fun handleTrackCompletion() {
+        scope.launch(Dispatchers.Main.immediate) {
+            if (isSwitchingTrack) return@launch
+            rewindJob?.cancel()
+            rewindJob = null
+            _state.update { it.copy(isFastForwarding = false, isRewinding = false) }
+            if (isPartyGuest()) {
+                Log.d(TAG, "Track completed on party guest - pausing and waiting for host sync")
+                _state.update { it.copy(isPlaying = false) }
+                return@launch
+            }
+            when (_state.value.repeatMode) {
+                RepeatMode.ONE -> {
+                    seekTo(0L)
+                    try {
+                        mediaPlayer?.start()
+                        _state.update { it.copy(isPlaying = true, playSessionId = it.playSessionId + 1) }
+                        notifyServiceState(isPlaying = true)
+                    } catch (_: Throwable) {}
+                }
+                RepeatMode.ALL -> {
                     playNext(forceAutoPlay = true)
+                }
+                RepeatMode.OFF -> {
+                    val current = _state.value.currentSong
+                    val isAtEnd = synchronized(playlistLock) {
+                        val currentIndex = playlist.indexOfFirst { it.id == current?.id }
+                        !_state.value.shuffleEnabled && currentIndex == playlist.size - 1
+                    }
+                    if (isAtEnd) {
+                        syncProgress(0L, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
+                        _state.update { it.copy(isPlaying = false, currentPositionMs = 0L) }
+                    } else {
+                        playNext(forceAutoPlay = true)
+                    }
                 }
             }
         }
@@ -3748,6 +3993,10 @@ class AudioPlayerManager(
         if (progressJob?.isActive == true) return
         progressJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive) {
+                if (isSwitchingTrack) {
+                    delay(120L)
+                    continue
+                }
                 try {
                     val player = mediaPlayer
                     val realIsPlaying = try { player?.isPlaying == true } catch (_: Exception) { false }

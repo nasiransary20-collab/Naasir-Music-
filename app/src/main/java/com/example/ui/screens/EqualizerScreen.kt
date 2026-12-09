@@ -689,12 +689,13 @@ private fun FrequencyResponseCurve(
         val points = mutableListOf<Offset>()
         points.add(Offset(0f, midY)) // start at edge 0dB
 
+        val safePad = 8f.coerceAtMost(h * 0.45f)
         for (i in 0 until nBands) {
             val gain = if (isEnabled) bandGains[i] else 0f
             // gain is -12 to +12. Map to midY - (gain / 12) * (h * 0.42f)
             val normalizedY = midY - (gain / 12f) * (h * 0.42f)
             val x = stepX * (i + 1)
-            points.add(Offset(x, normalizedY.coerceIn(8f, h - 8f)))
+            points.add(Offset(x, normalizedY.coerceIn(safePad, (h - safePad).coerceAtLeast(safePad))))
         }
         points.add(Offset(w, midY)) // end at edge 0dB
 

@@ -589,7 +589,7 @@ fun NeonNowPlayingScreen(
                         LazyColumn(
                             modifier = Modifier.height((searchMatches.size.coerceAtMost(5) * 56).dp)
                         ) {
-                            items(searchMatches, key = { it.id }) { song ->
+                            items(searchMatches.distinctBy { it.id }, key = { it.id }) { song ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

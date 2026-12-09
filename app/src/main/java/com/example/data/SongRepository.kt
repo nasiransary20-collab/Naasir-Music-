@@ -168,7 +168,9 @@ class SongRepository(
             }
 
             val latestDateAdded = songDao.getLatestDateAdded() ?: 0L
+            val existingIdSet = existingSongs.map { it.id }.toHashSet()
             val newlyAdded = AudioScanner.scanDeviceAudioAfter(appContext, latestDateAdded)
+                .filter { !existingIdSet.contains(it.id) }
             val validIds = AudioScanner.queryValidMediaStoreAudioIds(appContext)
             if (validIds == null) {
                 // MediaStore query failed or was denied transiently — never delete cached/DB songs!
@@ -184,6 +186,7 @@ class SongRepository(
             }
 
             if (removedIds.isNotEmpty()) {
+                removedIds.forEach { AudioScanner.removeSongFromCache(it) }
                 removedIds.chunked(500).forEach { batch ->
                     songDao.deleteSongsByIds(batch)
                 }
@@ -191,21 +194,25 @@ class SongRepository(
 
             if (newlyAdded.isNotEmpty()) {
                 val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
-                val merged = (newlyAdded + existingSongs.filter { !removedIds.contains(it.id) })
-                    .distinctBy { it.id }
-                val newEntities = newlyAdded.map { s ->
-                    SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
+                val remainingExisting = existingSongs.filter { !removedIds.contains(it.id) }
+                val merged = AudioScanner.deduplicateSongs(newlyAdded + remainingExisting)
+                val mergedIdSet = merged.map { it.id }.toHashSet()
+                val insertedSongs = newlyAdded.filter { mergedIdSet.contains(it.id) }
+                if (insertedSongs.isNotEmpty()) {
+                    val newEntities = insertedSongs.map { s ->
+                        SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
+                    }
+                    songDao.insertSongsChunked(newEntities)
+                    songCacheManager?.saveSongs(merged)
+                    return@withContext merged
                 }
-                songDao.insertSongsChunked(newEntities)
-                songCacheManager?.saveSongs(merged)
-                return@withContext merged
             }
 
             val finalSongs = existingSongs.filter { !removedIds.contains(it.id) }
             if (removedIds.isNotEmpty()) {
-                if (finalSongs.isEmpty() && AudioScanner.confirmMediaStoreTrulyEmpty(appContext)) {
+                if (finalSongs.isEmpty()) {
                     songCacheManager?.clearCache()
-                } else if (finalSongs.isNotEmpty()) {
+                } else {
                     songCacheManager?.saveSongs(finalSongs)
                 }
             }
@@ -269,7 +276,7 @@ class SongRepository(
         if (entities.isNotEmpty()) {
             songDao.insertSongsChunked(entities)
             songCacheManager?.saveSongs(merged)
-        } else if (AudioScanner.confirmMediaStoreTrulyEmpty(appContext)) {
+        } else if (canPruneStale) {
             songCacheManager?.clearCache()
         }
         return merged

@@ -480,9 +480,10 @@ fun LibraryScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Column {
+                        val activeFilter = selectedGroupFilter
                         Text(
                             text = when {
-                                selectedGroupFilter != null -> selectedGroupFilter!!
+                                activeFilter != null -> activeFilter
                                 insideLanguagesFolder -> SongLanguageClassifier.LANGUAGES_ROOT_FOLDER_NAME
                                 searchQuery.isNotEmpty() -> "Search Results"
                                 else -> selectedCategory.title
@@ -1258,8 +1259,7 @@ fun LibraryScreen(
     }
 
     // Set Song Language Dialog
-    if (songForLanguage != null) {
-        val target = songForLanguage!!
+    songForLanguage?.let { target ->
         AlertDialog(
             onDismissRequest = { songForLanguage = null },
             title = {
@@ -1951,8 +1951,10 @@ private fun SpeedScrollHandle(
                 trackHeightPx = coordinates.size.height.toFloat().coerceAtLeast(1f)
             }
             .pointerInput(totalItems) {
+                if (totalItems <= 1) return@pointerInput
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
+                        if (totalItems <= 1) return@detectVerticalDragGestures
                         isDragging = true
                         val fraction = (offset.y / trackHeightPx).coerceIn(0f, 1f)
                         val target = (fraction * (totalItems - 1)).toInt().coerceIn(0, totalItems - 1)
@@ -1964,6 +1966,7 @@ private fun SpeedScrollHandle(
                     onDragEnd = { isDragging = false },
                     onDragCancel = { isDragging = false },
                     onVerticalDrag = { change, _ ->
+                        if (totalItems <= 1) return@detectVerticalDragGestures
                         change.consume()
                         val fraction = (change.position.y / trackHeightPx).coerceIn(0f, 1f)
                         val target = (fraction * (totalItems - 1)).toInt().coerceIn(0, totalItems - 1)

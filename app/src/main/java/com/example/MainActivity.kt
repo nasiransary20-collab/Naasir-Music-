@@ -27,25 +27,30 @@ import com.example.viewmodel.MusicViewModel
 
 class MainActivity : ComponentActivity() {
   private val musicViewModel: MusicViewModel by viewModels()
+  @Volatile
   private var mediaContentObserver: MediaContentObserver? = null
+  private val observerLock = Any()
   private var isInitialResume: Boolean = true
 
   override fun onStart() {
     super.onStart()
     com.example.audio.FloatingPlayerService.setAppInForeground(true, this)
-    lifecycleScope.launch(Dispatchers.IO) {
-      try {
-        if (mediaContentObserver == null) {
-          mediaContentObserver = MediaContentObserver(
-            context = applicationContext,
-            coroutineScope = lifecycleScope
-          ) {
-            musicViewModel.syncNewSongsSilently()
-          }
-          mediaContentObserver?.register()
+    synchronized(observerLock) {
+      if (mediaContentObserver == null) {
+        val observer = MediaContentObserver(
+          context = applicationContext,
+          coroutineScope = lifecycleScope
+        ) {
+          musicViewModel.syncNewSongsSilently()
         }
-      } catch (e: Exception) {
-        android.util.Log.e("MainActivity", "Error registering MediaContentObserver: ${e.message}", e)
+        mediaContentObserver = observer
+        lifecycleScope.launch(Dispatchers.IO) {
+          try {
+            observer.register()
+          } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Error registering MediaContentObserver: ${e.message}", e)
+          }
+        }
       }
     }
   }
@@ -55,10 +60,12 @@ class MainActivity : ComponentActivity() {
       musicViewModel.savePlaybackState(syncCommit = true)
     }
     super.onDestroy()
-    try {
-      mediaContentObserver?.unregister()
-    } catch (_: Exception) {}
-    mediaContentObserver = null
+    synchronized(observerLock) {
+      try {
+        mediaContentObserver?.unregister()
+      } catch (_: Exception) {}
+      mediaContentObserver = null
+    }
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

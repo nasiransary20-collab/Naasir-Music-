@@ -810,9 +810,10 @@ fun MainScreen(
                                 isLocalGuest && syncSessionState.syncedDurationMs > 0L -> syncSessionState.syncedDurationMs
                                 else -> uiState.playerState.durationMs.takeIf { it > 0L } ?: 180000L
                             }
+                            val curGuestSong = uiState.playerState.currentSong
                             val hasRealLoadedGuestPlayer = isPartyGuest &&
-                                    uiState.playerState.currentSong != null &&
-                                    uiState.playerState.currentSong!!.id != -999L
+                                    curGuestSong != null &&
+                                    curGuestSong.id != -999L
 
                             val partySong = if (isPartyGuest && syncedTitle.isNotEmpty()) {
                                 com.example.model.Song(
@@ -1274,9 +1275,10 @@ fun MainScreen(
                                     isLocalGuestNP && syncSessionState.syncedDurationMs > 0L -> syncSessionState.syncedDurationMs
                                     else -> uiState.playerState.durationMs.takeIf { it > 0L } ?: 180000L
                                 }
+                                val curGuestSongNP = uiState.playerState.currentSong
                                 val hasRealLoadedPlayerNP = isPartyGuestNowPlaying &&
-                                        uiState.playerState.currentSong != null &&
-                                        uiState.playerState.currentSong!!.id != -999L
+                                        curGuestSongNP != null &&
+                                        curGuestSongNP.id != -999L
 
                                 val effectiveSong = if (isPartyGuestNowPlaying && syncedTitleNP.isNotEmpty()) {
                                     com.example.model.Song(

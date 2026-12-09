@@ -33,7 +33,10 @@ import java.io.File
  */
 object MediaNotificationManager {
 
+    private val artworkCacheLock = Any()
+    @Volatile
     private var cachedArtworkKey: String? = null
+    @Volatile
     private var cachedArtworkBitmap: Bitmap? = null
 
     const val NOTIFICATION_ID = 9101
@@ -136,12 +139,13 @@ object MediaNotificationManager {
                 audioUriString = uriString,
                 filePath = songPath
             )
-        } else if (cachedArtworkKey == cacheKey) {
-            cachedArtworkBitmap
         } else {
-            null
+            synchronized(artworkCacheLock) {
+                cachedArtworkBitmap?.takeIf { cachedArtworkKey == cacheKey && !it.isRecycled }
+            }
         }
-        val artworkBitmap = realArtworkBitmap ?: createThemedFallbackArtworkBitmap(context, themeAccentColor)
+        val artworkBitmap = realArtworkBitmap?.takeIf { !it.isRecycled }
+            ?: createThemedFallbackArtworkBitmap(context, themeAccentColor)
 
         // 3. Shuffle & Repeat vector drawables for clear on/off visual state
         val shuffleDrawableRes = if (shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle_off
@@ -149,65 +153,67 @@ object MediaNotificationManager {
 
         // 4. Update MediaSessionCompat state & metadata for system-wide lockscreen/status-bar integration
         if (mediaSession != null) {
-            val stateActions = PlaybackStateCompat.ACTION_PLAY or
-                    PlaybackStateCompat.ACTION_PAUSE or
-                    PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                    PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                    PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                    PlaybackStateCompat.ACTION_SEEK_TO or
-                    PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
-                    PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
-                    PlaybackStateCompat.ACTION_STOP
+            try {
+                val stateActions = PlaybackStateCompat.ACTION_PLAY or
+                        PlaybackStateCompat.ACTION_PAUSE or
+                        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackStateCompat.ACTION_SEEK_TO or
+                        PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
+                        PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
+                        PlaybackStateCompat.ACTION_STOP
 
-            val customShuffle = PlaybackStateCompat.CustomAction.Builder(
-                ACTION_TOGGLE_SHUFFLE,
-                if (shuffleEnabled) "Shuffle On" else "Shuffle Off",
-                shuffleDrawableRes
-            ).build()
-            val customRepeat = PlaybackStateCompat.CustomAction.Builder(
-                ACTION_TOGGLE_REPEAT,
-                when (repeatMode) {
-                    RepeatMode.ONE -> "Repeat One"
-                    RepeatMode.ALL -> "Repeat All"
-                    RepeatMode.OFF -> "Repeat Off"
-                },
-                repeatDrawableRes
-            ).build()
+                val customShuffle = PlaybackStateCompat.CustomAction.Builder(
+                    ACTION_TOGGLE_SHUFFLE,
+                    if (shuffleEnabled) "Shuffle On" else "Shuffle Off",
+                    shuffleDrawableRes
+                ).build()
+                val customRepeat = PlaybackStateCompat.CustomAction.Builder(
+                    ACTION_TOGGLE_REPEAT,
+                    when (repeatMode) {
+                        RepeatMode.ONE -> "Repeat One"
+                        RepeatMode.ALL -> "Repeat All"
+                        RepeatMode.OFF -> "Repeat Off"
+                    },
+                    repeatDrawableRes
+                ).build()
 
-            val playbackState = PlaybackStateCompat.Builder()
-                .setActions(stateActions)
-                .addCustomAction(customShuffle)
-                .addCustomAction(customRepeat)
-                .setState(
-                    if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                    positionMs,
-                    if (isPlaying) 1.0f else 0.0f
+                val playbackState = PlaybackStateCompat.Builder()
+                    .setActions(stateActions)
+                    .addCustomAction(customShuffle)
+                    .addCustomAction(customRepeat)
+                    .setState(
+                        if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                        positionMs,
+                        if (isPlaying) 1.0f else 0.0f
+                    )
+                    .build()
+                mediaSession.setPlaybackState(playbackState)
+
+                mediaSession.setShuffleMode(
+                    if (shuffleEnabled) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE
                 )
-                .build()
-            mediaSession.setPlaybackState(playbackState)
+                mediaSession.setRepeatMode(
+                    when (repeatMode) {
+                        RepeatMode.ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
+                        RepeatMode.ALL -> PlaybackStateCompat.REPEAT_MODE_ALL
+                        RepeatMode.OFF -> PlaybackStateCompat.REPEAT_MODE_NONE
+                    }
+                )
 
-            mediaSession.setShuffleMode(
-                if (shuffleEnabled) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE
-            )
-            mediaSession.setRepeatMode(
-                when (repeatMode) {
-                    RepeatMode.ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
-                    RepeatMode.ALL -> PlaybackStateCompat.REPEAT_MODE_ALL
-                    RepeatMode.OFF -> PlaybackStateCompat.REPEAT_MODE_NONE
+                val metadataBuilder = MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
+
+                if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+                    metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artworkBitmap)
+                    metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artworkBitmap)
                 }
-            )
-
-            val metadataBuilder = MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
-
-            if (artworkBitmap != null) {
-                metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artworkBitmap)
-                metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artworkBitmap)
-            }
-            mediaSession.setMetadata(metadataBuilder.build())
+                mediaSession.setMetadata(metadataBuilder.build())
+            } catch (_: Throwable) {}
         }
 
         // 5. Standard Media Notification Actions
@@ -327,6 +333,13 @@ object MediaNotificationManager {
         }
     }
 
+    private fun cacheLoadedArtwork(cacheKey: String, bitmap: Bitmap) {
+        synchronized(artworkCacheLock) {
+            cachedArtworkKey = cacheKey
+            cachedArtworkBitmap = bitmap
+        }
+    }
+
     /**
      * Loads real embedded/MediaStore album artwork, or returns null when the track has no artwork
      * so callers can render the active theme-colored eighth-note fallback cleanly.
@@ -338,8 +351,11 @@ object MediaNotificationManager {
         filePath: String?
     ): Bitmap? {
         val cacheKey = "${albumArtUriString ?: ""}|${filePath ?: ""}|${audioUriString ?: ""}"
-        if (cachedArtworkKey == cacheKey && cachedArtworkBitmap != null) {
-            return cachedArtworkBitmap
+        synchronized(artworkCacheLock) {
+            val cached = cachedArtworkBitmap
+            if (cachedArtworkKey == cacheKey && cached != null && !cached.isRecycled) {
+                return cached
+            }
         }
 
         val targetSize = 256
@@ -364,11 +380,10 @@ object MediaNotificationManager {
                     val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
                         BitmapFactory.decodeStream(stream, null, decodeOpts)
                     }
-                    if (isValidArtworkBitmap(raw)) {
-                        val scaled = Bitmap.createScaledBitmap(raw!!, targetSize, targetSize, true)
+                    if (raw != null && isValidArtworkBitmap(raw)) {
+                        val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
                         if (scaled !== raw) raw.recycle()
-                        cachedArtworkKey = cacheKey
-                        cachedArtworkBitmap = scaled
+                        cacheLoadedArtwork(cacheKey, scaled)
                         return scaled
                     } else {
                         raw?.recycle()
@@ -417,11 +432,10 @@ object MediaNotificationManager {
                                 inPreferredConfig = Bitmap.Config.ARGB_8888
                             }
                             val raw = BitmapFactory.decodeByteArray(picture, 0, picture.size, decodeOpts)
-                            if (isValidArtworkBitmap(raw)) {
-                                val scaled = Bitmap.createScaledBitmap(raw!!, targetSize, targetSize, true)
+                            if (raw != null && isValidArtworkBitmap(raw)) {
+                                val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
                                 if (scaled !== raw) raw.recycle()
-                                cachedArtworkKey = cacheKey
-                                cachedArtworkBitmap = scaled
+                                cacheLoadedArtwork(cacheKey, scaled)
                                 return scaled
                             } else {
                                 raw?.recycle()
@@ -448,8 +462,7 @@ object MediaNotificationManager {
                 if (isValidArtworkBitmap(bmp)) {
                     val scaled = Bitmap.createScaledBitmap(bmp, targetSize, targetSize, true)
                     if (scaled !== bmp) bmp.recycle()
-                    cachedArtworkKey = cacheKey
-                    cachedArtworkBitmap = scaled
+                    cacheLoadedArtwork(cacheKey, scaled)
                     return scaled
                 } else {
                     bmp.recycle()

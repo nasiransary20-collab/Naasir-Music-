@@ -475,8 +475,9 @@ fun GreenHiveVisualizerHero(
             if (w <= 0f || h <= 0f) return@Canvas
 
             val clearTop = 4.dp.toPx()
-            val domeApexY = h * domeApexFractionInHero.coerceIn(0.45f, 0.92f)
-            val domeEdgeY = h * domeEdgeFractionInHero.coerceIn(domeApexFractionInHero, 0.98f)
+            val safeApexFraction = domeApexFractionInHero.coerceIn(0.45f, 0.92f)
+            val domeApexY = h * safeApexFraction
+            val domeEdgeY = h * domeEdgeFractionInHero.coerceIn(safeApexFraction, 0.98f)
             val arcBaseBottom = (domeEdgeY + 6.dp.toPx()).coerceAtMost(h)
             val centerX = w * 0.5f
 

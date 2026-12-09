@@ -238,6 +238,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var speedometerHideJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var silentSyncJob: Job? = null
 
     private data class SongsAndFilter(
         val songs: List<Song>,
@@ -297,10 +298,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _songs,
         songRepository.allMetadata.onStart { emit(emptyList()) }
     ) { rawSongs, metaList ->
-        if (metaList.isEmpty()) return@combine rawSongs
+        val distinctRaw = rawSongs.distinctBy { it.id }
+        if (metaList.isEmpty()) return@combine distinctRaw
         val metaMap = metaList.associateBy { it.songId }
-        val patched = ArrayList<Song>(rawSongs.size)
-        for (song in rawSongs) {
+        val patched = ArrayList<Song>(distinctRaw.size)
+        for (song in distinctRaw) {
             val meta = metaMap[song.id]
             if (meta?.isDeleted == true) continue
             if (meta != null) {
@@ -693,8 +695,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         try {
                             val updated = songRepository.syncNewSongs()
                             if (updated.isNotEmpty()) {
-                                _songs.value = updated
-                                syncLibrarySongsWithPlayer(updated, isPartialCache = false)
+                                if (updated != _songs.value) {
+                                    _songs.value = updated
+                                    syncLibrarySongsWithPlayer(updated, isPartialCache = false)
+                                }
+                            } else if (_songs.value.any { !it.isDemoTrack } || _songs.value.isEmpty()) {
+                                val fallback = SampleAudioGenerator.getDemoSongs(getApplication())
+                                _songs.value = fallback
+                                syncLibrarySongsWithPlayer(fallback, isPartialCache = false)
                             }
                         } catch (_: Throwable) {}
                     }
@@ -840,15 +848,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             scanDeviceAudio(forceRescan = true)
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        silentSyncJob?.cancel()
+        silentSyncJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val updated = songRepository.syncNewSongs()
+                if (!isActive) return@launch
                 if (updated.isNotEmpty()) {
-                    _songs.value = updated
-                    syncLibrarySongsWithPlayer(updated)
-                } else if (_songs.value.isEmpty()) {
+                    if (updated != _songs.value) {
+                        _songs.value = updated
+                        syncLibrarySongsWithPlayer(updated)
+                    }
+                } else {
                     val fallback = SampleAudioGenerator.getDemoSongs(app)
-                    if (fallback.isNotEmpty()) {
+                    if (_songs.value != fallback) {
                         _songs.value = fallback
                         syncLibrarySongsWithPlayer(fallback)
                     }
@@ -1559,5 +1571,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         speedometerHideJob?.cancel()
         sleepTimerJob?.cancel()
+        silentSyncJob?.cancel()
     }
 }
