@@ -352,6 +352,7 @@ class SongRepository(
         try {
             songDao.deleteSongPermanently(songId)
             favoriteDao.removeFavorite(songId)
+            playlistDao.removeSongFromAllPlaylists(songId)
         } catch (t: Throwable) {
             Log.w(TAG, "songDao delete warning: ${t.message}")
         }
@@ -405,14 +406,23 @@ class SongRepository(
         }
 
         val resolvedUri = resolveExistingMediaStoreUri(resolver, song)
-        val fileExistsOnDisk = song.path.isNotBlank() && File(song.path).exists()
+        val fileExistsOnDisk = try {
+            song.path.isNotBlank() && File(song.path).exists()
+        } catch (_: Throwable) {
+            false
+        }
 
         if (resolvedUri == null) {
             if (!fileExistsOnDisk) {
                 return@withContext DeviceDeleteResult.Deleted
             }
             val directDeleted = deleteLocalFileIfPresent(song.path)
-            return@withContext if (directDeleted || !File(song.path).exists()) {
+            val stillExists = try {
+                File(song.path).exists()
+            } catch (_: Throwable) {
+                false
+            }
+            return@withContext if (directDeleted || !stillExists) {
                 DeviceDeleteResult.Deleted
             } else {
                 DeviceDeleteResult.Failed("Storage write permission required to delete from device")
@@ -460,20 +470,30 @@ class SongRepository(
             } catch (rse: RecoverableSecurityException) {
                 Log.d(TAG, "API 30+ RecoverableSecurityException -> createDeleteRequest(...)")
                 buildApi30DeleteRequest(resolver, resolvedUri, song)
-                    ?: DeviceDeleteResult.RequiresUserConsent(
-                        intentSender = rse.userAction.actionIntent.intentSender,
-                        songId = song.id,
-                        songTitle = song.title,
-                        resolvedUri = resolvedUri,
-                        requiresRetryDelete = true
-                    )
+                    ?: try {
+                        val sender = rse.userAction.actionIntent.intentSender
+                        DeviceDeleteResult.RequiresUserConsent(
+                            intentSender = sender,
+                            songId = song.id,
+                            songTitle = song.title,
+                            resolvedUri = resolvedUri,
+                            requiresRetryDelete = true
+                        )
+                    } catch (_: Throwable) {
+                        DeviceDeleteResult.Failed("System denied permission to delete this audio file")
+                    }
             } catch (se: SecurityException) {
                 Log.d(TAG, "Direct delete SecurityException on API 30+: ${se.message}")
                 buildApi30DeleteRequest(resolver, resolvedUri, song)
                     ?: DeviceDeleteResult.Failed("System denied permission to delete this audio file")
             } catch (t: Throwable) {
                 Log.w(TAG, "Direct delete error: ${t.message}")
-                if (!doesMediaStoreUriExist(resolver, resolvedUri) && (song.path.isBlank() || !File(song.path).exists())) {
+                val existsOnDisk = try {
+                    song.path.isNotBlank() && File(song.path).exists()
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!doesMediaStoreUriExist(resolver, resolvedUri) && !existsOnDisk) {
                     DeviceDeleteResult.Deleted
                 } else {
                     DeviceDeleteResult.Failed("Could not delete song from device")
@@ -489,13 +509,18 @@ class SongRepository(
                     DeviceDeleteResult.Failed("Device could not delete this song")
                 }
             } catch (rse: RecoverableSecurityException) {
-                DeviceDeleteResult.RequiresUserConsent(
-                    intentSender = rse.userAction.actionIntent.intentSender,
-                    songId = song.id,
-                    songTitle = song.title,
-                    resolvedUri = resolvedUri,
-                    requiresRetryDelete = true
-                )
+                try {
+                    val sender = rse.userAction.actionIntent.intentSender
+                    DeviceDeleteResult.RequiresUserConsent(
+                        intentSender = sender,
+                        songId = song.id,
+                        songTitle = song.title,
+                        resolvedUri = resolvedUri,
+                        requiresRetryDelete = true
+                    )
+                } catch (_: Throwable) {
+                    DeviceDeleteResult.Failed("Permission denied to delete this file")
+                }
             } catch (se: SecurityException) {
                 Log.w(TAG, "API Q delete SecurityException: ${se.message}")
                 DeviceDeleteResult.Failed("Permission denied to delete this file")
@@ -586,8 +611,11 @@ class SongRepository(
                     null
                 )?.use { cursor ->
                     if (cursor.moveToFirst()) {
-                        val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
-                        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        val idx = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+                        if (idx >= 0) {
+                            val id = cursor.getLong(idx)
+                            return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        }
                     }
                 }
             } catch (_: Throwable) {}

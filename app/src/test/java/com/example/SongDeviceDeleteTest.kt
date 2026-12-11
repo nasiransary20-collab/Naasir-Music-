@@ -317,4 +317,139 @@ class SongDeviceDeleteTest {
         )
         assertTrue(notification != null)
     }
+
+    @Test
+    fun `MusicViewModel deleteSong removes song from library and player while concurrent syncNewSongsSilently runs`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = com.example.database.AppDatabase.getDatabase(app)
+        val repo = com.example.data.SongRepository(
+            dao = db.songMetadataDao(),
+            songDao = db.songDao(),
+            favoriteDao = db.favoriteDao(),
+            playlistDao = db.playlistDao(),
+            context = app
+        )
+
+        val tempDir = File(app.filesDir, "vm_delete_test").apply { mkdirs() }
+        val file1 = File(tempDir, "vm_song_1.wav").apply { writeBytes(ByteArray(256) { 1 }) }
+        val file2 = File(tempDir, "vm_song_2.wav").apply { writeBytes(ByteArray(256) { 2 }) }
+        val song1 = Song(
+            id = 9101L,
+            title = "VM Delete Song One",
+            artist = "Tester",
+            album = "Suite",
+            durationMs = 45000L,
+            uri = Uri.fromFile(file1),
+            path = file1.absolutePath,
+            isDemoTrack = true
+        )
+        val song2 = Song(
+            id = 9102L,
+            title = "VM Keep Song Two",
+            artist = "Tester",
+            album = "Suite",
+            durationMs = 55000L,
+            uri = Uri.fromFile(file2),
+            path = file2.absolutePath,
+            isDemoTrack = true
+        )
+        repo.saveSongs(listOf(song1, song2))
+
+        val vm = MusicViewModel(app)
+        val loadDeadline = System.currentTimeMillis() + 3000L
+        while (vm.uiState.value.songs.none { it.id == song1.id } && System.currentTimeMillis() < loadDeadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25L)
+        }
+
+        vm.deleteSong(song1.id)
+        vm.syncNewSongsSilently()
+
+        val deleteDeadline = System.currentTimeMillis() + 3000L
+        while ((vm.uiState.value.songs.any { it.id == song1.id } || file1.exists()) && System.currentTimeMillis() < deleteDeadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25L)
+        }
+
+        assertFalse("Physical file should be removed", file1.exists())
+        assertFalse("Deleted song should be removed from UI state", vm.uiState.value.songs.any { it.id == song1.id })
+        assertTrue("Meta table should mark deleted song", db.songMetadataDao().getMetadata(song1.id)?.isDeleted == true)
+    }
+
+    @Test
+    fun `deleting actively playing song resets audioSessionId cleanly during teardown`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempDir = File(context.filesDir, "test_audio_playing_delete").apply { mkdirs() }
+        val f1 = File(tempDir, "playing_track.wav").apply { writeBytes(ByteArray(256) { 5 }) }
+        val ds1 = org.robolectric.shadows.util.DataSource.toDataSource(f1.absolutePath)
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
+            ds1,
+            org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(45000, 0)
+        )
+
+        val player = AudioPlayerManager(context)
+        val song1 = Song(
+            id = 9201L,
+            title = "Active Playing Track",
+            artist = "Tester",
+            album = "Suite",
+            durationMs = 45000L,
+            uri = Uri.fromFile(f1),
+            path = f1.absolutePath,
+            isDemoTrack = true
+        )
+        player.setPlaylist(listOf(song1))
+        player.playSong(song1, autoPlay = true)
+
+        val deadline = System.currentTimeMillis() + 3000L
+        while (player.state.value.currentSong?.id != song1.id && System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25L)
+        }
+
+        player.releaseMediaPlayerIfHolding(song1.id)
+        player.removeSong(song1.id, autoAdvanceIfWasPlaying = true)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertNull(player.state.value.currentSong)
+        assertFalse(player.state.value.isPlaying)
+        assertEquals(0, player.state.value.audioSessionId)
+        player.release()
+    }
+
+    @Test
+    fun `MediaPlaybackService stop before onStartCommand cancels pending start safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val song = Song(
+            id = 9301L,
+            title = "Race Track",
+            artist = "Tester",
+            album = "Suite",
+            durationMs = 60000L,
+            uri = Uri.EMPTY
+        )
+        val controller = org.robolectric.Robolectric.buildService(com.example.audio.MediaPlaybackService::class.java)
+        com.example.audio.FloatingPlayerService.setAppInForeground(true)
+        com.example.audio.MediaPlaybackService.startOrUpdate(
+            context = context,
+            song = song,
+            isPlaying = true,
+            positionMs = 0L,
+            durationMs = 60000L
+        )
+        // User deletes the last song immediately before Android dispatches onStartCommand
+        com.example.audio.MediaPlaybackService.stop(context)
+
+        val service = controller.create().get()
+        val intent = android.content.Intent(context, com.example.audio.MediaPlaybackService::class.java).apply {
+            action = com.example.audio.MediaPlaybackService.ACTION_UPDATE
+            putExtra(com.example.audio.MediaPlaybackService.EXTRA_SONG_TITLE, song.title)
+            putExtra(com.example.audio.MediaPlaybackService.EXTRA_IS_PLAYING, true)
+        }
+        service.onStartCommand(intent, 0, 1)
+
+        assertFalse(com.example.audio.MediaPlaybackService.isServiceRunning)
+        assertFalse(com.example.audio.MediaPlaybackService.isForegroundActive)
+        controller.destroy()
+    }
 }

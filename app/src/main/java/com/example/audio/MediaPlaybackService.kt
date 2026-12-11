@@ -70,6 +70,16 @@ class MediaPlaybackService : Service() {
         var isServiceRunning: Boolean = false
             private set
 
+        @Volatile
+        var isForegroundActive: Boolean = false
+            private set
+
+        @Volatile
+        private var hasPendingStart: Boolean = false
+
+        @Volatile
+        private var stopRequested: Boolean = false
+
         fun startOrUpdate(
             context: Context,
             song: Song,
@@ -97,11 +107,15 @@ class MediaPlaybackService : Service() {
                     putExtra(EXTRA_THEME_ACCENT_COLOR, themeAccent)
                 }
 
-                if (isServiceRunning) {
+                if (isServiceRunning && isForegroundActive) {
                     try {
+                        stopRequested = false
                         context.startService(intent)
                         return
-                    } catch (_: Throwable) {}
+                    } catch (_: Throwable) {
+                        isServiceRunning = false
+                        isForegroundActive = false
+                    }
                 }
 
                 if (!isPlaying) {
@@ -109,19 +123,31 @@ class MediaPlaybackService : Service() {
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if (!FloatingPlayerService.isAppInForeground) {
+                        Log.w(TAG, "startOrUpdate skipped: app is in background and FGS not active")
+                        return
+                    }
+                    stopRequested = false
+                    hasPendingStart = true
                     ContextCompat.startForegroundService(context, intent)
                 } else {
+                    stopRequested = false
+                    hasPendingStart = true
                     context.startService(intent)
                 }
             } catch (t: Throwable) {
+                hasPendingStart = false
                 Log.w(TAG, "startOrUpdate skipped safely: ${t.message}")
             }
         }
 
         fun stop(context: Context) {
-            if (!isServiceRunning) return
+            if (!isServiceRunning && !isForegroundActive && !hasPendingStart) return
             try {
+                stopRequested = true
+                hasPendingStart = false
                 isServiceRunning = false
+                isForegroundActive = false
                 context.stopService(Intent(context, MediaPlaybackService::class.java))
             } catch (t: Throwable) {
                 Log.w(TAG, "stop service failed safely: ${t.message}")
@@ -129,7 +155,7 @@ class MediaPlaybackService : Service() {
         }
 
         fun updateNotificationTheme(context: Context, accentColor: Int? = null) {
-            if (!isServiceRunning) return
+            if (!isServiceRunning || !isForegroundActive) return
             try {
                 val intent = Intent(context, MediaPlaybackService::class.java).apply {
                     action = ACTION_UPDATE_THEME
@@ -176,9 +202,9 @@ class MediaPlaybackService : Service() {
     )
 
     private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (isServiceRunning && (key == null || key in notificationRelevantKeys)) {
+        if (isServiceRunning && hasEnteredForeground && (key == null || key in notificationRelevantKeys)) {
             mainHandler.post {
-                if (isServiceRunning) {
+                if (isServiceRunning && hasEnteredForeground) {
                     updateNotification(allowAsyncArtworkRefresh = false)
                 }
             }
@@ -204,7 +230,9 @@ class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
+        hasPendingStart = false
         hasEnteredForeground = false
+        isForegroundActive = false
         MediaNotificationManager.createNotificationChannel(applicationContext)
         initMediaSession()
         registerNoisyReceiver()
@@ -233,7 +261,7 @@ class MediaPlaybackService : Service() {
                                 currentDurationMs = s.durationMs
                                 currentShuffleEnabled = s.shuffleEnabled
                                 currentRepeatMode = s.repeatMode
-                                if (isServiceRunning) {
+                                if (isServiceRunning && hasEnteredForeground) {
                                     updateNotification(allowAsyncArtworkRefresh = true)
                                 }
                             }
@@ -393,20 +421,30 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        hasPendingStart = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !hasEnteredForeground) {
-            postForegroundSafe(buildNonBlockingNotification())
+            if (!postForegroundSafe(buildNonBlockingNotification())) {
+                return START_NOT_STICKY
+            }
+        }
+
+        if (stopRequested) {
+            stopRequested = false
+            stopSelfSafely()
+            return START_NOT_STICKY
         }
 
         if (intent == null) {
-            postForegroundSafe(buildNonBlockingNotification())
-            if (!isServiceRunning) {
+            if (!isServiceRunning || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !hasEnteredForeground)) {
                 stopSelfSafely()
             }
             return START_NOT_STICKY
         }
 
         if (intent.action == Intent.ACTION_MEDIA_BUTTON) {
-            postForegroundSafe(buildNonBlockingNotification())
+            if (!hasEnteredForeground && !postForegroundSafe(buildNonBlockingNotification())) {
+                return START_NOT_STICKY
+            }
             try {
                 MediaButtonReceiver.handleIntent(mediaSession, intent)
             } catch (t: Throwable) {
@@ -487,7 +525,8 @@ class MediaPlaybackService : Service() {
                 if (intent.hasExtra(EXTRA_THEME_ACCENT_COLOR)) {
                     currentThemeAccentColor = intent.getIntExtra(EXTRA_THEME_ACCENT_COLOR, 0)
                 }
-                if (!isServiceRunning && !currentIsPlaying) {
+                if (stopRequested || (!isServiceRunning && !currentIsPlaying)) {
+                    stopRequested = false
                     stopSelfSafely()
                     return START_NOT_STICKY
                 }
@@ -495,7 +534,10 @@ class MediaPlaybackService : Service() {
                 updateNotification(allowAsyncArtworkRefresh = true)
             }
         }
-        if (!isServiceRunning && !currentIsPlaying) {
+        if (stopRequested || (!isServiceRunning && !currentIsPlaying) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !hasEnteredForeground)
+        ) {
+            stopRequested = false
             stopSelfSafely()
         }
         return START_NOT_STICKY
@@ -541,13 +583,12 @@ class MediaPlaybackService : Service() {
 
     private fun updateNotification(allowAsyncArtworkRefresh: Boolean) {
         if (!isServiceRunning) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !hasEnteredForeground) {
-                postForegroundSafe(buildNonBlockingNotification())
-            }
             return
         }
         val notification = buildNonBlockingNotification()
-        postForegroundSafe(notification)
+        if (!postForegroundSafe(notification)) {
+            return
+        }
 
         if (allowAsyncArtworkRefresh) {
             val expectedKey = "${currentAlbumArtUriString ?: ""}|${currentSongPath ?: ""}|${currentUriString ?: ""}"
@@ -563,11 +604,11 @@ class MediaPlaybackService : Service() {
                 } catch (_: Throwable) {
                     null
                 }
-                if (loaded != null && isServiceRunning) {
+                if (loaded != null && isServiceRunning && hasEnteredForeground) {
                     val curKey = "${currentAlbumArtUriString ?: ""}|${currentSongPath ?: ""}|${currentUriString ?: ""}"
                     if (curKey == expectedKey) {
                         withContext(Dispatchers.Main.immediate) {
-                            if (isServiceRunning) {
+                            if (isServiceRunning && hasEnteredForeground) {
                                 postForegroundSafe(buildNonBlockingNotification())
                             }
                         }
@@ -577,8 +618,8 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun postForegroundSafe(notification: Notification) {
-        try {
+    private fun postForegroundSafe(notification: Notification): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -589,18 +630,23 @@ class MediaPlaybackService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             hasEnteredForeground = true
+            isForegroundActive = true
+            true
         } catch (t: Throwable) {
             Log.w(TAG, "startForeground failed safely: ${t.message}")
-            try {
-                val nm = getSystemService(android.app.NotificationManager::class.java)
-                nm?.notify(NOTIFICATION_ID, notification)
-            } catch (_: Throwable) {}
+            hasEnteredForeground = false
+            isForegroundActive = false
+            stopSelfSafely()
+            false
         }
     }
 
     private fun stopSelfSafely() {
         isServiceRunning = false
+        hasPendingStart = false
+        stopRequested = false
         hasEnteredForeground = false
+        isForegroundActive = false
         artworkLoadJob?.cancel()
         try {
             VolumeOverlayManager.getInstance(applicationContext).dismissImmediate()
@@ -643,7 +689,10 @@ class MediaPlaybackService : Service() {
             AudioPlayerManager.instance?.saveCurrentPlaybackState(syncCommit = true)
         } catch (_: Throwable) {}
         isServiceRunning = false
+        hasPendingStart = false
+        stopRequested = false
         hasEnteredForeground = false
+        isForegroundActive = false
         artworkLoadJob?.cancel()
         unregisterNoisyReceiver()
         try {

@@ -32,10 +32,7 @@ class VolumeOverlayService : Service() {
 
         fun stop(context: Context) {
             try {
-                val intent = Intent(context, VolumeOverlayService::class.java).apply {
-                    action = ACTION_STOP_OVERLAY
-                }
-                context.startService(intent)
+                context.stopService(Intent(context, VolumeOverlayService::class.java))
             } catch (t: Throwable) {
                 Log.e(TAG, "Error stopping VolumeOverlayService: ${t.message}")
             }

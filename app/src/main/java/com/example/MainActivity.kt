@@ -60,6 +60,10 @@ class MainActivity : ComponentActivity() {
       musicViewModel.savePlaybackState(syncCommit = true)
     }
     super.onDestroy()
+    unregisterMediaObserverSafe()
+  }
+
+  private fun unregisterMediaObserverSafe() {
     synchronized(observerLock) {
       try {
         mediaContentObserver?.unregister()
@@ -125,16 +129,23 @@ class MainActivity : ComponentActivity() {
 
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
-    com.example.audio.FloatingPlayerService.setAppInForeground(false)
+    if (!musicViewModel.hasActiveDeleteConsent()) {
+      com.example.audio.FloatingPlayerService.setAppInForeground(false)
+    }
     triggerFloatingPlayerIfEnabled()
   }
 
   override fun onStop() {
     super.onStop()
+    unregisterMediaObserverSafe()
     if (!isChangingConfigurations) {
       musicViewModel.savePlaybackState(syncCommit = true)
-      com.example.audio.FloatingPlayerService.setAppInForeground(false)
-      triggerFloatingPlayerIfEnabled()
+      if (!musicViewModel.hasActiveDeleteConsent()) {
+        com.example.audio.FloatingPlayerService.setAppInForeground(false)
+      }
+      if (!com.example.audio.FloatingPlayerService.isRunning) {
+        triggerFloatingPlayerIfEnabled()
+      }
     }
   }
 

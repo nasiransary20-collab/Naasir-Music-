@@ -145,6 +145,12 @@ class AudioPlayerManager(
 
     @Volatile
     private var mediaPlayer: MediaPlayer? = null
+    private val mediaPlayerLock = Any()
+    private val releasedPlayers: MutableSet<MediaPlayer> =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap()))
+    private val nativeTeardownMutex = Mutex()
+    @Volatile
+    private var activeReleaseJob: Job? = null
     private var virtualizer: Virtualizer? = null
     private var bassBoost: BassBoost? = null
     private var presetReverb: PresetReverb? = null
@@ -233,7 +239,68 @@ class AudioPlayerManager(
     private var isSwitchingTrack: Boolean = false
     @Volatile
     private var consecutiveErrorSkipCount: Int = 0
-    private val activeMissingSongIds = HashSet<Long>()
+    private val activeMissingSongIds: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet())
+    private val playbackGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private inline fun <T> withActivePlayer(block: (MediaPlayer) -> T): T? {
+        val p = synchronized(mediaPlayerLock) { mediaPlayer } ?: return null
+        return synchronized(p) {
+            if (mediaPlayer !== p || releasedPlayers.contains(p)) return@synchronized null
+            try {
+                block(p)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    private inline fun <T> withSpecificPlayerIfActive(expected: MediaPlayer, block: (MediaPlayer) -> T): T? {
+        return synchronized(expected) {
+            if (mediaPlayer !== expected || releasedPlayers.contains(expected)) return@synchronized null
+            try {
+                block(expected)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    private fun releaseMediaPlayerInstance(oldPlayer: MediaPlayer?) {
+        if (oldPlayer == null) return
+        synchronized(oldPlayer) {
+            if (!releasedPlayers.add(oldPlayer)) return
+            try { oldPlayer.setOnErrorListener(null) } catch (_: Throwable) {}
+            try { oldPlayer.setOnCompletionListener(null) } catch (_: Throwable) {}
+            try { oldPlayer.setAuxEffectSendLevel(0.0f) } catch (_: Throwable) {}
+            try { oldPlayer.attachAuxEffect(0) } catch (_: Throwable) {}
+            try { if (oldPlayer.isPlaying) oldPlayer.stop() } catch (_: Throwable) {}
+            try { oldPlayer.reset() } catch (_: Throwable) {}
+            try { oldPlayer.release() } catch (_: Throwable) {}
+        }
+    }
+
+    private suspend fun performNativeTeardown(
+        oldPlayer: MediaPlayer?,
+        detachedEffects: List<AudioEffect>
+    ) {
+        if (oldPlayer == null && detachedEffects.isEmpty()) return
+        nativeTeardownMutex.withLock {
+            if (oldPlayer != null) {
+                synchronized(oldPlayer) {
+                    if (!releasedPlayers.contains(oldPlayer)) {
+                        try { oldPlayer.setAuxEffectSendLevel(0.0f) } catch (_: Throwable) {}
+                        try { oldPlayer.attachAuxEffect(0) } catch (_: Throwable) {}
+                    }
+                }
+            }
+            if (detachedEffects.isNotEmpty()) {
+                synchronized(effectsLock) {
+                    releaseDetachedEffects(detachedEffects)
+                }
+            }
+            releaseMediaPlayerInstance(oldPlayer)
+        }
+    }
 
     private var audioFocusRequest: AudioFocusRequest? = null
     private var pausedByAudioFocusLoss: Boolean = false
@@ -312,11 +379,7 @@ class AudioPlayerManager(
         val song = _state.value.currentSong ?: return
         // Do not overwrite user's local last-played song with ephemeral party/virtual stream placeholders
         if (song.id == -999L || song.id == 999999L || song.id == 888888L) return
-        val pos = try {
-            mediaPlayer?.currentPosition?.toLong() ?: _progressState.value.positionMs
-        } catch (_: Exception) {
-            _progressState.value.positionMs
-        }
+        val pos = withActivePlayer { it.currentPosition.toLong() } ?: _progressState.value.positionMs
         prefs.saveLastPlayback(
             songId = song.id,
             positionMs = pos.coerceAtLeast(0L),
@@ -529,9 +592,9 @@ class AudioPlayerManager(
 
         scope.launch(Dispatchers.Main.immediate) {
             val cur = _state.value.currentSong
-            val activePlayer = mediaPlayer
+            val activePlayer = synchronized(mediaPlayerLock) { mediaPlayer }
             val isActivelyPlaying = _state.value.isPlaying ||
-                (!isSwitchingTrack && activePlayer != null && try { activePlayer.isPlaying } catch (_: Throwable) { false })
+                (!isSwitchingTrack && activePlayer != null && (withSpecificPlayerIfActive(activePlayer) { it.isPlaying } == true))
 
             val updated = cur?.let { c -> dedupedSongs.find { it.id == c.id } }
             val isProtectedCurrentTrack = cur != null && (
@@ -579,7 +642,7 @@ class AudioPlayerManager(
                             updated.album != cur.album ||
                             updated.customAlbumArtUri != cur.customAlbumArtUri ||
                             updated.albumArtUri != cur.albumArtUri
-                        if (displayChanged && MediaPlaybackService.isServiceRunning) {
+                        if (displayChanged && MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
                             notifyServiceState(
                                 song = updated,
                                 isPlaying = _state.value.isPlaying,
@@ -618,7 +681,7 @@ class AudioPlayerManager(
                         val canAutoPlayNext = isCurrentSourceMissing &&
                             isActivelyPlaying &&
                             isUserInitiatedPlay &&
-                            (FloatingPlayerService.isAppInForeground || MediaPlaybackService.isServiceRunning)
+                            (FloatingPlayerService.isAppInForeground || (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive))
                         if (canAutoPlayNext) {
                             playSong(nextSong, autoPlay = true, resetErrorCounter = true)
                         } else {
@@ -630,13 +693,14 @@ class AudioPlayerManager(
                                     isFastForwarding = false,
                                     isRewinding = false,
                                     durationMs = nextSong.durationMs,
-                                    currentPositionMs = 0L
+                                    currentPositionMs = 0L,
+                                    audioSessionId = if (isCurrentSourceMissing || synchronized(mediaPlayerLock) { mediaPlayer } == null) 0 else it.audioSessionId
                                 )
                             }
                             if (isCurrentSourceMissing) {
                                 VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
                             }
-                            if (MediaPlaybackService.isServiceRunning) {
+                            if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
                                 notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
                             }
                         }
@@ -649,7 +713,8 @@ class AudioPlayerManager(
                                 isFastForwarding = false,
                                 isRewinding = false,
                                 durationMs = 0L,
-                                currentPositionMs = 0L
+                                currentPositionMs = 0L,
+                                audioSessionId = 0
                             )
                         }
                         VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
@@ -660,58 +725,103 @@ class AudioPlayerManager(
         }
     }
 
-    private fun releaseCurrentMediaPlayerSafe() {
+    private fun detachCurrentPlayerAndEffects(): Pair<MediaPlayer?, List<AudioEffect>> {
+        playbackGeneration.incrementAndGet()
         isSwitchingTrack = true
-        val oldPlayer = mediaPlayer
-        mediaPlayer = null
-        if (oldPlayer != null) {
-            try { oldPlayer.setOnErrorListener(null) } catch (_: Throwable) {}
-            try { oldPlayer.setOnCompletionListener(null) } catch (_: Throwable) {}
+        val oldPlayer = synchronized(mediaPlayerLock) {
+            val prev = mediaPlayer
+            mediaPlayer = null
+            prev
         }
         val detachedEffects = synchronized(effectsLock) {
             detachEffectsLocked()
         }
-        isSwitchingTrack = false
+        return oldPlayer to detachedEffects
+    }
+
+    private fun releaseCurrentMediaPlayerSafe() {
+        val (oldPlayer, detachedEffects) = detachCurrentPlayerAndEffects()
         if (oldPlayer != null || detachedEffects.isNotEmpty()) {
-            scope.launch(Dispatchers.IO) {
-                if (oldPlayer != null) {
-                    try { if (oldPlayer.isPlaying) oldPlayer.stop() } catch (_: Throwable) {}
-                    try { oldPlayer.reset() } catch (_: Throwable) {}
-                    try { oldPlayer.release() } catch (_: Throwable) {}
+            lateinit var launchedJob: Job
+            launchedJob = scope.launch(Dispatchers.IO) {
+                try {
+                    performNativeTeardown(oldPlayer, detachedEffects)
+                } finally {
+                    if (activeReleaseJob === launchedJob) {
+                        activeReleaseJob = null
+                    }
+                    if (!isPreparingAnyTrack() && prepareJob?.isActive != true) {
+                        isSwitchingTrack = false
+                    }
                 }
-                releaseDetachedEffects(detachedEffects)
             }
+            activeReleaseJob = launchedJob
+        } else if (!isPreparingAnyTrack() && prepareJob?.isActive != true) {
+            isSwitchingTrack = false
         }
     }
 
-    suspend fun releaseMediaPlayerIfHolding(songId: Long): Boolean = withContext(Dispatchers.Main.immediate) {
-        val current = _state.value.currentSong
-        val wasPlayingTarget = _state.value.isPlaying && current?.id == songId
-        val activeJob = prepareJob
-        if (preparingSongId == songId || current?.id == songId) {
-            try { activeJob?.cancel() } catch (_: Throwable) {}
-            prepareJob = null
-            preparingSongId = null
-            preparingTrackKey = ""
-            if (activeJob != null) {
-                withTimeoutOrNull(800L) {
-                    try { activeJob.join() } catch (_: Throwable) {}
+    suspend fun releaseMediaPlayerIfHolding(songId: Long): Boolean {
+        var oldPlayerToRelease: MediaPlayer? = null
+        var effectsToRelease: List<AudioEffect> = emptyList()
+        var activeJobToJoin: Job? = null
+        val wasPlayingTarget = withContext(Dispatchers.Main.immediate) {
+            val current = _state.value.currentSong
+            val playingTarget = _state.value.isPlaying && current?.id == songId
+            val activeJob = prepareJob
+            if (preparingSongId == songId || current?.id == songId) {
+                playbackGeneration.incrementAndGet()
+                try { activeJob?.cancel() } catch (_: Throwable) {}
+                prepareJob = null
+                preparingSongId = null
+                preparingTrackKey = ""
+                activeJobToJoin = activeJob
+            }
+            if (current?.id == songId) {
+                rewindJob?.cancel()
+                rewindJob = null
+                val detached = detachCurrentPlayerAndEffects()
+                oldPlayerToRelease = detached.first
+                effectsToRelease = detached.second
+                stopProgressTracker()
+                stopVirtualProgressTracker()
+                _state.update { it.copy(isPlaying = false, isFastForwarding = false, isRewinding = false, audioSessionId = 0) }
+                try { VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false) } catch (_: Throwable) {}
+                if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
+                    try { notifyServiceState(song = current, isPlaying = false) } catch (_: Throwable) {}
+                }
+            }
+            playingTarget
+        }
+        if (activeJobToJoin != null || oldPlayerToRelease != null || effectsToRelease.isNotEmpty()) {
+            val teardownJob = scope.launch(Dispatchers.IO) {
+                activeJobToJoin?.let { job ->
+                    withTimeoutOrNull(800L) {
+                        try { job.join() } catch (_: Throwable) {}
+                    }
+                }
+                performNativeTeardown(oldPlayerToRelease, effectsToRelease)
+                // Guard against a prepareAndSetup race that attached mediaPlayer right before cancellation took effect
+                if (_state.value.currentSong?.id == songId && synchronized(mediaPlayerLock) { mediaPlayer } != null) {
+                    val (racePlayer, raceEffects) = detachCurrentPlayerAndEffects()
+                    performNativeTeardown(racePlayer, raceEffects)
+                }
+            }
+            activeReleaseJob = teardownJob
+            try {
+                withTimeoutOrNull(1500L) {
+                    try { teardownJob.join() } catch (_: Throwable) {}
+                }
+            } finally {
+                if (activeReleaseJob === teardownJob && !teardownJob.isActive) {
+                    activeReleaseJob = null
+                }
+                if (!isPreparingAnyTrack() && prepareJob?.isActive != true) {
+                    isSwitchingTrack = false
                 }
             }
         }
-        if (current?.id == songId) {
-            rewindJob?.cancel()
-            rewindJob = null
-            releaseCurrentMediaPlayerSafe()
-            stopProgressTracker()
-            stopVirtualProgressTracker()
-            _state.update { it.copy(isPlaying = false, isFastForwarding = false, isRewinding = false) }
-            VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
-            if (MediaPlaybackService.isServiceRunning) {
-                notifyServiceState(song = current, isPlaying = false)
-            }
-        }
-        wasPlayingTarget
+        return wasPlayingTarget
     }
 
     fun removeSong(songId: Long, autoAdvanceIfWasPlaying: Boolean? = null) {
@@ -721,14 +831,20 @@ class AudioPlayerManager(
             val isCurrentBeingDeleted = current?.id == songId
 
             val activeJob = prepareJob
+            var activeJobToJoin: Job? = null
             if (preparingSongId == songId || isCurrentBeingDeleted) {
+                playbackGeneration.incrementAndGet()
                 try { activeJob?.cancel() } catch (_: Throwable) {}
                 prepareJob = null
                 preparingSongId = null
                 preparingTrackKey = ""
-                if (activeJob != null) {
+                activeJobToJoin = activeJob
+            }
+
+            if (activeJobToJoin != null) {
+                withContext(Dispatchers.IO) {
                     withTimeoutOrNull(800L) {
-                        try { activeJob.join() } catch (_: Throwable) {}
+                        try { activeJobToJoin.join() } catch (_: Throwable) {}
                     }
                 }
             }
@@ -754,23 +870,79 @@ class AudioPlayerManager(
                 stopVirtualProgressTracker()
 
                 if (remainingSnapshot.isNotEmpty()) {
-                    val nextSong = remainingSnapshot.first()
+                    val immediateNext = remainingSnapshot.first()
+                    syncProgress(0L, immediateNext.durationMs)
                     _state.update {
                         it.copy(
-                            currentSong = nextSong,
+                            currentSong = immediateNext,
                             isPlaying = false,
                             isFastForwarding = false,
                             isRewinding = false,
-                            durationMs = nextSong.durationMs,
-                            currentPositionMs = 0L
+                            durationMs = immediateNext.durationMs,
+                            currentPositionMs = 0L,
+                            audioSessionId = 0
                         )
                     }
-                    if (wasPlaying && isUserInitiatedPlay) {
-                        playSong(nextSong, autoPlay = true)
-                    } else if (MediaPlaybackService.isServiceRunning) {
-                        notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
+                    val needsIoCheck = remainingSnapshot.size > 1 &&
+                        !immediateNext.isDemoTrack &&
+                        immediateNext.id > 0L &&
+                        immediateNext.id != 999999L &&
+                        immediateNext.id != 888888L
+                    val candidateNext = if (needsIoCheck) {
+                        withContext(Dispatchers.IO) {
+                            remainingSnapshot.firstOrNull { candidate ->
+                                candidate.isDemoTrack || candidate.id < 0L || candidate.id == 999999L || candidate.id == 888888L || !isTrackSourceMissing(candidate)
+                            } ?: immediateNext
+                        }
+                    } else {
+                        immediateNext
+                    }
+                    val nextSong = synchronized(playlistLock) {
+                        playlist.find { it.id == candidateNext.id } ?: playlist.firstOrNull()
+                    }
+                    if (nextSong != null) {
+                        if (nextSong.id != immediateNext.id) {
+                            syncProgress(0L, nextSong.durationMs)
+                            _state.update {
+                                it.copy(
+                                    currentSong = nextSong,
+                                    isPlaying = false,
+                                    isFastForwarding = false,
+                                    isRewinding = false,
+                                    durationMs = nextSong.durationMs,
+                                    currentPositionMs = 0L,
+                                    audioSessionId = 0
+                                )
+                            }
+                        }
+                        val isForegroundOrServiceActive = FloatingPlayerService.isAppInForeground ||
+                            (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive)
+                        if (wasPlaying && isUserInitiatedPlay && isForegroundOrServiceActive) {
+                            playSong(nextSong, autoPlay = true)
+                        } else {
+                            try { VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false) } catch (_: Throwable) {}
+                            if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
+                                try { notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs) } catch (_: Throwable) {}
+                            }
+                        }
+                    } else {
+                        syncProgress(0L, 0L)
+                        _state.update {
+                            it.copy(
+                                currentSong = null,
+                                isPlaying = false,
+                                isFastForwarding = false,
+                                isRewinding = false,
+                                durationMs = 0L,
+                                currentPositionMs = 0L,
+                                audioSessionId = 0
+                            )
+                        }
+                        try { VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false) } catch (_: Throwable) {}
+                        try { MediaPlaybackService.stop(context) } catch (_: Throwable) {}
                     }
                 } else {
+                    syncProgress(0L, 0L)
                     _state.update {
                         it.copy(
                             currentSong = null,
@@ -778,11 +950,12 @@ class AudioPlayerManager(
                             isFastForwarding = false,
                             isRewinding = false,
                             durationMs = 0L,
-                            currentPositionMs = 0L
+                            currentPositionMs = 0L,
+                            audioSessionId = 0
                         )
                     }
-                    VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
-                    MediaPlaybackService.stop(context)
+                    try { VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false) } catch (_: Throwable) {}
+                    try { MediaPlaybackService.stop(context) } catch (_: Throwable) {}
                 }
             }
         }
@@ -790,6 +963,7 @@ class AudioPlayerManager(
 
     fun stopPlayback() {
         lastSyncSpeedApplied = 1.0f
+        playbackGeneration.incrementAndGet()
         scope.launch(Dispatchers.Main.immediate) {
             val activeJob = prepareJob
             try { activeJob?.cancel() } catch (_: Throwable) {}
@@ -797,15 +971,17 @@ class AudioPlayerManager(
             preparingSongId = null
             preparingTrackKey = ""
             if (activeJob != null) {
-                withTimeoutOrNull(800L) {
-                    try { activeJob.join() } catch (_: Throwable) {}
+                withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(800L) {
+                        try { activeJob.join() } catch (_: Throwable) {}
+                    }
                 }
             }
             rewindJob?.cancel()
             rewindJob = null
             releaseCurrentMediaPlayerSafe()
             stopProgressTracker()
-            _state.update { it.copy(isPlaying = false, isFastForwarding = false, isRewinding = false) }
+            _state.update { it.copy(isPlaying = false, isFastForwarding = false, isRewinding = false, audioSessionId = 0) }
             VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
             MediaPlaybackService.stop(context)
         }
@@ -831,7 +1007,7 @@ class AudioPlayerManager(
             playlist = playlist.map { if (it.id == cur.id) updated else it }
             _activePlaylistState.value = playlist
         }
-        if (MediaPlaybackService.isServiceRunning) {
+        if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
             MediaPlaybackService.startOrUpdate(
                 context = context,
                 song = updated,
@@ -934,7 +1110,7 @@ class AudioPlayerManager(
                 if (nextSong != null && !isPartyGuest()) {
                     val canAutoPlayNext = wasPlaying &&
                         isUserInitiatedPlay &&
-                        (FloatingPlayerService.isAppInForeground || MediaPlaybackService.isServiceRunning)
+                        (FloatingPlayerService.isAppInForeground || (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive))
                     if (canAutoPlayNext) {
                         playSong(nextSong, autoPlay = true, resetErrorCounter = true)
                     } else {
@@ -946,11 +1122,12 @@ class AudioPlayerManager(
                                 isFastForwarding = false,
                                 isRewinding = false,
                                 durationMs = nextSong.durationMs,
-                                currentPositionMs = 0L
+                                currentPositionMs = 0L,
+                                audioSessionId = 0
                             )
                         }
                         VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
-                        if (MediaPlaybackService.isServiceRunning) {
+                        if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
                             notifyServiceState(song = nextSong, isPlaying = false, pos = 0L, dur = nextSong.durationMs)
                         }
                     }
@@ -963,7 +1140,8 @@ class AudioPlayerManager(
                             isFastForwarding = false,
                             isRewinding = false,
                             durationMs = 0L,
-                            currentPositionMs = 0L
+                            currentPositionMs = 0L,
+                            audioSessionId = 0
                         )
                     }
                     VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
@@ -973,7 +1151,7 @@ class AudioPlayerManager(
             }
             updatedCurrent?.let { updated ->
                 _state.update { it.copy(currentSong = updated) }
-                if (MediaPlaybackService.isServiceRunning) {
+                if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
                     MediaPlaybackService.startOrUpdate(
                         context = context,
                         song = updated,
@@ -1170,17 +1348,23 @@ class AudioPlayerManager(
                 )
             }
         }
+        val trackKey = buildTrackKey(song.title, song.uri)
         preparingSongId = song.id
+        preparingTrackKey = trackKey
         isUserInitiatedPlay = false
+        val expectedGen = playbackGeneration.incrementAndGet()
         prepareJob?.cancel()
         prepareJob = scope.launch(Dispatchers.IO) {
             try {
-                prepareAndSetup(song, autoPlay = false, initialSeekPos = safePos)
+                prepareAndSetup(song, autoPlay = false, initialSeekPos = safePos, expectedGeneration = expectedGen)
             } catch (t: Throwable) {
                 Log.w(TAG, "Silent pre-load failed: ${t.message}")
             } finally {
                 if (preparingSongId == song.id) {
                     preparingSongId = null
+                }
+                if (preparingTrackKey == trackKey) {
+                    preparingTrackKey = ""
                 }
             }
         }
@@ -1221,10 +1405,11 @@ class AudioPlayerManager(
         isUserInitiatedPlay = true
         preparingSongId = song.id
         preparingTrackKey = trackKey
+        val expectedGen = playbackGeneration.incrementAndGet()
         prepareJob?.cancel()
         prepareJob = scope.launch(Dispatchers.IO) {
             try {
-                prepareAndSetup(song, autoPlay = autoPlay, initialSeekPos = initialPositionMs)
+                prepareAndSetup(song, autoPlay = autoPlay, initialSeekPos = initialPositionMs, expectedGeneration = expectedGen)
             } catch (t: Throwable) {
                 Log.e(TAG, "Error playing song: ${song.title} - ${t.message}", t)
                 _state.update { it.copy(isPlaying = false) }
@@ -1239,20 +1424,34 @@ class AudioPlayerManager(
         }
     }
 
-    private suspend fun prepareAndSetup(song: Song, autoPlay: Boolean, initialSeekPos: Long = 0L) = withContext(Dispatchers.IO) {
+    private suspend fun prepareAndSetup(
+        song: Song,
+        autoPlay: Boolean,
+        initialSeekPos: Long = 0L,
+        expectedGeneration: Long
+    ) = withContext(Dispatchers.IO) {
         var unplayableSongFailure = false
         prepareMutex.withLock {
-            if (!coroutineContext.isActive) return@withLock
+            if (!coroutineContext.isActive || playbackGeneration.get() != expectedGeneration) return@withLock
+
+            val pendingRelease = activeReleaseJob
+            if (pendingRelease != null && pendingRelease.isActive) {
+                withTimeoutOrNull(1500L) {
+                    try { pendingRelease.join() } catch (_: Throwable) {}
+                }
+            }
+
+            if (!coroutineContext.isActive || playbackGeneration.get() != expectedGeneration) return@withLock
 
             val currentLoadedSong = _state.value.currentSong
-            val activePlayer = mediaPlayer
+            val activePlayer = synchronized(mediaPlayerLock) { mediaPlayer }
             // Strictly check if it's the exact same track by ID, title, and URI.
             // When streaming (id=999999L) or virtual (id=-999L), a song change will have a different title or uri!
             val isExactSameTrack = currentLoadedSong != null &&
                     currentLoadedSong.id == song.id &&
                     currentLoadedSong.title.equals(song.title, ignoreCase = true) &&
                     currentLoadedSong.uri == song.uri
-            if (isExactSameTrack && activePlayer != null) {
+            if (isExactSameTrack && activePlayer != null && !releasedPlayers.contains(activePlayer)) {
                 val shouldAutoStart = autoPlay && (isUserInitiatedPlay || isPartyGuest())
                 if (shouldAutoStart) {
                     withContext(Dispatchers.Main.immediate) {
@@ -1263,35 +1462,28 @@ class AudioPlayerManager(
             }
 
             isSwitchingTrack = true
-            try { activePlayer?.setVolume(1.0f, 1.0f) } catch (_: Exception) {}
+            try {
+                withActivePlayer { it.setVolume(1.0f, 1.0f) }
 
-            // Always completely release the previous MediaPlayer to prevent native state machine conflicts.
-            // Android MediaPlayerNative logs "attachNewPlayer called in state 4" when setDataSource or reset
-            // is called on a player that is in preparing or transitional state. Creating a fresh instance
-            // guarantees the native state is MEDIA_PLAYER_IDLE (state 1).
-            val oldPlayer = mediaPlayer
-            mediaPlayer = null
-            if (oldPlayer != null) {
-                try {
-                    oldPlayer.setOnErrorListener(null)
-                    oldPlayer.setOnCompletionListener(null)
-                    if (oldPlayer.isPlaying) {
-                        oldPlayer.stop()
-                    }
-                } catch (_: Throwable) {}
-                try {
-                    oldPlayer.reset()
-                } catch (_: Throwable) {}
-                try {
-                    oldPlayer.release()
-                } catch (_: Throwable) {}
-                releaseEffects()
-            }
+                // Always completely release the previous MediaPlayer to prevent native state machine conflicts.
+                // Android MediaPlayerNative logs "attachNewPlayer called in state 4" when setDataSource or reset
+                // is called on a player that is in preparing or transitional state. Creating a fresh instance
+                // guarantees the native state is MEDIA_PLAYER_IDLE (state 1).
+                val oldPlayer = synchronized(mediaPlayerLock) {
+                    val prev = mediaPlayer
+                    mediaPlayer = null
+                    prev
+                }
+                val detachedEffects = synchronized(effectsLock) {
+                    detachEffectsLocked()
+                }
+                if (oldPlayer != null || detachedEffects.isNotEmpty()) {
+                    performNativeTeardown(oldPlayer, detachedEffects)
+                }
 
-            if (!coroutineContext.isActive) {
-                isSwitchingTrack = false
-                return@withLock
-            }
+                if (!coroutineContext.isActive || playbackGeneration.get() != expectedGeneration) {
+                    return@withLock
+                }
 
             // Fresh instance in clean IDLE state
             val player = MediaPlayer().apply {
@@ -1387,7 +1579,7 @@ class AudioPlayerManager(
                     return@withLock
                 }
 
-                if (!coroutineContext.isActive) {
+                if (!coroutineContext.isActive || playbackGeneration.get() != expectedGeneration) {
                     isSwitchingTrack = false
                     try { player.release() } catch (_: Throwable) {}
                     return@withLock
@@ -1402,14 +1594,16 @@ class AudioPlayerManager(
                 return@withLock
             }
 
-            if (!coroutineContext.isActive) {
+            if (!coroutineContext.isActive || playbackGeneration.get() != expectedGeneration) {
                 isSwitchingTrack = false
                 try { player.release() } catch (_: Throwable) {}
                 return@withLock
             }
 
             consecutiveErrorSkipCount = 0
-            mediaPlayer = player
+            synchronized(mediaPlayerLock) {
+                mediaPlayer = player
+            }
 
             val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
             val shouldAutoStart = autoPlay && (isUserInitiatedPlay || isPartyGuest())
@@ -1511,9 +1705,11 @@ class AudioPlayerManager(
                 }
             }
             lastSyncSpeedApplied = 1.0f
-            isSwitchingTrack = false
+            } finally {
+                isSwitchingTrack = false
+            }
         }
-        if (unplayableSongFailure && coroutineContext.isActive) {
+        if (unplayableSongFailure && coroutineContext.isActive && playbackGeneration.get() == expectedGeneration) {
             withContext(Dispatchers.Main.immediate) {
                 handleMissingOrUnplayableSong(song, shouldAutoAdvance = autoPlay)
             }
@@ -1525,8 +1721,7 @@ class AudioPlayerManager(
             Log.d(TAG, "togglePlayPause suppressed on party guest: host-only control enforced")
             return
         }
-        val player = mediaPlayer
-        val realIsPlaying = try { player?.isPlaying == true } catch (_: Exception) { false }
+        val realIsPlaying = withActivePlayer { it.isPlaying } ?: false
         if (_state.value.isPlaying || realIsPlaying) {
             pause()
         } else {
@@ -1542,11 +1737,7 @@ class AudioPlayerManager(
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val target = positionMs.coerceAtLeast(0L)
-                mediaPlayer?.let { player ->
-                    try {
-                        player.seekTo(target.toInt())
-                    } catch (t: Throwable) {}
-                }
+                withActivePlayer { it.seekTo(target.toInt()) }
                 syncProgress(target, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                 _state.update { it.copy(currentPositionMs = target) }
                 notifyServiceState(pos = target)
@@ -1569,11 +1760,7 @@ class AudioPlayerManager(
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val target = positionMs.coerceAtLeast(0L)
-                mediaPlayer?.let { player ->
-                    try {
-                        player.seekTo(target.toInt())
-                    } catch (t: Throwable) {}
-                }
+                withActivePlayer { it.seekTo(target.toInt()) }
                 syncProgress(target, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                 _state.update { it.copy(currentPositionMs = target) }
                 notifyServiceState(pos = target)
@@ -1589,8 +1776,8 @@ class AudioPlayerManager(
      * and smoothly pulls drift back to 1.0x as phase locks in.
      */
     fun adjustSyncTempo(targetPositionMs: Long, isExplicitSeek: Boolean = false) {
-        val player = mediaPlayer
-        if (player == null) {
+        val player = synchronized(mediaPlayerLock) { mediaPlayer }
+        if (player == null || releasedPlayers.contains(player)) {
             if (_state.value.currentSong?.id == -999L) {
                 val curPos = _progressState.value.positionMs
                 if (abs(curPos - targetPositionMs) > 150L) {
@@ -1604,47 +1791,49 @@ class AudioPlayerManager(
         }
 
         try {
-            val realPlaying = try { player.isPlaying } catch (_: Throwable) { false }
-            if (!realPlaying && !_state.value.isPlaying) return
+            withSpecificPlayerIfActive(player) { p ->
+                val realPlaying = try { p.isPlaying } catch (_: Throwable) { false }
+                if (!realPlaying && !_state.value.isPlaying) return@withSpecificPlayerIfActive
 
-            val curPos = try { player.currentPosition.toLong() } catch (_: Throwable) { _progressState.value.positionMs }
-            val drift = curPos - targetPositionMs // positive = guest ahead, negative = guest behind
-            val absDrift = abs(drift)
-            val nowMs = android.os.SystemClock.elapsedRealtime()
+                val curPos = try { p.currentPosition.toLong() } catch (_: Throwable) { _progressState.value.positionMs }
+                val drift = curPos - targetPositionMs // positive = guest ahead, negative = guest behind
+                val absDrift = abs(drift)
+                val nowMs = android.os.SystemClock.elapsedRealtime()
 
-            if (absDrift > 1300L && (isExplicitSeek || nowMs - lastSeekSnapTimeMs > 1500L)) {
-                // Large desync (> 1.3s): snap seek immediately
-                lastSeekSnapTimeMs = nowMs
-                val snapTarget = targetPositionMs.coerceAtLeast(0L).toInt()
-                try { player.seekTo(snapTarget) } catch (_: Throwable) {}
-                val dur = _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs)
-                syncProgress(snapTarget.toLong(), dur)
-                _state.update { it.copy(currentPositionMs = snapTarget.toLong()) }
-                if (lastSyncSpeedApplied != 1.0f) {
-                    val params = try { player.playbackParams } catch (_: Throwable) { PlaybackParams() }
-                    params.speed = 1.0f
-                    params.pitch = 1.0f
-                    player.playbackParams = params
-                    lastSyncSpeedApplied = 1.0f
+                if (absDrift > 1300L && (isExplicitSeek || nowMs - lastSeekSnapTimeMs > 1500L)) {
+                    // Large desync (> 1.3s): snap seek immediately
+                    lastSeekSnapTimeMs = nowMs
+                    val snapTarget = targetPositionMs.coerceAtLeast(0L).toInt()
+                    try { p.seekTo(snapTarget) } catch (_: Throwable) {}
+                    val dur = _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs)
+                    syncProgress(snapTarget.toLong(), dur)
+                    _state.update { it.copy(currentPositionMs = snapTarget.toLong()) }
+                    if (lastSyncSpeedApplied != 1.0f) {
+                        val params = try { p.playbackParams } catch (_: Throwable) { PlaybackParams() }
+                        params.speed = 1.0f
+                        params.pitch = 1.0f
+                        p.playbackParams = params
+                        lastSyncSpeedApplied = 1.0f
+                    }
+                    return@withSpecificPlayerIfActive
                 }
-                return
-            }
 
-            val desiredSpeed = when {
-                drift < -450L -> 1.05f
-                drift < -110L -> 1.02f
-                drift > 450L -> 0.95f
-                drift > 110L -> 0.98f
-                absDrift <= 65L -> 1.0f
-                else -> lastSyncSpeedApplied // hysteresis zone 65ms..110ms avoids boundary oscillation
-            }
+                val desiredSpeed = when {
+                    drift < -450L -> 1.05f
+                    drift < -110L -> 1.02f
+                    drift > 450L -> 0.95f
+                    drift > 110L -> 0.98f
+                    absDrift <= 65L -> 1.0f
+                    else -> lastSyncSpeedApplied // hysteresis zone 65ms..110ms avoids boundary oscillation
+                }
 
-            if (abs(desiredSpeed - lastSyncSpeedApplied) > 0.002f) {
-                val params = try { player.playbackParams } catch (_: Throwable) { PlaybackParams() }
-                params.speed = desiredSpeed
-                params.pitch = 1.0f
-                player.playbackParams = params
-                lastSyncSpeedApplied = desiredSpeed
+                if (abs(desiredSpeed - lastSyncSpeedApplied) > 0.002f) {
+                    val params = try { p.playbackParams } catch (_: Throwable) { PlaybackParams() }
+                    params.speed = desiredSpeed
+                    params.pitch = 1.0f
+                    p.playbackParams = params
+                    lastSyncSpeedApplied = desiredSpeed
+                }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "adjustSyncTempo error: ${t.message}")
@@ -1653,16 +1842,17 @@ class AudioPlayerManager(
 
     fun syncPlay() {
         scope.launch(Dispatchers.Main.immediate) {
-            val player = mediaPlayer
+            val player = synchronized(mediaPlayerLock) { mediaPlayer }
             val curSong = _state.value.currentSong
-            if (player != null) {
-                try {
-                    if (!player.isPlaying) player.start()
+            if (player != null && !releasedPlayers.contains(player)) {
+                val started = withSpecificPlayerIfActive(player) { p ->
+                    if (!p.isPlaying) p.start()
+                    true
+                } == true
+                if (started) {
                     _state.update { it.copy(isPlaying = true) }
                     startProgressTracker()
                     notifyServiceState(isPlaying = true)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "syncPlay error: ${t.message}")
                 }
             } else if (preparingTrackKey.isEmpty() && curSong != null && curSong.id != -999L) {
                 playSong(curSong, autoPlay = true, isSyncCommand = true)
@@ -1675,9 +1865,8 @@ class AudioPlayerManager(
 
     fun syncPause() {
         scope.launch(Dispatchers.Main.immediate) {
-            val player = mediaPlayer
-            try {
-                if (lastSyncSpeedApplied != 1.0f && player != null) {
+            withActivePlayer { player ->
+                if (lastSyncSpeedApplied != 1.0f) {
                     try {
                         val params = player.playbackParams
                         params.speed = 1.0f
@@ -1686,10 +1875,10 @@ class AudioPlayerManager(
                     } catch (_: Throwable) {}
                     lastSyncSpeedApplied = 1.0f
                 }
-                if (player?.isPlaying == true) {
+                if (player.isPlaying) {
                     player.pause()
                 }
-            } catch (_: Throwable) {}
+            }
             _state.update { it.copy(isPlaying = false) }
             stopProgressTracker()
             stopVirtualProgressTracker()
@@ -1705,7 +1894,7 @@ class AudioPlayerManager(
 
         isUserInitiatedPlay = true
         val current = _state.value.currentSong
-        val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
+        val isCurrentlyPlaying = _state.value.isPlaying || (withActivePlayer { it.isPlaying } == true)
         val shouldAutoPlay = forceAutoPlay ?: isCurrentlyPlaying
         val nextSong: Song = synchronized(playlistLock) {
             if (playlist.isEmpty()) return
@@ -1762,13 +1951,9 @@ class AudioPlayerManager(
         }
 
         isUserInitiatedPlay = true
-        val isCurrentlyPlaying = _state.value.isPlaying || (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false })
+        val isCurrentlyPlaying = _state.value.isPlaying || (withActivePlayer { it.isPlaying } == true)
         val shouldAutoPlay = forceAutoPlay ?: isCurrentlyPlaying
-        val currentPosition = try {
-            mediaPlayer?.currentPosition ?: 0
-        } catch (t: Throwable) {
-            0
-        }
+        val currentPosition = withActivePlayer { it.currentPosition } ?: 0
         if (currentPosition > 3000) {
             seekTo(0L)
             return
@@ -1876,13 +2061,18 @@ class AudioPlayerManager(
                     Log.w(TAG, "Suppressed play() on party guest: current song is not the active party track!")
                     return@launch
                 }
-                val player = mediaPlayer
-                if (player != null) {
+                val player = synchronized(mediaPlayerLock) { mediaPlayer }
+                if (player != null && !releasedPlayers.contains(player)) {
                     try {
-                        if (!player.isPlaying) player.start()
-                        _state.update { it.copy(isPlaying = true) }
-                        startProgressTracker()
-                        notifyServiceState(isPlaying = true)
+                        val started = withSpecificPlayerIfActive(player) { p ->
+                            if (!p.isPlaying) p.start()
+                            true
+                        } == true
+                        if (started) {
+                            _state.update { it.copy(isPlaying = true) }
+                            startProgressTracker()
+                            notifyServiceState(isPlaying = true)
+                        }
                     } catch (t: Throwable) {
                         Log.w(TAG, "Party guest play error: ${t.message}")
                     }
@@ -1914,18 +2104,24 @@ class AudioPlayerManager(
             } else {
                 currentPositionMsNow
             }
-            val player = mediaPlayer
-            if (player == null) {
+            val player = synchronized(mediaPlayerLock) { mediaPlayer }
+            if (player == null || releasedPlayers.contains(player)) {
                 isUserInitiatedPlay = true
                 playSong(current, autoPlay = true, initialPositionMs = resumePosMs)
                 return@launch
             }
             try {
+                isUserInitiatedPlay = true
                 requestAudioFocus()
-                if (!player.isPlaying) {
-                    player.start()
+                val sessionId = withSpecificPlayerIfActive(player) { p ->
+                    if (!p.isPlaying) {
+                        p.start()
+                    }
+                    try { p.audioSessionId } catch (_: Throwable) { 0 }
+                } ?: run {
+                    playSong(current, autoPlay = true, initialPositionMs = resumePosMs)
+                    return@launch
                 }
-                val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
                 if (sessionId > 0 && currentAttachedAudioSessionId != sessionId) {
                     initAudioEffects(sessionId)
                 }
@@ -1953,13 +2149,10 @@ class AudioPlayerManager(
 
     fun pause() {
         scope.launch(Dispatchers.Main.immediate) {
-            val player = mediaPlayer
-            try {
-                if (player?.isPlaying == true) {
-                    player.pause()
+            withActivePlayer { p ->
+                if (p.isPlaying) {
+                    p.pause()
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to pause player", e)
             }
             _state.update { it.copy(isPlaying = false) }
             stopProgressTracker()
@@ -1992,7 +2185,8 @@ class AudioPlayerManager(
         dur: Long = currentDurationMsNow
     ) {
         if (song == null) return
-        if (!isPlaying && !MediaPlaybackService.isServiceRunning) return
+        val serviceActive = MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive
+        if (!isPlaying && !serviceActive) return
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             MediaPlaybackService.startOrUpdate(
                 context = context,
@@ -2003,6 +2197,7 @@ class AudioPlayerManager(
             )
         } else {
             scope.launch(Dispatchers.Main.immediate) {
+                if (!isPlaying && !(MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive)) return@launch
                 MediaPlaybackService.startOrUpdate(
                     context = context,
                     song = song,
@@ -2027,20 +2222,26 @@ class AudioPlayerManager(
                 rewindJob?.cancel()
                 rewindJob = null
                 _state.update { it.copy(isFastForwarding = true, isRewinding = false) }
-                val player = mediaPlayer ?: return@launch
-                if (!player.isPlaying) {
-                    player.start()
+                val startedHere = withActivePlayer { player ->
+                    var didStart = false
+                    if (!player.isPlaying) {
+                        player.start()
+                        didStart = true
+                    }
+                    val params = try {
+                        player.playbackParams
+                    } catch (_: Throwable) {
+                        PlaybackParams()
+                    }
+                    params.speed = 2.0f
+                    player.playbackParams = params
+                    didStart
+                }
+                if (startedHere == true) {
                     _state.update { it.copy(isPlaying = true) }
                     startProgressTracker()
                     notifyServiceState(isPlaying = true)
                 }
-                val params = try {
-                    player.playbackParams
-                } catch (e: Throwable) {
-                    PlaybackParams()
-                }
-                params.speed = 2.0f
-                player.playbackParams = params
             } catch (t: Throwable) {
                 Log.e(TAG, "startFastForward error: ${t.message}")
             }
@@ -2055,17 +2256,23 @@ class AudioPlayerManager(
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 _state.update { it.copy(isFastForwarding = false) }
-                val player = mediaPlayer ?: return@launch
-                val params = try {
-                    player.playbackParams
-                } catch (e: Throwable) {
-                    PlaybackParams()
+                val startedHere = withActivePlayer { player ->
+                    val params = try {
+                        player.playbackParams
+                    } catch (_: Throwable) {
+                        PlaybackParams()
+                    }
+                    params.speed = _state.value.playbackSpeed
+                    params.pitch = _state.value.playbackPitch
+                    player.playbackParams = params
+                    if (!player.isPlaying && _state.value.currentSong != null) {
+                        player.start()
+                        true
+                    } else {
+                        false
+                    }
                 }
-                params.speed = _state.value.playbackSpeed
-                params.pitch = _state.value.playbackPitch
-                player.playbackParams = params
-                if (!player.isPlaying && _state.value.currentSong != null) {
-                    player.start()
+                if (startedHere == true) {
                     _state.update { it.copy(isPlaying = true) }
                     startProgressTracker()
                     notifyServiceState(isPlaying = true)
@@ -2090,28 +2297,29 @@ class AudioPlayerManager(
 
     fun applyPlaybackParams() {
         try {
-            val player = mediaPlayer ?: return
-            if (!player.isPlaying && !_state.value.isPlaying) {
-                return
+            withActivePlayer { player ->
+                if (!player.isPlaying && !_state.value.isPlaying) {
+                    return@withActivePlayer
+                }
+                val current = _state.value
+                val params = try {
+                    player.playbackParams
+                } catch (_: Throwable) {
+                    PlaybackParams()
+                }
+                val targetSpeed = if (isPartyGuest()) {
+                    1.0f
+                } else if (current.isFastForwarding) {
+                    2.0f
+                } else {
+                    current.playbackSpeed
+                }
+                val targetPitch = if (isPartyGuest()) 1.0f else current.playbackPitch
+                params.speed = targetSpeed
+                params.pitch = targetPitch
+                player.playbackParams = params
+                Log.d(TAG, "Applied playbackParams: speed=$targetSpeed, pitch=$targetPitch")
             }
-            val current = _state.value
-            val params = try {
-                player.playbackParams
-            } catch (e: Throwable) {
-                PlaybackParams()
-            }
-            val targetSpeed = if (isPartyGuest()) {
-                1.0f
-            } else if (current.isFastForwarding) {
-                2.0f
-            } else {
-                current.playbackSpeed
-            }
-            val targetPitch = if (isPartyGuest()) 1.0f else current.playbackPitch
-            params.speed = targetSpeed
-            params.pitch = targetPitch
-            player.playbackParams = params
-            Log.d(TAG, "Applied playbackParams: speed=$targetSpeed, pitch=$targetPitch")
         } catch (t: Throwable) {
             Log.w(TAG, "applyPlaybackParams error: ${t.message}")
         }
@@ -2127,27 +2335,25 @@ class AudioPlayerManager(
             try {
                 rewindJob?.cancel()
                 _state.update { it.copy(isRewinding = true, isFastForwarding = false) }
-                val player = mediaPlayer ?: return@launch
-
-                // Ensure normal playback speed
-                try {
-                    val params = player.playbackParams
-                    if (params.speed != 1.0f) {
-                        params.speed = 1.0f
-                        player.playbackParams = params
-                    }
-                } catch (e: Throwable) {}
+                withActivePlayer { player ->
+                    try {
+                        val params = player.playbackParams
+                        if (params.speed != 1.0f) {
+                            params.speed = 1.0f
+                            player.playbackParams = params
+                        }
+                    } catch (_: Throwable) {}
+                } ?: return@launch
 
                 rewindJob = scope.launch(Dispatchers.Main.immediate) {
                     while (isActive) {
-                        val p = mediaPlayer
-                        if (p != null) {
-                            val cur = try { p.currentPosition.toLong() } catch (e: Throwable) { _progressState.value.positionMs }
-                            // Step backward by 1500ms every 120ms (~12.5x rewind rate)
-                            val target = (cur - 1500L).coerceAtLeast(0L)
-                            try {
-                                p.seekTo(target.toInt())
-                            } catch (e: Throwable) {}
+                        val target = withActivePlayer { p ->
+                            val cur = try { p.currentPosition.toLong() } catch (_: Throwable) { _progressState.value.positionMs }
+                            val t = (cur - 1500L).coerceAtLeast(0L)
+                            try { p.seekTo(t.toInt()) } catch (_: Throwable) {}
+                            t
+                        }
+                        if (target != null) {
                             syncProgress(target, _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs))
                             if (target <= 0L) {
                                 break
@@ -2172,16 +2378,22 @@ class AudioPlayerManager(
                 rewindJob?.cancel()
                 rewindJob = null
                 _state.update { it.copy(isRewinding = false) }
-                val player = mediaPlayer ?: return@launch
-                try {
-                    val params = player.playbackParams
-                    if (params.speed != 1.0f) {
-                        params.speed = 1.0f
-                        player.playbackParams = params
+                val startedHere = withActivePlayer { player ->
+                    try {
+                        val params = player.playbackParams
+                        if (params.speed != 1.0f) {
+                            params.speed = 1.0f
+                            player.playbackParams = params
+                        }
+                    } catch (_: Throwable) {}
+                    if (!player.isPlaying && _state.value.currentSong != null) {
+                        player.start()
+                        true
+                    } else {
+                        false
                     }
-                } catch (e: Throwable) {}
-                if (!player.isPlaying && _state.value.currentSong != null) {
-                    player.start()
+                }
+                if (startedHere == true) {
                     _state.update { it.copy(isPlaying = true) }
                     startProgressTracker()
                     notifyServiceState(isPlaying = true)
@@ -2224,7 +2436,8 @@ class AudioPlayerManager(
             val playableRemaining = remaining.filter {
                 it.isDemoTrack || it.id < 0L || it.id == 999999L || it.id == 888888L || !isTrackSourceMissing(it)
             }
-            val isForegroundOrServiceActive = FloatingPlayerService.isAppInForeground || MediaPlaybackService.isServiceRunning
+            val isForegroundOrServiceActive = FloatingPlayerService.isAppInForeground ||
+                (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive)
             if (playableRemaining.isNotEmpty() && shouldAutoAdvance && isUserInitiatedPlay && consecutiveErrorSkipCount < 6 && isForegroundOrServiceActive) {
                 consecutiveErrorSkipCount++
                 synchronized(playlistLock) {
@@ -2247,13 +2460,14 @@ class AudioPlayerManager(
                         isFastForwarding = false,
                         isRewinding = false,
                         durationMs = fallbackDur,
-                        currentPositionMs = 0L
+                        currentPositionMs = 0L,
+                        audioSessionId = 0
                     )
                 }
                 VolumeOverlayManager.getInstance(context).onPlaybackStateChanged(false)
                 if (fallbackSong == null) {
                     MediaPlaybackService.stop(context)
-                } else if (MediaPlaybackService.isServiceRunning) {
+                } else if (MediaPlaybackService.isServiceRunning && MediaPlaybackService.isForegroundActive) {
                     notifyServiceState(song = fallbackSong, isPlaying = false, pos = 0L, dur = fallbackDur)
                 }
             }
@@ -2294,11 +2508,14 @@ class AudioPlayerManager(
             when (_state.value.repeatMode) {
                 RepeatMode.ONE -> {
                     seekTo(0L)
-                    try {
-                        mediaPlayer?.start()
+                    val restarted = withActivePlayer {
+                        it.start()
+                        true
+                    } == true
+                    if (restarted) {
                         _state.update { it.copy(isPlaying = true, playSessionId = it.playSessionId + 1) }
                         notifyServiceState(isPlaying = true)
-                    } catch (_: Throwable) {}
+                    }
                 }
                 RepeatMode.ALL -> {
                     playNext(forceAutoPlay = true)
@@ -2333,8 +2550,8 @@ class AudioPlayerManager(
                 // Already safely attached to active audioSessionId. DO NOT recreate session or tear down playback!
                 return
             }
-            currentAttachedAudioSessionId = audioSessionId
             releaseEffectsLocked()
+            currentAttachedAudioSessionId = audioSessionId
 
             // 1. Hardware 3D Virtualizer Surround (Priority 0 is standard Android user-space priority)
             if (isVirtualizerSupported) {
@@ -2505,28 +2722,28 @@ class AudioPlayerManager(
         lastAcousticActive = isEnabled
 
         if (isSwitchingTrack) return
-        val player = mediaPlayer ?: return
-        val session = try { player.audioSessionId } catch (e: Exception) { 0 }
+        val player = synchronized(mediaPlayerLock) { mediaPlayer } ?: return
+        val session = withSpecificPlayerIfActive(player) { it.audioSessionId } ?: 0
         if (session <= 0) return
 
         scope.launch(Dispatchers.Default) {
-            if (mediaPlayer !== player || isSwitchingTrack) return@launch
+            if (mediaPlayer !== player || isSwitchingTrack || releasedPlayers.contains(player)) return@launch
             val isAutoRotating = _state.value.autoRotateEnabled
             // Only duck when not in active 360 rotation to keep panning ticker smooth
             if (!isAutoRotating) {
                 withContext(Dispatchers.Main.immediate) {
-                    if (mediaPlayer === player && !isSwitchingTrack) {
-                        try { player.setVolume(0.7f, 0.7f) } catch (_: Exception) {}
+                    if (!isSwitchingTrack) {
+                        withSpecificPlayerIfActive(player) { it.setVolume(0.7f, 0.7f) }
                     }
                 }
                 delay(10)
             }
 
-            if (mediaPlayer !== player || isSwitchingTrack) return@launch
+            if (mediaPlayer !== player || isSwitchingTrack || releasedPlayers.contains(player)) return@launch
 
             try {
                 synchronized(effectsLock) {
-                    if (mediaPlayer !== player || isSwitchingTrack) return@synchronized
+                    if (mediaPlayer !== player || isSwitchingTrack || releasedPlayers.contains(player)) return@synchronized
                     if (presetReverb == null) {
                         try {
                             presetReverb = PresetReverb(0, session)
@@ -2551,18 +2768,18 @@ class AudioPlayerManager(
                     0.0f
                 }
                 withContext(Dispatchers.Main.immediate) {
-                    if (mediaPlayer === player && !isSwitchingTrack) {
-                        try { player.setAuxEffectSendLevel(sendLevel) } catch (_: Exception) {}
+                    if (!isSwitchingTrack) {
+                        withSpecificPlayerIfActive(player) { it.setAuxEffectSendLevel(sendLevel) }
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Reverb update failed safely: ${e.message}")
             }
 
-            if (!isAutoRotating && mediaPlayer === player && !isSwitchingTrack) {
+            if (!isAutoRotating && mediaPlayer === player && !isSwitchingTrack && !releasedPlayers.contains(player)) {
                 delay(10)
                 withContext(Dispatchers.Main.immediate) {
-                    if (mediaPlayer === player && !isSwitchingTrack) {
+                    if (mediaPlayer === player && !isSwitchingTrack && !releasedPlayers.contains(player)) {
                         try {
                             val currentPan = if (_state.value.manualPan != 0f) {
                                 _state.value.manualPan
@@ -2603,9 +2820,9 @@ class AudioPlayerManager(
 
     private fun applySpatialSettings() {
         if (isSwitchingTrack) return
-        val player = mediaPlayer
+        val player = synchronized(mediaPlayerLock) { mediaPlayer }
         if (currentAttachedAudioSessionId <= 0 && player != null && _state.value.isPlaying) {
-            val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
+            val sessionId = withSpecificPlayerIfActive(player) { it.audioSessionId } ?: 0
             if (sessionId > 0) {
                 initAudioEffects(sessionId)
             }
@@ -2617,7 +2834,7 @@ class AudioPlayerManager(
 
         try {
             synchronized(effectsLock) {
-                if (isSwitchingTrack || mediaPlayer == null) return@synchronized
+                if (isSwitchingTrack || mediaPlayer == null || (player != null && releasedPlayers.contains(player))) return@synchronized
                 virtualizer?.let {
                     it.enabled = s.virtualizerEnabled
                     if (it.strengthSupported && s.virtualizerEnabled) {
@@ -2678,9 +2895,7 @@ class AudioPlayerManager(
         if (isReverbActive || lastAcousticActive) {
             applyAcousticEnvironment(mapEnvironmentToPresetIndex(s.spatialEnvironment), isReverbActive)
             if (isReverbActive && shouldSendReverbAux && !isSwitchingTrack) {
-                try {
-                    mediaPlayer?.setAuxEffectSendLevel(s.spatialEnvironment.wetMix.coerceIn(0.0f, 1.0f))
-                } catch (t: Throwable) {}
+                withActivePlayer { it.setAuxEffectSendLevel(s.spatialEnvironment.wetMix.coerceIn(0.0f, 1.0f)) }
             }
         }
 
@@ -2716,9 +2931,9 @@ class AudioPlayerManager(
 
     private fun applyEqualizerBandsInternal() {
         if (isSwitchingTrack) return
-        val player = mediaPlayer ?: return
+        val player = synchronized(mediaPlayerLock) { mediaPlayer } ?: return
         if (currentAttachedAudioSessionId <= 0 && _state.value.isPlaying) {
-            val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
+            val sessionId = withSpecificPlayerIfActive(player) { it.audioSessionId } ?: 0
             if (sessionId > 0) {
                 initAudioEffects(sessionId)
             }
@@ -2728,7 +2943,7 @@ class AudioPlayerManager(
         val eqState = currentState.equalizerState
 
         synchronized(effectsLock) {
-            if (mediaPlayer !== player || isSwitchingTrack) return@synchronized
+            if (mediaPlayer !== player || isSwitchingTrack || releasedPlayers.contains(player)) return@synchronized
 
             // 1. Hardware Equalizer multi-band mapping
             val eq = hardwareEqualizer
@@ -3306,17 +3521,17 @@ class AudioPlayerManager(
     fun applyNaasir3dAudioEffect() {
         val s = _state.value.naasir3dState
         if (isSwitchingTrack) return
-        val player = mediaPlayer ?: return
-        val session = try { player.audioSessionId } catch (_: Throwable) { 0 }
+        val player = synchronized(mediaPlayerLock) { mediaPlayer } ?: return
+        val session = withSpecificPlayerIfActive(player) { it.audioSessionId } ?: 0
         if (session <= 0) return
 
         scope.launch(Dispatchers.Default) {
             try {
-                if (mediaPlayer !== player || isSwitchingTrack) return@launch
+                if (mediaPlayer !== player || isSwitchingTrack || releasedPlayers.contains(player)) return@launch
                 if (s.isEnabled) {
                     // 1. Hardware Reverb (PresetReverb priority for 100% device compatibility and massive acoustic impact)
                     val reverbId: Int? = synchronized(effectsLock) {
-                        if (mediaPlayer !== player || isSwitchingTrack) return@synchronized null
+                        if (mediaPlayer !== player || isSwitchingTrack || releasedPlayers.contains(player)) return@synchronized null
                         if (presetReverb == null) {
                             try {
                                 presetReverb = PresetReverb(0, 0)
@@ -3349,13 +3564,13 @@ class AudioPlayerManager(
                         idOut
                     }
 
-                    if (reverbId != null && mediaPlayer === player && !isSwitchingTrack) {
+                    if (reverbId != null && mediaPlayer === player && !isSwitchingTrack && !releasedPlayers.contains(player)) {
                         withContext(Dispatchers.Main.immediate) {
-                            if (mediaPlayer === player && !isSwitchingTrack) {
-                                try {
-                                    player.attachAuxEffect(reverbId)
+                            if (!isSwitchingTrack) {
+                                withSpecificPlayerIfActive(player) {
+                                    it.attachAuxEffect(reverbId)
                                     isReverbAuxAttached = true
-                                } catch (_: Throwable) {}
+                                }
                             }
                         }
                     }
@@ -3374,12 +3589,10 @@ class AudioPlayerManager(
                     val effectiveSendLevel = if (s.mix <= 0.005f) 0.0f else {
                         (basePresetSend * (0.6f + knobSendMod)).coerceIn(0.15f, 1.0f)
                     }
-                    if (mediaPlayer === player && !isSwitchingTrack) {
+                    if (mediaPlayer === player && !isSwitchingTrack && !releasedPlayers.contains(player)) {
                         withContext(Dispatchers.Main.immediate) {
-                            if (mediaPlayer === player && !isSwitchingTrack) {
-                                try {
-                                    player.setAuxEffectSendLevel(effectiveSendLevel)
-                                } catch (_: Throwable) {}
+                            if (!isSwitchingTrack) {
+                                withSpecificPlayerIfActive(player) { it.setAuxEffectSendLevel(effectiveSendLevel) }
                             }
                         }
                     }
@@ -3526,11 +3739,13 @@ class AudioPlayerManager(
                         if (!_state.value.delayEnabled) {
                             stereoDelayProcessor.isEnabled = false
                         }
-                        if (mediaPlayer === player && !isSwitchingTrack) {
+                        if (mediaPlayer === player && !isSwitchingTrack && !releasedPlayers.contains(player)) {
                             withContext(Dispatchers.Main.immediate) {
-                                if (mediaPlayer === player && !isSwitchingTrack) {
-                                    try { player.setAuxEffectSendLevel(0.0f) } catch (_: Throwable) {}
-                                    applyVolumePan(pan = _state.value.manualPan, depth = 1.0f, immediate = true)
+                                if (!isSwitchingTrack) {
+                                    withSpecificPlayerIfActive(player) { it.setAuxEffectSendLevel(0.0f) }
+                                    if (mediaPlayer === player) {
+                                        applyVolumePan(pan = _state.value.manualPan, depth = 1.0f, immediate = true)
+                                    }
                                 }
                             }
                         }
@@ -3699,9 +3914,7 @@ class AudioPlayerManager(
         }
         applySpatialSettings()
         applyEqualizerBands()
-        try {
-            mediaPlayer?.setVolume(1.0f, 1.0f)
-        } catch (t: Throwable) {}
+        withActivePlayer { it.setVolume(1.0f, 1.0f) }
     }
 
     fun restoreSavedSettings(
@@ -3822,7 +4035,9 @@ class AudioPlayerManager(
                         }
 
                         // Stereo Ping-Pong cross-feed modulation (alternating delay taps between earphones)
-                        val curPosMs = try { mediaPlayer?.currentPosition?.toLong() ?: 0L } catch (e: Throwable) { 0L }
+                        val curPosMs = if (!isSwitchingTrack) {
+                            withActivePlayer { it.currentPosition.toLong() } ?: 0L
+                        } else 0L
                         val pingPongOffset = if (currentState.delayEnabled) {
                             stereoDelayProcessor.calculatePingPongPanOffset(curPosMs)
                         } else {
@@ -3843,9 +4058,8 @@ class AudioPlayerManager(
                         }
 
                         // Apply volume pan to MediaPlayer if playing
-                        val player = mediaPlayer
-                        val isPlaying = try { player?.isPlaying == true } catch (_: Throwable) { false }
-                        if (player != null && (isPlaying || currentState.isPlaying) && !isSwitchingTrack) {
+                        val isPlaying = if (!isSwitchingTrack) (withActivePlayer { it.isPlaying } == true) else false
+                        if (!isSwitchingTrack && (isPlaying || currentState.isPlaying) && synchronized(mediaPlayerLock) { mediaPlayer } != null) {
                             applyVolumePan(
                                 pan = effectivePan,
                                 depth = depthFactor * elevationFactor * envDepthFactor,
@@ -3853,10 +4067,13 @@ class AudioPlayerManager(
                             )
                         }
                     } else if (currentState.delayEnabled || currentState.naasir3dState.isEnabled) {
-                        val player = mediaPlayer
-                        val isPlaying = try { player?.isPlaying == true } catch (_: Throwable) { false }
-                        if (player != null && (isPlaying || currentState.isPlaying) && !isSwitchingTrack) {
-                            val curPosMs = try { player.currentPosition.toLong() } catch (e: Throwable) { 0L }
+                        val snap = if (!isSwitchingTrack) {
+                            withActivePlayer { p ->
+                                p.isPlaying to p.currentPosition.toLong()
+                            }
+                        } else null
+                        if (snap != null && (snap.first || currentState.isPlaying) && !isSwitchingTrack) {
+                            val curPosMs = snap.second
                             val s = currentState.naasir3dState
                             val isAuditorium = s.isEnabled && s.selectedPreset == Naasir3dPreset.AUDITORIUM
                             val isEcho = s.isEnabled && s.selectedPreset == Naasir3dPreset.ECHO
@@ -3929,14 +4146,11 @@ class AudioPlayerManager(
             smoothedRightGain = finalTargetRight
             lastAppliedLeftGain = finalTargetLeft
             lastAppliedRightGain = finalTargetRight
-            try {
-                val player = mediaPlayer
-                if (player != null && !isSwitchingTrack) {
+            if (!isSwitchingTrack) {
+                withActivePlayer { player ->
                     player.setVolume(finalTargetLeft, finalTargetRight)
                     lastVolumeAppliedTimeMs = System.currentTimeMillis()
                 }
-            } catch (t: Throwable) {
-                // Player may be in transition
             }
         }
     }
@@ -3973,16 +4187,13 @@ class AudioPlayerManager(
                 (timeSinceLastVolume >= 50L && (diffL > 0.003f || diffR > 0.003f))
 
         if (shouldApply) {
-            try {
-                val player = mediaPlayer
-                if (player != null && !isSwitchingTrack) {
+            if (!isSwitchingTrack) {
+                withActivePlayer { player ->
                     player.setVolume(smoothedLeftGain, smoothedRightGain)
                     lastAppliedLeftGain = smoothedLeftGain
                     lastAppliedRightGain = smoothedRightGain
                     lastVolumeAppliedTimeMs = now
                 }
-            } catch (t: Throwable) {
-                // Player state transition
             }
             return true
         }
@@ -3998,16 +4209,29 @@ class AudioPlayerManager(
                     continue
                 }
                 try {
-                    val player = mediaPlayer
-                    val realIsPlaying = try { player?.isPlaying == true } catch (_: Exception) { false }
+                    val isVirtualSong = _state.value.currentSong?.id == -999L
+                    val poll = withActivePlayer { player ->
+                        val playing = player.isPlaying
+                        if (playing) {
+                            val pos = player.currentPosition.toLong()
+                            val dur = if (isVirtualSong) {
+                                _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs)
+                            } else {
+                                player.duration.toLong().coerceAtLeast(pos)
+                            }
+                            Triple(true, pos, dur)
+                        } else {
+                            Triple(false, 0L, 0L)
+                        }
+                    }
+                    val realIsPlaying = poll?.first == true
                     if (_state.value.isPlaying != realIsPlaying) {
                         _state.update { it.copy(isPlaying = realIsPlaying) }
                         notifyServiceState(isPlaying = realIsPlaying)
                     }
-                    if (player != null && realIsPlaying) {
-                        val pos = player.currentPosition.toLong()
-                        val isVirtualSong = _state.value.currentSong?.id == -999L
-                        val dur = if (isVirtualSong) _progressState.value.durationMs.coerceAtLeast(_state.value.durationMs) else player.duration.toLong().coerceAtLeast(pos)
+                    if (poll != null && realIsPlaying) {
+                        val pos = poll.second
+                        val dur = poll.third
                         syncProgress(pos, dur)
 
                         // Periodically persist playback position (~2s) so swipe-kill / process death retains exact timestamp
@@ -4069,16 +4293,7 @@ class AudioPlayerManager(
     ) {
         // If a physical MediaPlayer was previously playing or loaded, stop and release it completely
         // so it cannot continue playing an old track or local audio in the background!
-        val activePlayer = mediaPlayer
-        if (activePlayer != null) {
-            try {
-                if (activePlayer.isPlaying) activePlayer.pause()
-                activePlayer.stop()
-                activePlayer.reset()
-                activePlayer.release()
-            } catch (_: Throwable) {}
-            mediaPlayer = null
-        }
+        releaseCurrentMediaPlayerSafe()
 
         val current = _state.value.currentSong
         val isTrackChanged = current?.id != -999L || current.title != title
@@ -4102,7 +4317,8 @@ class AudioPlayerManager(
                     durationMs = safeDur,
                     currentPositionMs = safePos,
                     isPlaying = isPlaying,
-                    playSessionId = it.playSessionId + 1
+                    playSessionId = it.playSessionId + 1,
+                    audioSessionId = 0
                 )
             }
         } else {
@@ -4209,15 +4425,15 @@ class AudioPlayerManager(
         progressJob?.cancel()
         autoRotateJob?.cancel()
         rewindJob?.cancel()
-        val oldPlayer = mediaPlayer
-        mediaPlayer = null
-        releaseEffects()
-        if (oldPlayer != null) {
-            try { oldPlayer.setOnErrorListener(null) } catch (_: Throwable) {}
-            try { oldPlayer.setOnCompletionListener(null) } catch (_: Throwable) {}
-            try { oldPlayer.stop() } catch (_: Throwable) {}
-            try { oldPlayer.release() } catch (_: Throwable) {}
+        try {
+            activeReleaseJob?.cancel()
+            activeReleaseJob = null
+        } catch (_: Throwable) {}
+        val (oldPlayer, detachedEffects) = detachCurrentPlayerAndEffects()
+        synchronized(effectsLock) {
+            releaseDetachedEffects(detachedEffects)
         }
+        releaseMediaPlayerInstance(oldPlayer)
         try {
             scope.cancel()
         } catch (_: Throwable) {}

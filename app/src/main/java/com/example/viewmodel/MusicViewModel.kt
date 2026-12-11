@@ -1030,11 +1030,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun showToastMainSafe(message: String) {
+        viewModelScope.launch(Dispatchers.Main) {
+            try {
+                Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private suspend fun showToastSafe(message: String) {
+        withContext(Dispatchers.Main) {
+            try {
+                Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {}
+        }
+    }
+
     fun deleteSong(songId: Long) {
         if (!activeDeleteSongIds.add(songId)) return
+        silentSyncJob?.cancel()
         viewModelScope.launch {
             try {
                 val targetSong = _songs.value.find { it.id == songId }
+                    ?: patchedSongsFlow.value.find { it.id == songId }
                     ?: playerManager.state.value.currentSong?.takeIf { it.id == songId }
                     ?: return@launch
 
@@ -1062,19 +1080,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     is DeviceDeleteResult.Failed -> {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(getApplication(), result.message, Toast.LENGTH_SHORT).show()
-                        }
+                        showToastSafe(result.message)
                     }
                 }
             } catch (t: Throwable) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        getApplication(),
-                        t.message ?: "Unable to delete song from device",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                showToastSafe(t.message ?: "Unable to delete song from device")
             } finally {
                 activeDeleteSongIds.remove(songId)
             }
@@ -1086,18 +1096,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onDeleteConsentResult(granted: Boolean, failureReason: String? = null) {
+        silentSyncJob?.cancel()
         val ctx = pendingDeleteContext ?: return
-        pendingDeleteContext = null
-        _pendingDeletePrompt.value = null
 
         if (!granted) {
+            pendingDeleteContext = null
+            _pendingDeletePrompt.value = null
             val msg = failureReason ?: "Permission denied to delete ${ctx.song.title}"
-            Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+            showToastMainSafe(msg)
             return
         }
 
+        // Register in activeDeleteSongIds synchronously BEFORE clearing pendingDeleteContext so
+        // MediaContentObserver / MainActivity.onResume() cannot race syncNewSongsSilently().
+        activeDeleteSongIds.add(ctx.song.id)
+        pendingDeleteContext = null
+        _pendingDeletePrompt.value = null
+
         viewModelScope.launch {
-            activeDeleteSongIds.add(ctx.song.id)
             try {
                 val outcome = withContext(Dispatchers.IO) {
                     if (ctx.requiresRetryDelete) {
@@ -1116,12 +1132,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     is DeviceDeleteResult.Failed -> {
-                        Toast.makeText(getApplication(), outcome.message, Toast.LENGTH_SHORT).show()
+                        showToastSafe(outcome.message)
                     }
                     is DeviceDeleteResult.RequiresUserConsent -> {
-                        Toast.makeText(getApplication(), "Additional consent required to delete", Toast.LENGTH_SHORT).show()
+                        showToastSafe("Additional consent required to delete")
                     }
                 }
+            } catch (t: Throwable) {
+                showToastSafe(t.message ?: "Unable to delete song from device")
             } finally {
                 activeDeleteSongIds.remove(ctx.song.id)
             }
@@ -1129,14 +1147,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun completeSongDeletion(songId: Long, songTitle: String, wasPlayingTarget: Boolean) {
-        withContext(Dispatchers.IO) {
-            songRepository.finalizeSongDeletionFromDb(songId)
-        }
+        try {
+            withContext(Dispatchers.IO) {
+                songRepository.finalizeSongDeletionFromDb(songId)
+            }
+        } catch (_: Throwable) {}
         _songs.value = _songs.value.filter { it.id != songId }
-        playerManager.removeSong(songId, autoAdvanceIfWasPlaying = wasPlayingTarget)
-        withContext(Dispatchers.Main) {
-            Toast.makeText(getApplication(), "Deleted \"$songTitle\"", Toast.LENGTH_SHORT).show()
-        }
+        try {
+            playerManager.removeSong(songId, autoAdvanceIfWasPlaying = wasPlayingTarget)
+        } catch (_: Throwable) {}
+        showToastSafe("Deleted \"$songTitle\"")
     }
 
     fun isMusicPlaying(): Boolean = playerManager.state.value.isPlaying
