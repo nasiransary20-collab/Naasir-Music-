@@ -26,7 +26,6 @@ import com.example.model.AppButtonStyleSettings
 import com.example.model.AppNaturalTheme
 import com.example.model.AppTextEditSettings
 import com.example.model.ButtonSurfaceStyle
-import com.example.model.EqualizerState
 import com.example.model.RepeatMode
 import com.example.model.Song
 import com.example.model.compositeOver
@@ -44,7 +43,6 @@ import com.example.ui.greenhive.LocalIsGreenHive
 import com.example.ui.neon.LocalIsNeonUi
 import com.example.ui.neon.NeonNowPlayingScreen
 import com.example.ui.neon.NeonUiColorScheme
-import com.example.ui.screens.EqualizerScreen
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -224,43 +222,6 @@ class UiContrastAndToggleStateTest {
     }
 
     @Test
-    fun `equalizer sound enhancer header does not overlap switch under 145 percent text scale`() {
-        composeRule.mainClock.autoAdvance = false
-        val eqState = EqualizerState(
-            isEnabled = true
-        )
-        val largeText = AppTextEditSettings(
-            isEnabled = true,
-            textSizeScale = 1.45f,
-            useCustomTextColor = true,
-            textColorHex = 0xFFEF4444L
-        )
-        composeRule.setContent {
-            MaterialTheme(colorScheme = GreenHiveColorScheme) {
-                CompositionLocalProvider(
-                    LocalIsGreenHive provides true,
-                    LocalAppTextEditSettings provides largeText,
-                    LocalAppButtonStyleSettings provides AppButtonStyleSettings()
-                ) {
-                    Box(modifier = Modifier.width(320.dp)) {
-                        EqualizerScreen(
-                            equalizerState = eqState,
-                            onToggleEnabled = {}
-                        )
-                    }
-                }
-            }
-        }
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.onNodeWithTag("equalizer_primary_card").performClick()
-        composeRule.mainClock.advanceTimeBy(300L)
-        val switchBounds = composeRule.onNodeWithTag("equalizer_master_switch").getUnclippedBoundsInRoot()
-        val switchWidth = switchBounds.right - switchBounds.left
-        assertTrue("Equalizer master switch must have positive width", switchWidth > 20.dp)
-        assertTrue("Equalizer master switch must stay inside 320dp container", switchBounds.right <= 320.dp)
-    }
-
-    @Test
     fun `themed switches chips and active vs muted buttons render cleanly in Classic Light under extreme text settings`() =
         assertThemedControlsRenderCleanly("ClassicLight", isNeoLight = false, isNeonUi = false, isGreenHive = false)
 
@@ -383,5 +344,16 @@ class UiContrastAndToggleStateTest {
         assertTrue("$uiName swOn/swOff overlap", swOn.right <= swOff.left)
         assertTrue("$uiName btnOn/btnOff overlap", btnOn.right <= btnOff.left)
         assertTrue("$uiName chipOn/chipOff overlap", chipOn.right <= chipOff.left)
+    }
+
+    @Test
+    fun `first install defaults player UI design to Green Hive`() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val prefs = com.example.storage.SettingsPreferencesManager(app)
+        prefs.resetAllSettings()
+        org.junit.Assert.assertEquals("Green Hive", prefs.loadAlbumArtStyle())
+
+        val vm = com.example.viewmodel.MusicViewModel(app)
+        org.junit.Assert.assertEquals("Green Hive", vm.uiState.value.albumArtStyle)
     }
 }

@@ -51,9 +51,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import com.example.ui.components.AppThemedFilterChip
-import com.example.ui.components.appThemedSwitchColors
+import com.example.ui.components.AppThemedSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -92,6 +91,13 @@ import com.example.ui.components.NeoLightControlBox
 import com.example.ui.components.OutlinedButton
 import com.example.ui.components.Text
 import com.example.ui.components.springBounce
+import com.example.ui.astralui.AstralColors
+import com.example.ui.astralui.AstralControlBox
+import com.example.ui.astralui.LocalIsAstralUi
+import com.example.ui.glassmorf.GlassmorfColors
+import com.example.ui.glassmorf.GlassmorfControlBox
+import com.example.ui.glassmorf.LocalIsGlassmorfUi
+import com.example.ui.glassmorf.drawGlassCardBubbles
 import com.example.ui.greenhive.GreenHiveColors
 import com.example.ui.greenhive.GreenHiveControlBox
 import com.example.ui.greenhive.LocalIsGreenHive
@@ -573,21 +579,29 @@ private fun ButtonStyleLivePreviewCard(
     onReset: () -> Unit
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val activePreset = ButtonStylePreset.fromId(settings.presetId)
 
     val cardBg = when {
+        isGlassmorfUi -> GlassmorfColors.CharcoalGlassMid
+        isAstralUi -> AstralColors.CharcoalMid
         isGreenHive -> Color(0xFF131A07)
         isNeonUi -> Color(0xFF0D1428)
         else -> Color(0xFF0F172A)
     }
     val stageBrush = when {
+        isGlassmorfUi -> Brush.horizontalGradient(listOf(Color(0xFF12121A), Color(0xFF281F3A), Color(0xFF34224F)))
+        isAstralUi -> Brush.horizontalGradient(listOf(Color(0xFF131317), Color(0xFF23192B), Color(0xFF2B1C38)))
         isGreenHive -> Brush.horizontalGradient(listOf(Color(0xFF0E1404), Color(0xFF212D0B), Color(0xFF2F3F14)))
         isNeonUi -> Brush.horizontalGradient(listOf(Color(0xFF090E1E), Color(0xFF1A2242), Color(0xFF2B1C48)))
         else -> Brush.horizontalGradient(listOf(Color(0xFF0B1120), Color(0xFF1E293B), Color(0xFF273549)))
     }
     val headerAccent = settings.resolvePrimaryColor(
         when {
+            isGlassmorfUi -> GlassmorfColors.LuminousLilac
+            isAstralUi -> AstralColors.NeonPink
             isGreenHive -> GreenHiveColors.AcidLime
             isNeonUi -> NeonUiColors.CyanBright
             else -> MaterialTheme.colorScheme.primary
@@ -596,13 +610,24 @@ private fun ButtonStyleLivePreviewCard(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = cardBg,
+        color = if (isGlassmorfUi) Color.Transparent else cardBg,
         border = BorderStroke(1.2.dp, headerAccent.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("button_style_live_preview_card")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isGlassmorfUi) {
+                        Modifier
+                            .background(GlassmorfColors.FrostedCardBrush)
+                            .drawBehind { drawGlassCardBubbles(seed = 59, isHighlighted = true) }
+                    } else Modifier
+                )
+                .padding(14.dp)
+        ) {
             CompositionLocalProvider(LocalBypassAppButtonOverride provides true) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -632,8 +657,14 @@ private fun ButtonStyleLivePreviewCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     androidx.compose.material3.OutlinedButton(
                         onClick = onReset,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isGlassmorfUi) GlassmorfColors.AmethystViolet.copy(alpha = 0.45f)
+                            else Color.White.copy(alpha = 0.35f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (isGlassmorfUi) GlassmorfColors.InkPrimary else Color.White
+                        ),
                         modifier = Modifier.testTag("button_style_reset_all_button")
                     ) {
                         Icon(
@@ -800,12 +831,16 @@ private fun ButtonPresetGridCard(
     modifier: Modifier = Modifier
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
     val previewSettings = remember(preset) { preset.toSettings(enable = true) }
     val accent = Color(preset.buttonColorHex)
 
     val container = when {
+        isGlassmorfUi -> if (selected) GlassmorfColors.AmethystViolet.copy(alpha = 0.24f) else GlassmorfColors.FrostedDarkTop
+        isAstralUi -> if (selected) AstralColors.NeonPink.copy(alpha = 0.20f) else AstralColors.CardDarkTop
         isGreenHive -> if (selected) GreenHiveColors.AcidLime.copy(alpha = 0.20f) else GreenHiveColors.CardOliveTop
         isNeonUi -> if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.78f)
         isNeoLight -> if (selected) NeoLightColors.AccentBlue.copy(alpha = 0.12f) else NeoLightColors.CardTop
@@ -813,33 +848,31 @@ private fun ButtonPresetGridCard(
     }
     val borderCol = when {
         selected -> accent
+        isGlassmorfUi -> GlassmorfColors.SubtleGlassOutline
+        isAstralUi -> AstralColors.SubtleOutline
         isGreenHive -> GreenHiveColors.SageBorder
         isNeonUi -> Color.White.copy(alpha = 0.65f)
         isNeoLight -> NeoLightColors.LightBlueOutline.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val titleCol = when {
+        isGlassmorfUi -> GlassmorfColors.InkPrimary
+        isAstralUi -> AstralColors.InkPrimary
         isGreenHive -> GreenHiveColors.InkPrimary
         isNeonUi -> NeonUiColors.InkPrimary
         isNeoLight -> NeoLightColors.InkPrimary
         else -> MaterialTheme.colorScheme.onSurface
     }
     val subCol = when {
+        isGlassmorfUi -> GlassmorfColors.InkSecondary
+        isAstralUi -> AstralColors.InkSecondary
         isGreenHive -> GreenHiveColors.InkSecondary
         isNeonUi -> NeonUiColors.InkSecondary
         isNeoLight -> NeoLightColors.InkSecondary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Card(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("button_preset_card_${preset.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(if (selected) 1.7.dp else 1.dp, borderCol)
-    ) {
+    val cardBody: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -916,6 +949,25 @@ private fun ButtonPresetGridCard(
             }
         }
     }
+
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(
+            isHighlighted = selected,
+            bubbleSeed = preset.id.hashCode(),
+            onClick = onClick,
+            modifier = modifier.testTag("button_preset_card_${preset.id}")
+        ) { cardBody() }
+    } else {
+        Card(
+            modifier = modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .testTag("button_preset_card_${preset.id}"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = container),
+            border = BorderStroke(if (selected) 1.7.dp else 1.dp, borderCol)
+        ) { cardBody() }
+    }
 }
 
 @Composable
@@ -927,11 +979,15 @@ private fun SurfaceStyleCard(
     modifier: Modifier = Modifier
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
     val primary = previewSettings.resolvePrimaryColor(MaterialTheme.colorScheme.primary)
 
     val container = when {
+        isGlassmorfUi -> if (selected) GlassmorfColors.AmethystViolet.copy(alpha = 0.24f) else GlassmorfColors.FrostedDarkTop
+        isAstralUi -> if (selected) AstralColors.NeonPink.copy(alpha = 0.20f) else AstralColors.CardDarkTop
         isGreenHive -> if (selected) GreenHiveColors.AcidLime.copy(alpha = 0.20f) else GreenHiveColors.CardOliveTop
         isNeonUi -> if (selected) NeonUiColors.CyanBright.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.78f)
         isNeoLight -> if (selected) NeoLightColors.AccentBlue.copy(alpha = 0.12f) else NeoLightColors.CardTop
@@ -939,15 +995,7 @@ private fun SurfaceStyleCard(
     }
     val borderCol = if (selected) primary else MaterialTheme.colorScheme.outlineVariant
 
-    Card(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("button_surface_${surface.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderCol)
-    ) {
+    val surfaceBody: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -995,9 +1043,28 @@ private fun SurfaceStyleCard(
                 lineHeight = 13.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isGlassmorfUi) GlassmorfColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(
+            isHighlighted = selected,
+            bubbleSeed = surface.id.hashCode(),
+            onClick = onClick,
+            modifier = modifier.testTag("button_surface_${surface.id}")
+        ) { surfaceBody() }
+    } else {
+        Card(
+            modifier = modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick)
+                .testTag("button_surface_${surface.id}"),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = container),
+            border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderCol)
+        ) { surfaceBody() }
     }
 }
 
@@ -1010,9 +1077,13 @@ private fun ShapeStyleCard(
     modifier: Modifier = Modifier
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
     val container = when {
+        isGlassmorfUi -> if (selected) GlassmorfColors.AmethystViolet.copy(alpha = 0.24f) else GlassmorfColors.FrostedDarkTop
+        isAstralUi -> if (selected) AstralColors.NeonPink.copy(alpha = 0.20f) else AstralColors.CardDarkTop
         isGreenHive -> if (selected) GreenHiveColors.AcidLime.copy(alpha = 0.20f) else GreenHiveColors.CardOliveTop
         isNeonUi -> if (selected) NeonUiColors.CyanBright.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.78f)
         isNeoLight -> if (selected) NeoLightColors.AccentBlue.copy(alpha = 0.12f) else NeoLightColors.CardTop
@@ -1020,15 +1091,7 @@ private fun ShapeStyleCard(
     }
     val shape = shapeStyle.toShape()
 
-    Card(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("button_shape_${shapeStyle.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant)
-    ) {
+    val shapeBody: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1046,7 +1109,12 @@ private fun ShapeStyleCard(
                     text = shapeStyle.title,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isGreenHive) GreenHiveColors.InkPrimary else if (isNeonUi) NeonUiColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isGreenHive -> GreenHiveColors.InkPrimary
+                        isNeonUi -> NeonUiColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                 )
             }
             Text(
@@ -1054,9 +1122,28 @@ private fun ShapeStyleCard(
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isGlassmorfUi) GlassmorfColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(
+            isHighlighted = selected,
+            bubbleSeed = shapeStyle.id.hashCode(),
+            onClick = onClick,
+            modifier = modifier.testTag("button_shape_${shapeStyle.id}")
+        ) { shapeBody() }
+    } else {
+        Card(
+            modifier = modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick)
+                .testTag("button_shape_${shapeStyle.id}"),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = container),
+            border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant)
+        ) { shapeBody() }
     }
 }
 
@@ -1080,7 +1167,7 @@ private fun ButtonColorPickerCard(
         hexError = false
     }
 
-    ButtonSectionBox {
+    ButtonSectionBox(bubbleSeed = title.hashCode()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1196,16 +1283,22 @@ private fun ButtonStudioToggleCard(
     testTag: String
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
 
     val titleColor = when {
+        isGlassmorfUi -> GlassmorfColors.InkPrimary
+        isAstralUi -> AstralColors.InkPrimary
         isGreenHive -> GreenHiveColors.InkPrimary
         isNeonUi -> NeonUiColors.InkPrimary
         isNeoLight -> NeoLightColors.InkPrimary
         else -> MaterialTheme.colorScheme.onSurface
     }
     val subColor = when {
+        isGlassmorfUi -> GlassmorfColors.InkSecondary
+        isAstralUi -> AstralColors.InkSecondary
         isGreenHive -> GreenHiveColors.InkSecondary
         isNeonUi -> NeonUiColors.InkSecondary
         isNeoLight -> NeoLightColors.InkSecondary
@@ -1239,16 +1332,21 @@ private fun ButtonStudioToggleCard(
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
-            Switch(
+            AppThemedSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                colors = appThemedSwitchColors(),
                 modifier = Modifier.testTag(testTag)
             )
         }
     }
 
     when {
+        isGlassmorfUi -> GlassmorfControlBox(
+            isHighlighted = checked,
+            bubbleSeed = title.hashCode(),
+            modifier = Modifier.fillMaxWidth()
+        ) { RowBody() }
+        isAstralUi -> AstralControlBox(modifier = Modifier.fillMaxWidth()) { RowBody() }
         isGreenHive -> GreenHiveControlBox(modifier = Modifier.fillMaxWidth()) { RowBody() }
         isNeonUi -> NeonFrostedControlBox(modifier = Modifier.fillMaxWidth()) { RowBody() }
         isNeoLight -> NeoLightControlBox(modifier = Modifier.fillMaxWidth()) { RowBody() }
@@ -1261,12 +1359,23 @@ private fun ButtonStudioToggleCard(
 }
 
 @Composable
-private fun ButtonSectionBox(content: @Composable () -> Unit) {
+private fun ButtonSectionBox(
+    bubbleSeed: Int = 17,
+    content: @Composable () -> Unit
+) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
 
     when {
+        isGlassmorfUi -> GlassmorfControlBox(bubbleSeed = bubbleSeed, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp)) { content() }
+        }
+        isAstralUi -> AstralControlBox(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp)) { content() }
+        }
         isGreenHive -> GreenHiveControlBox(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) { content() }
         }
@@ -1294,6 +1403,8 @@ private fun ButtonSectionHeading(text: String) {
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.1.sp,
         color = when {
+            LocalIsGlassmorfUi.current -> GlassmorfColors.InkSecondary
+            LocalIsAstralUi.current -> AstralColors.InkSecondary
             LocalIsNeonUi.current -> NeonUiColors.InkSecondary
             LocalIsGreenHive.current -> GreenHiveColors.InkSecondary
             LocalIsNeoLight.current -> NeoLightColors.InkSecondary
@@ -1312,9 +1423,13 @@ private fun ButtonSliderControl(
     testTag: String
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
     val accent = when {
+        isGlassmorfUi -> GlassmorfColors.LuminousLilac
+        isAstralUi -> AstralColors.NeonPink
         isGreenHive -> GreenHiveColors.AcidLime
         isNeonUi -> NeonUiColors.CyanBright
         isNeoLight -> NeoLightColors.AccentBlue
@@ -1327,6 +1442,8 @@ private fun ButtonSliderControl(
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = when {
+                isGlassmorfUi -> GlassmorfColors.InkPrimary
+                isAstralUi -> AstralColors.InkPrimary
                 isGreenHive -> GreenHiveColors.InkPrimary
                 isNeonUi -> NeonUiColors.InkPrimary
                 isNeoLight -> NeoLightColors.InkPrimary
@@ -1358,30 +1475,20 @@ private fun ButtonMotionOptionCard(
     onClick: () -> Unit
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
     val container = when {
+        isGlassmorfUi -> if (selected) GlassmorfColors.AmethystViolet.copy(alpha = 0.24f) else GlassmorfColors.FrostedDarkTop
+        isAstralUi -> if (selected) AstralColors.NeonPink.copy(alpha = 0.20f) else AstralColors.CardDarkTop
         isGreenHive -> if (selected) GreenHiveColors.AcidLime.copy(alpha = 0.20f) else GreenHiveColors.CardOliveTop
         isNeonUi -> if (selected) accentColor.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.78f)
         isNeoLight -> if (selected) NeoLightColors.AccentBlue.copy(alpha = 0.12f) else NeoLightColors.CardTop
         else -> if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow
     }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .springBounce(
-                shadowColor = accentColor,
-                pressedScale = 0.94f,
-                restingGlowAlpha = if (selected) 0.20f else 0.08f
-            )
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant)
-    ) {
+    val motionBody: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1407,12 +1514,13 @@ private fun ButtonMotionOptionCard(
                 Text(
                     text = title,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = if (isGlassmorfUi) GlassmorfColors.InkPrimary else MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = subtitle,
                     fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isGlassmorfUi) GlassmorfColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1426,5 +1534,36 @@ private fun ButtonMotionOptionCard(
                 )
             }
         }
+    }
+
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(
+            isHighlighted = selected,
+            bubbleSeed = title.hashCode(),
+            onClick = onClick,
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .springBounce(
+                    shadowColor = accentColor,
+                    pressedScale = 0.94f,
+                    restingGlowAlpha = if (selected) 0.20f else 0.08f
+                )
+        ) { motionBody() }
+    } else {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+                .springBounce(
+                    shadowColor = accentColor,
+                    pressedScale = 0.94f,
+                    restingGlowAlpha = if (selected) 0.20f else 0.08f
+                )
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = container),
+            border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant)
+        ) { motionBody() }
     }
 }

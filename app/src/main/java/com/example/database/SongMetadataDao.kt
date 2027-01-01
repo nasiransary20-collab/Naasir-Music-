@@ -28,4 +28,7 @@ interface SongMetadataDao {
 
     @Query("UPDATE song_metadata SET isDeleted = 1 WHERE songId = :songId")
     suspend fun markDeleted(songId: Long): Int
+
+    @Query("SELECT songId FROM song_metadata WHERE isDeleted = 1")
+    suspend fun getDeletedSongIdsSync(): List<Long>
 }

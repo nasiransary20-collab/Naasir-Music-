@@ -138,9 +138,6 @@ fun NowPlayingScreen(
     onStopRewind: () -> Unit = {},
     onBack: () -> Unit = {},
     onMinimize: () -> Unit = {},
-    isPartyGuest: Boolean = false,
-    partyBadgeText: String = "",
-    onOpenPartyControls: () -> Unit = {},
     isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -229,43 +226,12 @@ fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-        if (isPartyGuest) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF10B981).copy(alpha = 0.16f),
-                modifier = Modifier
-                    .clickable { onOpenPartyControls() }
-                    .testTag("party_guest_host_control_badge")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Headphones,
-                        contentDescription = "Party Mode",
-                        tint = Color(0xFF10B981),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = partyBadgeText.ifBlank { "Listen Together • Host Control" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF10B981)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
         // Album Art / Walkman / Neo Light + Orbital Ring Presentation
         Box(
             modifier = Modifier
                 .size(adaptiveArtSize)
                 .aspectRatio(1f)
-                .pointerInput(isPartyGuest) {
-                    if (isPartyGuest) return@pointerInput
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { swipeDragX = 0f },
                         onDragEnd = {
@@ -441,7 +407,7 @@ fun NowPlayingScreen(
             TouchableProgressBar(
                 currentPositionMs = currentPositionMs,
                 durationMs = effectiveDuration,
-                onSeekTo = if (isPartyGuest) { _ -> } else onSeekTo,
+                onSeekTo = onSeekTo,
                 isPlaying = isPlaying,
                 wavy = isSeekBarWavy,
                 activeColor = seekColor,
@@ -548,7 +514,6 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .springBounce(
-                            enabled = !isPartyGuest,
                             shadowColor = effectiveAccent,
                             pressedScale = 0.86f,
                             restingGlowAlpha = if (shuffleEnabled) 0.22f else 0.06f,
@@ -560,7 +525,7 @@ fun NowPlayingScreen(
                         .clip(shuffleShape)
                         .background(shuffleBg)
                         .then(if (shuffleBorder != null) Modifier.border(shuffleBorder, shuffleShape) else Modifier)
-                        .clickable(enabled = !isPartyGuest, onClick = onToggleShuffle)
+                        .clickable(onClick = onToggleShuffle)
                         .testTag("shuffle_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -613,7 +578,6 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .springBounce(
-                            enabled = !isPartyGuest,
                             shadowColor = effectiveAccent,
                             pressedScale = 0.86f,
                             restingGlowAlpha = if (repeatActive) 0.22f else 0.06f,
@@ -625,7 +589,7 @@ fun NowPlayingScreen(
                         .clip(repeatShape)
                         .background(repeatBg)
                         .then(if (repeatBorder != null) Modifier.border(repeatBorder, repeatShape) else Modifier)
-                        .clickable(enabled = !isPartyGuest, onClick = onCycleRepeat)
+                        .clickable(onClick = onCycleRepeat)
                         .testTag("repeat_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -648,8 +612,8 @@ fun NowPlayingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HoldableIconButton(
-                    onClick = { if (!isPartyGuest) onPrevious() },
-                    onHoldStart = { if (!isPartyGuest) onStartRewind() },
+                    onClick = onPrevious,
+                    onHoldStart = onStartRewind,
                     onHoldEnd = { onStopRewind() },
                     size = 52.dp,
                     isHolding = isRewinding,
@@ -696,7 +660,6 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .size(72.dp)
                         .springBounce(
-                            enabled = !isPartyGuest,
                             shadowColor = playGlow,
                             pressedScale = 0.88f,
                             restingGlowAlpha = if (btnStyle.isEnabled && btnStyle.glowEnabled) (0.18f + btnStyle.glowIntensity * 0.24f) else 0.26f,
@@ -709,7 +672,7 @@ fun NowPlayingScreen(
                         .clip(playShape)
                         .background(playBgBrush)
                         .then(if (playBorder != null) Modifier.border(playBorder, playShape) else Modifier)
-                        .clickable(enabled = !isPartyGuest) { onTogglePlayPause() }
+                        .clickable { onTogglePlayPause() }
                         .testTag("play_pause_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -722,8 +685,8 @@ fun NowPlayingScreen(
                 }
 
                 HoldableIconButton(
-                    onClick = { if (!isPartyGuest) onNext() },
-                    onHoldStart = { if (!isPartyGuest) onStartFastForward() },
+                    onClick = onNext,
+                    onHoldStart = onStartFastForward,
                     onHoldEnd = { onStopFastForward() },
                     size = 52.dp,
                     isHolding = isFastForwarding,

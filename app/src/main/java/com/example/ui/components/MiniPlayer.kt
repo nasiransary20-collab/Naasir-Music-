@@ -73,7 +73,6 @@ fun MiniPlayer(
     showVisualizerText: Boolean = true,
     visualizerTextColor: Color = Color.Unspecified,
     isCosmicOrbit: Boolean = false,
-    isPartyGuest: Boolean = false,
     isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -202,15 +201,7 @@ fun MiniPlayer(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isPartyGuest) {
-                                Text(
-                                    text = "HOST CONTROLLED • ",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.primaryAccent,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                            } else if (isFastForwarding) {
+                            if (isFastForwarding) {
                                 Text(
                                     text = ">> 2X SPEED • ",
                                     style = MaterialTheme.typography.labelSmall,
@@ -220,7 +211,7 @@ fun MiniPlayer(
                                 )
                             } else if (isRewinding) {
                                 Text(
-                                    text = "<< REWIND • ",
+                                    text = "<< 2X REWIND • ",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isCosmicOrbit) Color(0xFF9D4EDD) else palette.secondaryAccent,
                                     fontWeight = FontWeight.Bold,
@@ -373,7 +364,7 @@ fun MiniPlayer(
                 TouchableProgressBar(
                     currentPositionMs = progressMs,
                     durationMs = durationMs,
-                    onSeekTo = if (isPartyGuest) { _ -> } else onSeekTo,
+                    onSeekTo = onSeekTo,
                     modifier = Modifier.weight(1f),
                     isPlaying = isPlaying,
                     wavy = isSeekBarWavy,

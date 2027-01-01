@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +41,10 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
+import com.example.ui.components.DraggableNavGlowPillContainer
 import com.example.ui.components.IconButton
+import com.example.ui.components.MiniPlayerProgressTrack
+import com.example.ui.components.holdableTransportGesture
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.example.ui.components.LocalAppTextEditSettings
@@ -343,10 +347,8 @@ fun NeonGlowingSearchBar(
 @Composable
 fun NeonTopHeader(
     title: String,
-    isListenTogetherActive: Boolean = false,
     showRightShortcuts: Boolean = false,
     onOpenDrawer: () -> Unit,
-    onOpenListenTogether: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -415,7 +417,7 @@ fun NeonTopHeader(
             )
         }
 
-        // Right: Section pill + Listen Together indicator + optional Settings gear
+        // Right: Section pill + optional Settings gear
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -433,15 +435,6 @@ fun NeonTopHeader(
                     letterSpacing = 0.9.sp,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            if (isListenTogetherActive) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF10B981))
-                        .clickable(onClick = onOpenListenTogether)
                 )
             }
             if (showRightShortcuts) {
@@ -492,63 +485,84 @@ fun NeonBottomNavigationBar(
                     .height(1.dp)
                     .background(NeonUiColors.CardHighlightBorder.copy(alpha = 0.7f))
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(70.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val isLibrary = selectedTab == AppTab.ALL_SONGS
-                val isEq = selectedTab == AppTab.EQUALIZER
-                val isSpatial = selectedTab == AppTab.SPATIAL_3D
-                val isSettings = selectedTab == AppTab.SETTINGS
+            val neonNavTabs = remember {
+                listOf(AppTab.ALL_SONGS, AppTab.EQUALIZER, AppTab.SPATIAL_3D, AppTab.SETTINGS)
+            }
+            val selectedTabIndex = when (selectedTab) {
+                AppTab.ALL_SONGS -> 0
+                AppTab.EQUALIZER -> 1
+                AppTab.SPATIAL_3D -> 2
+                AppTab.SETTINGS -> 3
+                else -> -1
+            }
+            DraggableNavGlowPillContainer(
+                tabs = neonNavTabs,
+                selectedIndex = selectedTabIndex,
+                onSelectTab = onSelectTab,
+                pillGlowColor = NeonUiColors.PurpleNeon,
+                pillSecondaryGlowColor = NeonUiColors.CyanBright,
+                pillFillColor = NeonUiColors.PurpleNeon.copy(alpha = 0.22f),
+                pillBorderColor = NeonUiColors.MagentaNeon.copy(alpha = 0.72f),
+                horizontalPadding = 8.dp
+            ) { dragHoverIndex ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(70.dp)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val isLibrary = selectedTab == AppTab.ALL_SONGS || dragHoverIndex == 0
+                    val isEq = selectedTab == AppTab.EQUALIZER || dragHoverIndex == 1
+                    val isSpatial = selectedTab == AppTab.SPATIAL_3D || dragHoverIndex == 2
+                    val isSettings = selectedTab == AppTab.SETTINGS || dragHoverIndex == 3
 
-                NeonNavTabItem(
-                    label = "Library",
-                    selected = isLibrary,
-                    tag = "nav_tab_library",
-                    onClick = { onSelectTab(AppTab.ALL_SONGS) },
-                    modifier = Modifier.weight(1f)
-                ) { active ->
-                    NeonNavLibraryGlyph(active = active)
-                }
+                    NeonNavTabItem(
+                        label = "Library",
+                        selected = isLibrary,
+                        tag = "nav_tab_library",
+                        onClick = { onSelectTab(AppTab.ALL_SONGS) },
+                        modifier = Modifier.weight(1f)
+                    ) { active ->
+                        NeonNavLibraryGlyph(active = active)
+                    }
 
-                NeonNavTabItem(
-                    label = "Equalizer",
-                    selected = isEq,
-                    tag = "nav_tab_equalizer",
-                    onClick = { onSelectTab(AppTab.EQUALIZER) },
-                    modifier = Modifier.weight(1f)
-                ) { active ->
-                    NeonNavEqualizerGlyph(active = active)
-                }
+                    NeonNavTabItem(
+                        label = "Equalizer",
+                        selected = isEq,
+                        tag = "nav_tab_equalizer",
+                        onClick = { onSelectTab(AppTab.EQUALIZER) },
+                        modifier = Modifier.weight(1f)
+                    ) { active ->
+                        NeonNavEqualizerGlyph(active = active)
+                    }
 
-                NeonNavTabItem(
-                    label = "3D Effects",
-                    selected = isSpatial,
-                    tag = "nav_tab_spatial_3d",
-                    showDot = hasActiveAudioFx,
-                    onClick = { onSelectTab(AppTab.SPATIAL_3D) },
-                    modifier = Modifier.weight(1f)
-                ) { active ->
-                    NeonNav3dCubeGlyph(active = active)
-                }
+                    NeonNavTabItem(
+                        label = "3D Effects",
+                        selected = isSpatial,
+                        tag = "nav_tab_spatial_3d",
+                        showDot = hasActiveAudioFx,
+                        onClick = { onSelectTab(AppTab.SPATIAL_3D) },
+                        modifier = Modifier.weight(1f)
+                    ) { active ->
+                        NeonNav3dCubeGlyph(active = active)
+                    }
 
-                NeonNavTabItem(
-                    label = "Settings",
-                    selected = isSettings,
-                    tag = "nav_tab_settings",
-                    onClick = { onSelectTab(AppTab.SETTINGS) },
-                    modifier = Modifier.weight(1f)
-                ) { active ->
-                    Icon(
-                        imageVector = if (active) Icons.Default.Settings else Icons.Outlined.Settings,
-                        contentDescription = "Settings",
-                        tint = if (active) NeonUiColors.PurpleNeon else Color(0xFF7B6C8D),
-                        modifier = Modifier.size(24.dp)
-                    )
+                    NeonNavTabItem(
+                        label = "Settings",
+                        selected = isSettings,
+                        tag = "nav_tab_settings",
+                        onClick = { onSelectTab(AppTab.SETTINGS) },
+                        modifier = Modifier.weight(1f)
+                    ) { active ->
+                        Icon(
+                            imageVector = if (active) Icons.Default.Settings else Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = if (active) NeonUiColors.PurpleNeon else Color(0xFF7B6C8D),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         }
@@ -851,6 +865,13 @@ fun NeonMiniPlayer(
     onPreviousClick: () -> Unit,
     onNextClick: () -> Unit,
     onExpandClick: () -> Unit,
+    isFastForwarding: Boolean = false,
+    isRewinding: Boolean = false,
+    onStartFastForward: (() -> Unit)? = null,
+    onStopFastForward: (() -> Unit)? = null,
+    onStartRewind: (() -> Unit)? = null,
+    onStopRewind: (() -> Unit)? = null,
+    isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -975,12 +996,15 @@ fun NeonMiniPlayer(
                     NeonMiniControlButton(
                         icon = Icons.Default.SkipPrevious,
                         contentDescription = "Previous",
-                        glowColor = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(NeonUiColors.CyanBright) else NeonUiColors.CyanBright,
+                        glowColor = if (isRewinding) NeonUiColors.CyanBright else if (btnStyle.isEnabled) btnStyle.resolveGlowColor(NeonUiColors.CyanBright) else NeonUiColors.CyanBright,
                         buttonShape = controlShape,
                         isCircle = isCircleControl,
                         btnStyle = btnStyle,
+                        isHolding = isRewinding,
                         testTag = "mini_player_prev",
-                        onClick = onPreviousClick
+                        onClick = onPreviousClick,
+                        onHoldStart = onStartRewind,
+                        onHoldEnd = onStopRewind
                     )
 
                     val neonMiniSurface = NeonUiColors.CardTop
@@ -1049,34 +1073,26 @@ fun NeonMiniPlayer(
                     NeonMiniControlButton(
                         icon = Icons.Default.SkipNext,
                         contentDescription = "Next",
-                        glowColor = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(NeonUiColors.MagentaNeon) else NeonUiColors.MagentaNeon,
+                        glowColor = if (isFastForwarding) NeonUiColors.CyanBright else if (btnStyle.isEnabled) btnStyle.resolveGlowColor(NeonUiColors.MagentaNeon) else NeonUiColors.MagentaNeon,
                         buttonShape = controlShape,
                         isCircle = isCircleControl,
                         btnStyle = btnStyle,
+                        isHolding = isFastForwarding,
                         testTag = "mini_player_next",
-                        onClick = onNextClick
+                        onClick = onNextClick,
+                        onHoldStart = onStartFastForward,
+                        onHoldEnd = onStopFastForward
                     )
                 }
             }
 
-            // Neon gradient progress hairline at bottom
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color(0xFF3B3858).copy(alpha = 0.25f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(3.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(NeonUiColors.CyanBright, NeonUiColors.PurpleNeon, NeonUiColors.PinkNeon)
-                            )
-                        )
-                )
-            }
+            MiniPlayerProgressTrack(
+                progress = progress,
+                isPlaying = isPlaying,
+                isWavy = isSeekBarWavy,
+                trackBgColor = Color(0xFF3B3858).copy(alpha = 0.25f),
+                gradientColors = listOf(NeonUiColors.CyanBright, NeonUiColors.PurpleNeon, NeonUiColors.PinkNeon)
+            )
         }
     }
 }
@@ -1089,12 +1105,17 @@ private fun NeonMiniControlButton(
     buttonShape: Shape,
     isCircle: Boolean,
     btnStyle: com.example.model.AppButtonStyleSettings,
+    isHolding: Boolean = false,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onHoldStart: (() -> Unit)? = null,
+    onHoldEnd: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val primaryColor = if (btnStyle.isEnabled) btnStyle.resolvePrimaryColor(NeonUiColors.PurpleNeon) else NeonUiColors.PurpleNeon
-    val iconTint = if (btnStyle.isEnabled) {
+    val iconTint = if (isHolding) {
+        NeonUiColors.CyanBright
+    } else if (btnStyle.isEnabled) {
         btnStyle.resolveContentColor(
             primaryFallback = NeonUiColors.PurpleNeon,
             textFallback = NeonUiColors.InkPrimary,
@@ -1120,16 +1141,18 @@ private fun NeonMiniControlButton(
                 shape = buttonShape,
                 shadowColor = glowColor,
                 pressedScale = 0.88f,
-                restingGlowAlpha = if (btnStyle.isEnabled && !btnStyle.glowEnabled) 0f else 0.08f,
+                restingGlowAlpha = if (isHolding) 0.34f else if (btnStyle.isEnabled && !btnStyle.glowEnabled) 0f else 0.08f,
                 pressedGlowAlpha = 0.42f,
                 glowSpreadDp = 4.dp,
                 cornerRadiusDp = if (btnStyle.isEnabled) btnStyle.resolveCornerDp() else 18.dp
             )
             .clip(buttonShape)
             .then(
-                if (btnStyle.isEnabled) {
-                    Modifier.background(primaryColor.copy(alpha = 0.14f), buttonShape)
-                } else Modifier
+                when {
+                    isHolding -> Modifier.background(NeonUiColors.CyanBright.copy(alpha = 0.22f), buttonShape)
+                    btnStyle.isEnabled -> Modifier.background(primaryColor.copy(alpha = 0.14f), buttonShape)
+                    else -> Modifier
+                }
             )
             .then(
                 if (borderStroke != null) {
@@ -1140,11 +1163,23 @@ private fun NeonMiniControlButton(
                     )
                 } else Modifier
             )
-            .clickable(
-                role = Role.Button,
-                interactionSource = interactionSource,
-                indication = ripple(bounded = true, color = iconTint),
-                onClick = onClick
+            .then(
+                if (onHoldStart != null && onHoldEnd != null) {
+                    Modifier
+                        .indication(interactionSource, ripple(bounded = true, color = iconTint))
+                        .holdableTransportGesture(
+                            onClick = onClick,
+                            onHoldStart = onHoldStart,
+                            onHoldEnd = onHoldEnd
+                        )
+                } else {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        interactionSource = interactionSource,
+                        indication = ripple(bounded = true, color = iconTint),
+                        onClick = onClick
+                    )
+                }
             )
             .testTag(testTag),
         contentAlignment = Alignment.Center

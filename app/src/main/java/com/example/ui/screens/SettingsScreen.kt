@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -69,7 +70,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import com.example.ui.components.AppThemedFilterChip
-import com.example.ui.components.appThemedSwitchColors
+import com.example.ui.components.AppThemedSwitch
 import androidx.compose.material3.Icon
 import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +78,6 @@ import com.example.ui.components.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -89,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -117,6 +118,8 @@ import com.example.model.CustomThemeSettings
 import com.example.model.EdgeLightingSettings
 import com.example.model.EdgeLightingShape
 import com.example.model.EdgeLightingStyle
+import com.example.model.NavPillSettings
+import com.example.model.OrbitalWaveSettings
 import com.example.model.ProgressBarAnimation
 import com.example.model.ProgressBarColorPreset
 import com.example.model.VisualizerCatalog
@@ -130,6 +133,20 @@ import com.example.ui.components.NeoLightColors
 import com.example.ui.components.NeoLightControlBox
 import com.example.ui.components.NeoLightHierarchyCard
 import com.example.ui.components.NeoLightSquareIconBadge
+import com.example.ui.astralui.AstralColors
+import com.example.ui.astralui.AstralControlBox
+import com.example.ui.astralui.AstralHierarchyCard
+import com.example.ui.astralui.AstralSquareIconBadge
+import com.example.ui.astralui.LocalIsAstralUi
+import com.example.ui.cassate.CassateColors
+import com.example.ui.cassate.CassateControlBox
+import com.example.ui.cassate.CassateHierarchyCard
+import com.example.ui.cassate.CassateSquareIconBadge
+import com.example.ui.cassate.LocalIsCassateUi
+import com.example.ui.dualplayer.DualPlayerColors
+import com.example.ui.dualplayer.DualPlayerControlBox
+import com.example.ui.dualplayer.DualPlayerHierarchyCard
+import com.example.ui.dualplayer.LocalIsDualPlayerUi
 import com.example.ui.greenhive.GreenHiveColors
 import com.example.ui.greenhive.GreenHiveControlBox
 import com.example.ui.greenhive.GreenHiveHierarchyCard
@@ -137,6 +154,11 @@ import com.example.ui.greenhive.GreenHiveSquareIconBadge
 import com.example.ui.greenhive.GreenHiveVisualizationStyle
 import com.example.ui.greenhive.GreenHiveVisualizationStyleMiniPreview
 import com.example.ui.greenhive.LocalIsGreenHive
+import com.example.ui.glassmorf.GlassmorfColors
+import com.example.ui.glassmorf.GlassmorfControlBox
+import com.example.ui.glassmorf.GlassmorfHierarchyCard
+import com.example.ui.glassmorf.GlassmorfSquareIconBadge
+import com.example.ui.glassmorf.LocalIsGlassmorfUi
 import com.example.ui.neon.LocalIsNeonUi
 import com.example.ui.neon.NeonFrostedControlBox
 import com.example.ui.neon.NeonFrostedHierarchyCard
@@ -169,7 +191,8 @@ enum class LookHierarchy {
     BARS_NAVIGATION,
     SLIDER_ANIMATION,
     CLICK_ANIMATION,
-    BUTTON_STYLE
+    BUTTON_STYLE,
+    PLAY_BUTTON_WAVE
 }
 
 data class UiDesignOption(
@@ -183,7 +206,11 @@ data class UiDesignOption(
 val ALL_UI_DESIGNS: List<UiDesignOption> = listOf(
     UiDesignOption("Neo Light", "Neo Light", "Hi-Fi analog dual-spool Neo Light deck UI", Icons.Default.Radio, "Neo Light"),
     UiDesignOption("Neon Ui", "Neon Ui", "Frosted silver neon UI with cosmic disc & cyan-purple glow", Icons.Default.AutoAwesome, "Neon"),
-    UiDesignOption("Green Hive", "Green Hive", "Olive moss curved arc UI with rotating track wheel & lime vortex", Icons.Default.GraphicEq, "Hive")
+    UiDesignOption("Green Hive", "Green Hive", "Olive moss curved arc UI with rotating track wheel & lime vortex", Icons.Default.GraphicEq, "Hive"),
+    UiDesignOption("Astral UI", "Astral UI", "Obsidian vinyl disc with neon pink-to-violet wave & 3D dock", Icons.Default.AutoAwesome, "Astral"),
+    UiDesignOption("Slate UI", "Slate UI", "Brushed silver faceplate, obsidian dial & cyan-violet glow", Icons.Default.AutoAwesome, "Slate"),
+    UiDesignOption("Cassate UI", "Cassate UI", "Brushed dark steel cassette deck with mechanical push keys", Icons.Default.Album, "Cassate"),
+    UiDesignOption("Dual player UI", "Dual player UI", "Two synced or independent decks (A & B) with millisecond delay control", Icons.AutoMirrored.Filled.QueueMusic, "Dual")
 )
 
 val ALBUM_ART_STYLES: List<UiDesignOption> = listOf(
@@ -227,14 +254,9 @@ fun SettingsScreen(
     onSetEdgeLightingMusicReactive: (Boolean) -> Unit,
     onToggleVisualizer: () -> Unit,
     onSelectVisualizerEffect: (Int) -> Unit,
-    onNavigateToEqualizer: () -> Unit,
     onNavigateToSpatial: () -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onSetAutoRotateSpeed: (Float) -> Unit,
-    onToggleEqualizer: (Boolean) -> Unit,
-    onSelectEqualizerPreset: (String) -> Unit,
-    onSetBassPunch: (Float) -> Unit,
-    onSetTrebleSparkle: (Float) -> Unit,
     onRescanLibrary: () -> Unit,
     onResetAudioSettings: () -> Unit,
     onClearAllFavorites: () -> Unit,
@@ -263,14 +285,6 @@ fun SettingsScreen(
     onSetPlaybackSpeed: (Float) -> Unit,
     playbackPitch: Float,
     onSetPlaybackPitch: (Float) -> Unit,
-    onSetDvcEnabled: (Boolean) -> Unit,
-    onSetDvcHeadroomDb: (Float) -> Unit,
-    onSet64BitAudioEngineEnabled: (Boolean) -> Unit,
-    onSetAaudioEngineEnabled: (Boolean) -> Unit,
-    onSetBypassMixer: (Boolean) -> Unit,
-    onSetAaudioBufferMultiplier: (Int) -> Unit,
-    onSetOboeExclusiveMode: (Boolean) -> Unit,
-    onSetBitPerfectOutput: (Boolean) -> Unit,
     albumArtStyle: String,
     onSetAlbumArtStyle: (String) -> Unit,
     spinningVinyl: Boolean,
@@ -300,6 +314,10 @@ fun SettingsScreen(
     onUpdateAppButtonStyleSettings: (AppButtonStyleSettings) -> Unit = {},
     onApplyButtonStylePreset: (ButtonStylePreset) -> Unit = {},
     onResetAppButtonStyleSettings: () -> Unit = {},
+    orbitalWaveSettings: OrbitalWaveSettings = OrbitalWaveSettings(),
+    onUpdateOrbitalWaveSettings: (OrbitalWaveSettings) -> Unit = {},
+    navPillSettings: NavPillSettings = NavPillSettings(),
+    onUpdateNavPillSettings: (NavPillSettings) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<SettingsSubCategory?>(null) }
@@ -345,10 +363,11 @@ fun SettingsScreen(
                         LookHierarchy.SLIDER_ANIMATION -> "Slider Animation"
                         LookHierarchy.CLICK_ANIMATION -> "Click Animation"
                         LookHierarchy.BUTTON_STYLE -> "Button Style"
+                        LookHierarchy.PLAY_BUTTON_WAVE -> "Play Orbital Wave"
                         LookHierarchy.FLOATING_PLAYER -> "Floating Player"
                     },
                     onBack = { activeLookHierarchy = null },
-                    onOpenEqualizer = onNavigateToEqualizer
+                    onOpenEqualizer = onNavigateToSpatial
                 ) {
                     when (look) {
                         LookHierarchy.PLAYER_UI_DESIGNS -> {
@@ -433,7 +452,9 @@ fun SettingsScreen(
                                 showTopBar = showTopBar,
                                 showBottomBar = showBottomBar,
                                 onToggleTopBar = onToggleTopBar,
-                                onToggleBottomBar = onToggleBottomBar
+                                onToggleBottomBar = onToggleBottomBar,
+                                navPillSettings = navPillSettings,
+                                onUpdateNavPillSettings = onUpdateNavPillSettings
                             )
                         }
                         LookHierarchy.SLIDER_ANIMATION -> {
@@ -458,6 +479,12 @@ fun SettingsScreen(
                                 onApplyPreset = onApplyButtonStylePreset,
                                 onSelectClickAnimationStyle = onSelectClickAnimationStyle,
                                 onResetSettings = onResetAppButtonStyleSettings
+                            )
+                        }
+                        LookHierarchy.PLAY_BUTTON_WAVE -> {
+                            PlayOrbitalWaveSubScreen(
+                                settings = orbitalWaveSettings,
+                                onUpdateSettings = onUpdateOrbitalWaveSettings
                             )
                         }
                         LookHierarchy.FLOATING_PLAYER -> Unit
@@ -492,12 +519,12 @@ fun SettingsScreen(
                             )
                         }
                         IconButton(
-                            onClick = onNavigateToEqualizer,
+                            onClick = onNavigateToSpatial,
                             modifier = Modifier.testTag("settings_header_equalizer_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.GraphicEq,
-                                contentDescription = "Open Equalizer",
+                                contentDescription = "Open 360° Rotation",
                                 tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                             )
                         }
@@ -519,7 +546,7 @@ fun SettingsScreen(
                     category = activeCat,
                     title = activeCat.title,
                     onBack = { selectedCategory = null },
-                    onOpenEqualizer = onNavigateToEqualizer
+                    onOpenEqualizer = onNavigateToSpatial
                 ) {
                     when (activeCat) {
                         SettingsSubCategory.LOOK_AND_FEEL -> {
@@ -557,7 +584,16 @@ fun SettingsScreen(
 
                             LookTile(
                                 title = "Bars & Navigation",
-                                subtitle = if (showBottomBar) "Bottom navigation visible" else "Bottom navigation hidden",
+                                subtitle = buildString {
+                                    append(if (showBottomBar) "Bottom nav visible" else "Bottom nav hidden")
+                                    append(
+                                        if (navPillSettings.enabled) {
+                                            " • Spring Pill: ${navPillSettings.style.title}"
+                                        } else {
+                                            " • Spring Pill: Off"
+                                        }
+                                    )
+                                },
                                 icon = Icons.Default.PhoneAndroid,
                                 accentColor = Color(0xFF1D4ED8),
                                 testTag = "lookandfeel_bars_navigation_tile"
@@ -612,6 +648,18 @@ fun SettingsScreen(
                             ) { activeLookHierarchy = LookHierarchy.DYNAMIC_EDGE_LIGHTING }
 
                             LookTile(
+                                title = "Play Orbital Wave",
+                                subtitle = if (orbitalWaveSettings.enabled) {
+                                    "On • ${orbitalWaveSettings.style.title} • ${orbitalWaveSettings.color.title} (5 Colors, 5 Styles)"
+                                } else {
+                                    "Off • 5 Colors & 5 Wave Styles around Green Hive Play button"
+                                },
+                                icon = Icons.Default.SurroundSound,
+                                accentColor = Color(orbitalWaveSettings.color.primaryHex),
+                                testTag = "lookandfeel_play_orbital_wave_tile"
+                            ) { activeLookHierarchy = LookHierarchy.PLAY_BUTTON_WAVE }
+
+                            LookTile(
                                 title = "Visualization",
                                 subtitle = if (greenHiveVisualizationEnabled) {
                                     "On • ${GreenHiveVisualizationStyle.fromIndex(greenHiveVisualizationStyle).title} (Green Hive)"
@@ -644,12 +692,17 @@ fun SettingsScreen(
                             ) { activeLookHierarchy = LookHierarchy.AUDIO_VISUALIZER }
 
                             val floatingEnabled = prefsManager.loadFloatingPlayerEnabled()
+                            val floatingTurntableClassic = prefsManager.loadFloatingTurntableClassic()
                             val floatingSyncUi = prefsManager.loadFloatingSyncWithAppUi()
                             val floatingPresetTitle = prefsManager.loadFloatingUiPreset().title
                             LookTile(
                                 title = "Floating Player",
                                 subtitle = if (floatingEnabled) {
-                                    val modeLabel = if (floatingSyncUi) "Auto-Sync App UI" else floatingPresetTitle
+                                    val modeLabel = when {
+                                        floatingTurntableClassic -> "Turntable Pill"
+                                        floatingSyncUi -> "Auto-Sync App UI"
+                                        else -> floatingPresetTitle
+                                    }
                                     "Enabled • $modeLabel • 10 Presets"
                                 } else {
                                     "Disabled • 10 Floating UI Presets"
@@ -680,8 +733,6 @@ fun SettingsScreen(
                                 onToggleShakeToSkip = onToggleShakeToSkip,
                                 onToggleAutoRotate = onToggleAutoRotate,
                                 onSetAutoRotateSpeed = onSetAutoRotateSpeed,
-                                onToggleEqualizer = onToggleEqualizer,
-                                onNavigateToEqualizer = onNavigateToEqualizer,
                                 onNavigateToSpatial = onNavigateToSpatial
                             )
                         }
@@ -700,17 +751,6 @@ fun SettingsScreen(
                                 onToggleAutoplayHeadset = onToggleAutoplayHeadset,
                                 onSetPlaybackSpeed = onSetPlaybackSpeed,
                                 onSetPlaybackPitch = onSetPlaybackPitch,
-                                onSetDvcEnabled = onSetDvcEnabled,
-                                onSetDvcHeadroomDb = onSetDvcHeadroomDb,
-                                onSet64BitAudioEngineEnabled = onSet64BitAudioEngineEnabled,
-                                onSetAaudioEngineEnabled = onSetAaudioEngineEnabled,
-                                onSetBypassMixer = onSetBypassMixer,
-                                onSetAaudioBufferMultiplier = onSetAaudioBufferMultiplier,
-                                onSetOboeExclusiveMode = onSetOboeExclusiveMode,
-                                onSetBitPerfectOutput = onSetBitPerfectOutput,
-                                onSelectEqualizerPreset = onSelectEqualizerPreset,
-                                onSetBassPunch = onSetBassPunch,
-                                onSetTrebleSparkle = onSetTrebleSparkle,
                                 onRescanLibrary = onRescanLibrary,
                                 onResetAudioSettings = onResetAudioSettings
                             )
@@ -737,6 +777,50 @@ private fun SettingsCategoryCard(
 ) {
     if (LocalIsNeonUi.current) {
         NeonFrostedHierarchyCard(
+            title = category.title,
+            subtitle = category.subtitle,
+            icon = category.icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = "settings_card_${category.name.lowercase()}"
+        )
+        return
+    }
+    if (LocalIsAstralUi.current) {
+        AstralHierarchyCard(
+            title = category.title,
+            subtitle = category.subtitle,
+            icon = category.icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = "settings_card_${category.name.lowercase()}"
+        )
+        return
+    }
+    if (LocalIsCassateUi.current) {
+        CassateHierarchyCard(
+            title = category.title,
+            subtitle = category.subtitle,
+            icon = category.icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = "settings_card_${category.name.lowercase()}"
+        )
+        return
+    }
+    if (LocalIsDualPlayerUi.current) {
+        DualPlayerHierarchyCard(
+            title = category.title,
+            subtitle = category.subtitle,
+            icon = category.icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = "settings_card_${category.name.lowercase()}"
+        )
+        return
+    }
+    if (LocalIsGlassmorfUi.current) {
+        GlassmorfHierarchyCard(
             title = category.title,
             subtitle = category.subtitle,
             icon = category.icon,
@@ -876,6 +960,27 @@ private fun SubScreenContainer(
                         contentDescription = title,
                         size = 42.dp
                     )
+                } else if (LocalIsAstralUi.current) {
+                    AstralSquareIconBadge(
+                        icon = category.icon,
+                        contentDescription = title,
+                        size = 42.dp,
+                        isHighlighted = true
+                    )
+                } else if (LocalIsCassateUi.current) {
+                    CassateSquareIconBadge(
+                        icon = category.icon,
+                        contentDescription = title,
+                        size = 42.dp,
+                        isHighlighted = true
+                    )
+                } else if (LocalIsGlassmorfUi.current) {
+                    GlassmorfSquareIconBadge(
+                        icon = category.icon,
+                        contentDescription = title,
+                        size = 42.dp,
+                        isHighlighted = true
+                    )
                 } else if (LocalIsGreenHive.current) {
                     GreenHiveSquareIconBadge(
                         icon = category.icon,
@@ -924,7 +1029,7 @@ private fun SubScreenContainer(
             ) {
                 Icon(
                     imageVector = Icons.Default.GraphicEq,
-                    contentDescription = "Equalizer",
+                    contentDescription = "360° Rotation",
                     tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
                 )
             }
@@ -990,6 +1095,53 @@ private fun UiDesignOptionCard(
 ) {
     if (LocalIsNeonUi.current) {
         NeonFrostedHierarchyCard(
+            title = opt.title,
+            subtitle = opt.subtitle,
+            icon = opt.icon,
+            isSelected = selected,
+            badgeLabel = opt.badge,
+            showCheckWhenSelected = true,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 5.dp),
+            testTag = testTag
+        )
+    } else if (LocalIsAstralUi.current) {
+        AstralHierarchyCard(
+            title = opt.title,
+            subtitle = opt.subtitle,
+            icon = opt.icon,
+            isSelected = selected,
+            badgeLabel = opt.badge,
+            showCheckWhenSelected = true,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 5.dp),
+            testTag = testTag
+        )
+    } else if (LocalIsCassateUi.current) {
+        CassateHierarchyCard(
+            title = opt.title,
+            subtitle = opt.subtitle,
+            icon = opt.icon,
+            isSelected = selected,
+            badgeLabel = opt.badge,
+            showCheckWhenSelected = true,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 5.dp),
+            testTag = testTag
+        )
+    } else if (LocalIsDualPlayerUi.current) {
+        DualPlayerHierarchyCard(
+            title = opt.title,
+            subtitle = opt.subtitle,
+            icon = opt.icon,
+            isSelected = selected,
+            accentColor = if (opt.id == "Dual player UI") DualPlayerColors.DeckBAmber else DualPlayerColors.DeckAGreen,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 5.dp),
+            testTag = testTag
+        )
+    } else if (LocalIsGlassmorfUi.current) {
+        GlassmorfHierarchyCard(
             title = opt.title,
             subtitle = opt.subtitle,
             icon = opt.icon,
@@ -1101,21 +1253,17 @@ private fun FourColorThemesSubScreen(
     onUpdateCustomThemeSettings: (CustomThemeSettings) -> Unit
 ) {
     val isDarkActive = selectedTheme.isDark
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeoLight = LocalIsNeoLight.current
-    val primaryColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+    val primaryColor = when {
+        isGlassmorfUi -> GlassmorfColors.AmethystViolet
+        isNeoLight -> NeoLightColors.AccentBlue
+        else -> MaterialTheme.colorScheme.primary
+    }
 
     Column(modifier = Modifier.testTag("four_color_themes_subscreen")) {
         // Segmented Light Mode / Dark Mode Switch Pill
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = if (isNeoLight) 1.25.dp else 1.dp,
-                color = if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-            ),
-            shadowElevation = if (isNeoLight) 4.dp else 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        val lightDarkSwitchRow: @Composable () -> Unit = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1140,7 +1288,12 @@ private fun FourColorThemesSubScreen(
                     Icon(
                         imageVector = Icons.Default.LightMode,
                         contentDescription = "Light Mode",
-                        tint = if (lightSelected) Color.White else if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            lightSelected -> Color.White
+                            isGlassmorfUi -> GlassmorfColors.InkSecondary
+                            isNeoLight -> NeoLightColors.InkSecondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1148,7 +1301,12 @@ private fun FourColorThemesSubScreen(
                         text = "Light Mode",
                         fontSize = 14.sp,
                         fontWeight = if (lightSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (lightSelected) Color.White else if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when {
+                            lightSelected -> Color.White
+                            isGlassmorfUi -> GlassmorfColors.InkSecondary
+                            isNeoLight -> NeoLightColors.InkSecondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
 
@@ -1170,7 +1328,12 @@ private fun FourColorThemesSubScreen(
                     Icon(
                         imageVector = Icons.Default.DarkMode,
                         contentDescription = "Dark Mode",
-                        tint = if (darkSelected) Color.White else if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            darkSelected -> Color.White
+                            isGlassmorfUi -> GlassmorfColors.InkSecondary
+                            isNeoLight -> NeoLightColors.InkSecondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1178,9 +1341,30 @@ private fun FourColorThemesSubScreen(
                         text = "Dark Mode",
                         fontSize = 14.sp,
                         fontWeight = if (darkSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (darkSelected) Color.White else if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when {
+                            darkSelected -> Color.White
+                            isGlassmorfUi -> GlassmorfColors.InkSecondary
+                            isNeoLight -> NeoLightColors.InkSecondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
+            }
+        }
+        if (isGlassmorfUi) {
+            GlassmorfControlBox(bubbleSeed = 41) { lightDarkSwitchRow() }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (isNeoLight) 1.25.dp else 1.dp,
+                    color = if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                ),
+                shadowElevation = if (isNeoLight) 4.dp else 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                lightDarkSwitchRow()
             }
         }
 
@@ -1261,16 +1445,7 @@ private fun FourColorThemesSubScreen(
             )
         }
 
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = if (isNeoLight) 1.25.dp else 1.dp,
-                color = if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-            ),
-            shadowElevation = if (isNeoLight) 5.dp else 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        val studioPaletteContent: @Composable () -> Unit = {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1289,18 +1464,27 @@ private fun FourColorThemesSubScreen(
                             text = if (!isDarkActive) "White Studio Palette" else "Dark Studio Palette",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
-                            color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                            color = when {
+                                isGlassmorfUi -> GlassmorfColors.InkPrimary
+                                isNeoLight -> NeoLightColors.InkPrimary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isNeoLight) NeoLightColors.IconBoxSelectedBackground else MaterialTheme.colorScheme.surfaceVariant
+                        color = when {
+                            isGlassmorfUi -> Color(0xFF181C23)
+                            isNeoLight -> NeoLightColors.IconBoxSelectedBackground
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = if (isGlassmorfUi) BorderStroke(1.dp, GlassmorfColors.CrystalCyan.copy(alpha = 0.55f)) else null
                     ) {
                         Text(
                             text = if (!activeStudioTheme.isDark) "LIGHT" else "DARK",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = primaryColor,
+                            color = if (isGlassmorfUi) GlassmorfColors.CrystalCyan else primaryColor,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -1315,7 +1499,11 @@ private fun FourColorThemesSubScreen(
                     swatches.forEach { (label, swatchColor, hex) ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isNeoLight) NeoLightColors.IconBoxBackground else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            color = when {
+                                isGlassmorfUi -> GlassmorfColors.CharcoalElevated.copy(alpha = 0.72f)
+                                isNeoLight -> NeoLightColors.IconBoxBackground
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(
@@ -1340,19 +1528,43 @@ private fun FourColorThemesSubScreen(
                                     text = label,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                                    color = when {
+                                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                                        isNeoLight -> NeoLightColors.InkPrimary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = hex,
                                     fontSize = 10.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isGlassmorfUi -> GlassmorfColors.InkSecondary
+                                        isNeoLight -> NeoLightColors.InkSecondary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+        if (isGlassmorfUi) {
+            GlassmorfControlBox(bubbleSeed = 47) { studioPaletteContent() }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (isNeoLight) 1.25.dp else 1.dp,
+                    color = if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                ),
+                shadowElevation = if (isNeoLight) 5.dp else 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                studioPaletteContent()
             }
         }
     }
@@ -1508,6 +1720,7 @@ private fun AudioVisualizerSubScreen(
                 )
 
                 val isNeoLight = LocalIsNeoLight.current
+                val isGlassmorfUi = LocalIsGlassmorfUi.current
                 if (showVisualizerText) {
                     Spacer(modifier = Modifier.height(10.dp))
                     val signatureContent: @Composable () -> Unit = {
@@ -1515,7 +1728,11 @@ private fun AudioVisualizerSubScreen(
                             Text(
                                 "Custom Signature Text",
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                                color = when {
+                                    isGlassmorfUi -> GlassmorfColors.InkPrimary
+                                    isNeoLight -> NeoLightColors.InkPrimary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             OutlinedTextField(
@@ -1549,7 +1766,11 @@ private fun AudioVisualizerSubScreen(
                                 "Text Color Accent",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                                color = when {
+                                    isGlassmorfUi -> GlassmorfColors.InkPrimary
+                                    isNeoLight -> NeoLightColors.InkPrimary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1571,7 +1792,9 @@ private fun AudioVisualizerSubScreen(
                             }
                         }
                     }
-                    if (isNeoLight) {
+                    if (isGlassmorfUi) {
+                        GlassmorfControlBox(bubbleSeed = 53) { signatureContent() }
+                    } else if (isNeoLight) {
                         NeoLightControlBox { signatureContent() }
                     } else {
                         Card(modifier = Modifier.fillMaxWidth()) { signatureContent() }
@@ -1583,7 +1806,11 @@ private fun AudioVisualizerSubScreen(
                     "Visualizer Style",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onBackground
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onBackground
+                    }
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
@@ -1611,7 +1838,46 @@ private fun AudioVisualizerSubScreen(
                 }
                 filteredEffects.forEach { effect ->
                     val isSelected = selectedVisualizerEffectId == effect.id
-                    if (isNeoLight) {
+                    if (isGlassmorfUi) {
+                        GlassmorfControlBox(
+                            isHighlighted = isSelected,
+                            bubbleSeed = effect.id * 17 + 9,
+                            onClick = { onSelectVisualizerEffect(effect.id) },
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(effect.primaryColor.copy(alpha = 0.25f))
+                                        .border(1.5.dp, effect.secondaryColor, CircleShape)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        effect.name,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isSelected) GlassmorfColors.LuminousLilac else GlassmorfColors.InkPrimary
+                                    )
+                                    Text(
+                                        effect.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GlassmorfColors.InkSecondary
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = GlassmorfColors.LuminousLilac)
+                                }
+                            }
+                        }
+                    } else if (isNeoLight) {
                         NeoLightControlBox(
                             isHighlighted = isSelected,
                             onClick = { onSelectVisualizerEffect(effect.id) },
@@ -1873,6 +2139,75 @@ private fun GreenHiveVisualizationSubScreen(
                                 }
                             }
                         }
+                    } else if (LocalIsGlassmorfUi.current) {
+                        GlassmorfControlBox(
+                            isHighlighted = isSelected,
+                            bubbleSeed = style.index * 31 + 7,
+                            onClick = { onSelectStyle(style.index) },
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .testTag("visualization_style_${style.index}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                GreenHiveVisualizationStyleMiniPreview(
+                                    style = style,
+                                    isSelected = isSelected
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = style.title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = if (isSelected) GlassmorfColors.LuminousLilac else GlassmorfColors.InkPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFF181C23),
+                                            border = BorderStroke(0.8.dp, GlassmorfColors.CrystalCyan.copy(alpha = 0.55f))
+                                        ) {
+                                            Text(
+                                                text = style.badge,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = GlassmorfColors.CrystalCyan,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = style.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GlassmorfColors.InkSecondary
+                                    )
+                                }
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF181C23))
+                                            .border(1.dp, GlassmorfColors.CrystalCyan.copy(alpha = 0.70f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Selected",
+                                            tint = GlassmorfColors.CrystalCyan,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else if (LocalIsNeoLight.current) {
                         NeoLightControlBox(
                             isHighlighted = isSelected,
@@ -2016,12 +2351,20 @@ private fun GreenHiveVisualizationSubScreen(
                                     "Live Audio FFT Sync",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
-                                    color = if (LocalIsNeoLight.current) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                                    color = when {
+                                        LocalIsGlassmorfUi.current -> GlassmorfColors.InkPrimary
+                                        LocalIsNeoLight.current -> NeoLightColors.InkPrimary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                                 Text(
                                     "Optional audio session permission for real-time beat FFT waves",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (LocalIsNeoLight.current) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        LocalIsGlassmorfUi.current -> GlassmorfColors.InkSecondary
+                                        LocalIsNeoLight.current -> NeoLightColors.InkSecondary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                             OutlinedButton(
@@ -2031,7 +2374,9 @@ private fun GreenHiveVisualizationSubScreen(
                             }
                         }
                     }
-                    if (LocalIsNeoLight.current) {
+                    if (LocalIsGlassmorfUi.current) {
+                        GlassmorfControlBox(bubbleSeed = 61) { permContent() }
+                    } else if (LocalIsNeoLight.current) {
                         NeoLightControlBox { permContent() }
                     } else {
                         Card(
@@ -2064,18 +2409,27 @@ private fun DigitalVolumeSliderSubScreen(
         )
 
         val isNeoLight = LocalIsNeoLight.current
+        val isGlassmorfUi = LocalIsGlassmorfUi.current
         Spacer(modifier = Modifier.height(12.dp))
         val volumeOptionsContent: @Composable () -> Unit = {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
                     "Volume Step Size (Hardware Keys)",
                     fontWeight = FontWeight.Bold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                 )
                 Text(
                     "Increment/decrement step per single hardware volume key tap",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkSecondary
+                        isNeoLight -> NeoLightColors.InkSecondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2092,12 +2446,20 @@ private fun DigitalVolumeSliderSubScreen(
                 Text(
                     "Gauge Screen Position",
                     fontWeight = FontWeight.Bold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                 )
                 Text(
                     "Screen edge where digital capsule HUD appears",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkSecondary
+                        isNeoLight -> NeoLightColors.InkSecondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2114,12 +2476,20 @@ private fun DigitalVolumeSliderSubScreen(
                 Text(
                     "Theme Color Scheme",
                     fontWeight = FontWeight.Bold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                 )
                 Text(
-                    "Illuminated neon gradient for arc needle and focal display",
+                    "Illuminated neon gradient or Cassate analog studio vertical fader (auto-active on Cassate UI)",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkSecondary
+                        isNeoLight -> NeoLightColors.InkSecondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2128,12 +2498,33 @@ private fun DigitalVolumeSliderSubScreen(
                             selected = settings.theme == theme,
                             onClick = { onUpdateSettings(settings.copy(theme = theme)) },
                             leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(theme.primaryColor)
-                                )
+                                if (theme == VolumeGaugeTheme.CASSATE_FADER) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color(0xFF3A3E45), Color(0xFF1A1C20))
+                                                )
+                                            )
+                                            .border(1.2.dp, Color(0xFFE5A95E), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 8.dp, height = 2.dp)
+                                                .background(Color(0xFFE52822))
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(theme.primaryColor)
+                                    )
+                                }
                             },
                             label = { Text(theme.displayName) }
                         )
@@ -2144,12 +2535,20 @@ private fun DigitalVolumeSliderSubScreen(
                 Text(
                     "Auto-Dismiss Delay",
                     fontWeight = FontWeight.Bold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                 )
                 Text(
                     "Duration the HUD stays visible after key press or drag release",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkSecondary
+                        isNeoLight -> NeoLightColors.InkSecondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2163,7 +2562,9 @@ private fun DigitalVolumeSliderSubScreen(
                 }
             }
         }
-        if (isNeoLight) {
+        if (isGlassmorfUi) {
+            GlassmorfControlBox(bubbleSeed = 67) { volumeOptionsContent() }
+        } else if (isNeoLight) {
             NeoLightControlBox { volumeOptionsContent() }
         } else {
             Card(modifier = Modifier.fillMaxWidth()) { volumeOptionsContent() }
@@ -2184,7 +2585,9 @@ private fun BarsNavigationSubScreen(
     showTopBar: Boolean,
     showBottomBar: Boolean,
     onToggleTopBar: (Boolean) -> Unit,
-    onToggleBottomBar: (Boolean) -> Unit
+    onToggleBottomBar: (Boolean) -> Unit,
+    navPillSettings: NavPillSettings = NavPillSettings(),
+    onUpdateNavPillSettings: (NavPillSettings) -> Unit = {}
 ) {
     Column(modifier = Modifier.testTag("lookandfeel_bars_navigation_subscreen_card")) {
         SettingToggleCard(
@@ -2200,6 +2603,11 @@ private fun BarsNavigationSubScreen(
             checked = showBottomBar,
             onCheckedChange = onToggleBottomBar,
             testTag = "switch_show_bottom_bar"
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        BarsNavigationNavPillSection(
+            settings = navPillSettings,
+            onUpdateSettings = onUpdateNavPillSettings
         )
     }
 }
@@ -2224,8 +2632,6 @@ private fun PlayerSubScreen(
     onToggleShakeToSkip: (Boolean) -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onSetAutoRotateSpeed: (Float) -> Unit,
-    onToggleEqualizer: (Boolean) -> Unit,
-    onNavigateToEqualizer: () -> Unit,
     onNavigateToSpatial: () -> Unit
 ) {
     SettingToggleCard(
@@ -2299,25 +2705,11 @@ private fun PlayerSubScreen(
             onValueChange = onSetAutoRotateSpeed
         )
     }
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "13-Band Pro Equalizer",
-        subtitle = "Active preset: ${playerState.equalizerState.selectedPresetName}",
-        checked = playerState.equalizerState.isEnabled,
-        onCheckedChange = onToggleEqualizer
-    )
     Spacer(modifier = Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        Button(onClick = onNavigateToEqualizer, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Equalizer")
-        }
-        OutlinedButton(onClick = onNavigateToSpatial, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("3D Effects")
-        }
+    OutlinedButton(onClick = onNavigateToSpatial, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("360° Rotation")
     }
 }
 
@@ -2336,17 +2728,6 @@ private fun AudioEngineSubScreen(
     onToggleAutoplayHeadset: (Boolean) -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onSetPlaybackPitch: (Float) -> Unit,
-    onSetDvcEnabled: (Boolean) -> Unit,
-    onSetDvcHeadroomDb: (Float) -> Unit,
-    onSet64BitAudioEngineEnabled: (Boolean) -> Unit,
-    onSetAaudioEngineEnabled: (Boolean) -> Unit,
-    onSetBypassMixer: (Boolean) -> Unit,
-    onSetAaudioBufferMultiplier: (Int) -> Unit,
-    onSetOboeExclusiveMode: (Boolean) -> Unit,
-    onSetBitPerfectOutput: (Boolean) -> Unit,
-    onSelectEqualizerPreset: (String) -> Unit,
-    onSetBassPunch: (Float) -> Unit,
-    onSetTrebleSparkle: (Float) -> Unit,
     onRescanLibrary: () -> Unit,
     onResetAudioSettings: () -> Unit
 ) {
@@ -2357,12 +2738,14 @@ private fun AudioEngineSubScreen(
         onCheckedChange = onToggleGaplessPlayback
     )
     Spacer(modifier = Modifier.height(8.dp))
-    SliderSettingCard(
+    NumberChipSettingCard(
         title = "Crossfade Transitions",
-        valueLabel = if (crossfadeSec == 0) "Off" else "${crossfadeSec} s",
-        value = crossfadeSec.toFloat(),
-        valueRange = 0f..10f,
-        onValueChange = { onSetCrossfadeSec(it.roundToInt()) }
+        valueLabel = if (crossfadeSec == 0) "Off" else "${crossfadeSec}s",
+        options = (0..10).toList(),
+        labelFor = { if (it == 0) "Off" else "${it}s" },
+        isSelected = { crossfadeSec == it },
+        onSelect = onSetCrossfadeSec,
+        chipTagPrefix = "crossfade_chip"
     )
     Spacer(modifier = Modifier.height(8.dp))
     SettingToggleCard(
@@ -2371,157 +2754,31 @@ private fun AudioEngineSubScreen(
         checked = autoplayHeadset,
         onCheckedChange = onToggleAutoplayHeadset
     )
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "64-Bit Custom Audio Engine",
-        subtitle = "Route uncompressed audio buffers through low-jitter 64-bit DSP pipeline",
-        checked = playerState.is64BitAudioEngine,
-        onCheckedChange = onSet64BitAudioEngineEnabled
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "Direct Volume Control (DVC)",
-        subtitle = "Clean hardware-level dynamic headroom scaling",
-        checked = playerState.isDvcEnabled,
-        onCheckedChange = onSetDvcEnabled
-    )
-    if (playerState.isDvcEnabled) {
-        Spacer(modifier = Modifier.height(8.dp))
-        SliderSettingCard(
-            title = "DVC Dynamic Headroom",
-            valueLabel = "${String.format("%.1f", playerState.dvcHeadroomDb)} dB",
-            value = playerState.dvcHeadroomDb,
-            valueRange = -6.0f..0.0f,
-            onValueChange = onSetDvcHeadroomDb
-        )
-    }
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "AAudio / Oboe Low-Latency",
-        subtitle = "Native Android low-latency hardware output stream",
-        checked = playerState.isAaudioEngineEnabled,
-        onCheckedChange = onSetAaudioEngineEnabled
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "Bypass Android Mixer",
-        subtitle = "Avoid OS resampling when supported by DAC",
-        checked = playerState.isMixerBypassed,
-        onCheckedChange = onSetBypassMixer
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "Oboe Exclusive Mode",
-        subtitle = "Claim exclusive low-jitter audio hardware endpoint",
-        checked = playerState.isOboeExclusiveMode,
-        onCheckedChange = onSetOboeExclusiveMode
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-    SettingToggleCard(
-        title = "Bit-Perfect Output",
-        subtitle = "Preserve original master sample fidelity without attenuation",
-        checked = playerState.isBitPerfectOutput,
-        onCheckedChange = onSetBitPerfectOutput
-    )
 
     val isNeoLight = LocalIsNeoLight.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     Spacer(modifier = Modifier.height(8.dp))
-    val bufferContent: @Composable () -> Unit = {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                "AAudio Buffer Multiplier",
-                fontWeight = FontWeight.Bold,
-                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(1, 2, 3, 4).forEach { mult ->
-                    AppThemedFilterChip(
-                        selected = playerState.aaudioBufferMultiplier == mult,
-                        onClick = { onSetAaudioBufferMultiplier(mult) },
-                        label = { Text("${mult}x") }
-                    )
-                }
-            }
-        }
-    }
-    if (isNeoLight) {
-        NeoLightControlBox { bufferContent() }
-    } else {
-        Card(modifier = Modifier.fillMaxWidth()) { bufferContent() }
-    }
-
-    Spacer(modifier = Modifier.height(8.dp))
-    SliderSettingCard(
+    NumberChipSettingCard(
         title = "Playback Speed",
         subtitle = "Tempo control without pitch distortion",
-        valueLabel = "${String.format("%.2fx", playbackSpeed)}",
-        value = playbackSpeed,
-        valueRange = 0.5f..2.0f,
-        onValueChange = onSetPlaybackSpeed
+        valueLabel = String.format("%.2fx", playbackSpeed),
+        options = listOf(0.50f, 0.75f, 0.85f, 1.00f, 1.15f, 1.25f, 1.50f, 1.75f, 2.00f),
+        labelFor = { String.format("%.2fx", it) },
+        isSelected = { kotlin.math.abs(playbackSpeed - it) < 0.01f },
+        onSelect = onSetPlaybackSpeed,
+        chipTagPrefix = "playback_speed_chip"
     )
     Spacer(modifier = Modifier.height(8.dp))
-    SliderSettingCard(
+    NumberChipSettingCard(
         title = "Audio Pitch Key Shift",
         subtitle = "Frequency transposition (0.8x deep to 1.2x bright)",
-        valueLabel = "${String.format("%.2fx", playbackPitch)}",
-        value = playbackPitch,
-        valueRange = 0.5f..1.5f,
-        onValueChange = onSetPlaybackPitch
+        valueLabel = String.format("%.2fx", playbackPitch),
+        options = listOf(0.50f, 0.75f, 0.80f, 0.90f, 1.00f, 1.10f, 1.20f, 1.25f, 1.50f),
+        labelFor = { String.format("%.2fx", it) },
+        isSelected = { kotlin.math.abs(playbackPitch - it) < 0.01f },
+        onSelect = onSetPlaybackPitch,
+        chipTagPrefix = "playback_pitch_chip"
     )
-
-    Spacer(modifier = Modifier.height(10.dp))
-    val processingContent: @Composable () -> Unit = {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                "Audio Processing Suites",
-                fontWeight = FontWeight.Bold,
-                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Vocal & Bass Boost", "Studio Reference", "Deep Sub-Bass", "Live Concert", "Flat").forEach { preset ->
-                    AppThemedFilterChip(
-                        selected = playerState.equalizerState.selectedPresetName == preset,
-                        onClick = { onSelectEqualizerPreset(preset) },
-                        label = { Text(preset) }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Sub-Bass Punch",
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).padding(end = 10.dp)
-                )
-                Text(
-                    "${(playerState.equalizerState.bassPunch * 100).roundToInt()}%",
-                    color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
-                )
-            }
-            Slider(value = playerState.equalizerState.bassPunch, onValueChange = onSetBassPunch, valueRange = 0f..1f)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Treble Sparkle",
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).padding(end = 10.dp)
-                )
-                Text(
-                    "${(playerState.equalizerState.trebleSparkle * 100).roundToInt()}%",
-                    color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
-                )
-            }
-            Slider(value = playerState.equalizerState.trebleSparkle, onValueChange = onSetTrebleSparkle, valueRange = 0f..1f)
-        }
-    }
-    if (isNeoLight) {
-        NeoLightControlBox { processingContent() }
-    } else {
-        Card(modifier = Modifier.fillMaxWidth()) { processingContent() }
-    }
 
     Spacer(modifier = Modifier.height(10.dp))
     val libraryIndexContent: @Composable () -> Unit = {
@@ -2529,12 +2786,20 @@ private fun AudioEngineSubScreen(
             Text(
                 "$totalSongsCount Songs Indexed",
                 fontWeight = FontWeight.Bold,
-                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.InkPrimary
+                    isNeoLight -> NeoLightColors.InkPrimary
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
             )
             Text(
                 "Internal device storage & SD card media store",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.InkSecondary
+                    isNeoLight -> NeoLightColors.InkSecondary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2544,12 +2809,14 @@ private fun AudioEngineSubScreen(
                     Text("Rescan Library")
                 }
                 OutlinedButton(onClick = onResetAudioSettings, modifier = Modifier.weight(1f)) {
-                    Text("Reset DSP")
+                    Text("Reset Audio")
                 }
             }
         }
     }
-    if (isNeoLight) {
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(bubbleSeed = 83) { libraryIndexContent() }
+    } else if (isNeoLight) {
         NeoLightControlBox { libraryIndexContent() }
     } else {
         Card(modifier = Modifier.fillMaxWidth()) { libraryIndexContent() }
@@ -2563,34 +2830,55 @@ private fun AboutSubScreen(
     onClearAllFavorites: () -> Unit
 ) {
     val isNeoLight = LocalIsNeoLight.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val aboutContent: @Composable () -> Unit = {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 "Naasir Music",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.InkPrimary
+                    isNeoLight -> NeoLightColors.InkPrimary
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                "Hi-Res 64-Bit DSP & 360° 3D Spatial Audio Player",
-                color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                "360° 3D Spatial Rotation Player",
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.AmethystViolet
+                    isNeoLight -> NeoLightColors.AccentBlue
+                    else -> MaterialTheme.colorScheme.primary
+                },
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(
-                color = if (isNeoLight) NeoLightColors.LightBlueOutline.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.SubtleGlassOutline
+                    isNeoLight -> NeoLightColors.LightBlueOutline.copy(alpha = 0.5f)
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                }
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 "Library Tracks: $totalSongsCount ($simpleSongsCount built-in demo)",
-                color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.InkPrimary
+                    isNeoLight -> NeoLightColors.InkPrimary
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "• Neo Light, Neon Ui & Green Hive Player UIs + Classic Cover & Walkman Art Styles\n• 13-Band Pro Equalizer + Naasir 3D Audio Effect\n• TWS Quad-Tap Repeat 1 & Listen Together Sync\n• Floating Desktop Player & Speedometer Volume HUD",
+                text = "• Neo Light, Neon Ui, Green Hive, Astral UI, Slate UI, Cassate UI & Dual player UI + Classic Cover & Walkman Styles\n• 360° 3D Spatial Rotation\n• Dual-Deck Sync & Millisecond Delay Control\n• TWS Quad-Tap Repeat 1\n• Floating Desktop Player & Speedometer Volume HUD",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = when {
+                    isGlassmorfUi -> GlassmorfColors.InkSecondary
+                    isNeoLight -> NeoLightColors.InkSecondary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 lineHeight = 19.sp
             )
             Spacer(modifier = Modifier.height(14.dp))
@@ -2599,7 +2887,9 @@ private fun AboutSubScreen(
             }
         }
     }
-    if (isNeoLight) {
+    if (isGlassmorfUi) {
+        GlassmorfControlBox { aboutContent() }
+    } else if (isNeoLight) {
         NeoLightControlBox { aboutContent() }
     } else {
         Card(modifier = Modifier.fillMaxWidth()) { aboutContent() }
@@ -2617,6 +2907,50 @@ private fun LookTile(
 ) {
     if (LocalIsNeonUi.current) {
         NeonFrostedHierarchyCard(
+            title = title,
+            subtitle = subtitle,
+            icon = icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = testTag
+        )
+        return
+    }
+    if (LocalIsAstralUi.current) {
+        AstralHierarchyCard(
+            title = title,
+            subtitle = subtitle,
+            icon = icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = testTag
+        )
+        return
+    }
+    if (LocalIsCassateUi.current) {
+        CassateHierarchyCard(
+            title = title,
+            subtitle = subtitle,
+            icon = icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = testTag
+        )
+        return
+    }
+    if (LocalIsDualPlayerUi.current) {
+        DualPlayerHierarchyCard(
+            title = title,
+            subtitle = subtitle,
+            icon = icon,
+            onClick = onClick,
+            modifier = Modifier.padding(vertical = 6.dp),
+            testTag = testTag
+        )
+        return
+    }
+    if (LocalIsGlassmorfUi.current) {
+        GlassmorfHierarchyCard(
             title = title,
             subtitle = subtitle,
             icon = icon,
@@ -2718,7 +3052,7 @@ private fun LookTile(
 }
 
 @Composable
-private fun SettingToggleCard(
+internal fun SettingToggleCard(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -2750,7 +3084,94 @@ private fun SettingToggleCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NeonUiColors.InkSecondary)
                 }
-                Switch(checked = checked, onCheckedChange = onCheckedChange, colors = appThemedSwitchColors(), modifier = switchMod)
+                AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
+            }
+        }
+        return
+    }
+    if (LocalIsAstralUi.current) {
+        AstralControlBox(
+            isHighlighted = checked,
+            modifier = Modifier.springBounce(
+                shadowColor = AstralColors.NeonPink,
+                pressedScale = 0.98f,
+                restingGlowAlpha = if (checked) 0.18f else 0.08f,
+                pressedGlowAlpha = 0.44f,
+                glowSpreadDp = 7.dp,
+                cornerRadiusDp = 20.dp
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(title, fontWeight = FontWeight.Bold, color = AstralColors.InkPrimary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AstralColors.InkSecondary)
+                }
+                AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
+            }
+        }
+        return
+    }
+    if (LocalIsCassateUi.current) {
+        CassateControlBox(
+            isHighlighted = checked,
+            modifier = Modifier.springBounce(
+                shadowColor = CassateColors.AmberGlow,
+                pressedScale = 0.98f,
+                restingGlowAlpha = if (checked) 0.16f else 0.06f,
+                pressedGlowAlpha = 0.36f,
+                glowSpreadDp = 6.dp,
+                cornerRadiusDp = 18.dp
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(title, fontWeight = FontWeight.Bold, color = CassateColors.InkPrimary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CassateColors.InkSecondary)
+                }
+                AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
+            }
+        }
+        return
+    }
+    if (LocalIsGlassmorfUi.current) {
+        GlassmorfControlBox(
+            isHighlighted = checked,
+            modifier = Modifier.springBounce(
+                shadowColor = GlassmorfColors.AmethystViolet,
+                pressedScale = 0.98f,
+                restingGlowAlpha = if (checked) 0.18f else 0.08f,
+                pressedGlowAlpha = 0.44f,
+                glowSpreadDp = 7.dp,
+                cornerRadiusDp = 22.dp
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(title, fontWeight = FontWeight.Bold, color = GlassmorfColors.InkPrimary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassmorfColors.InkSecondary)
+                }
+                AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
             }
         }
         return
@@ -2779,7 +3200,7 @@ private fun SettingToggleCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GreenHiveColors.InkSecondary)
                 }
-                Switch(checked = checked, onCheckedChange = onCheckedChange, colors = appThemedSwitchColors(), modifier = switchMod)
+                AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
             }
         }
         return
@@ -2808,7 +3229,7 @@ private fun SettingToggleCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NeoLightColors.InkSecondary)
                 }
-                Switch(checked = checked, onCheckedChange = onCheckedChange, colors = appThemedSwitchColors(), modifier = switchMod)
+                AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
             }
         }
         return
@@ -2836,7 +3257,7 @@ private fun SettingToggleCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange, colors = appThemedSwitchColors(), modifier = switchMod)
+            AppThemedSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = switchMod)
         }
     }
 }
@@ -2869,6 +3290,93 @@ private fun SliderSettingCard(
                 }
                 if (!subtitle.isNullOrBlank()) {
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NeonUiColors.InkSecondary)
+                }
+                Slider(
+                    value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                    onValueChange = onValueChange,
+                    valueRange = valueRange,
+                    modifier = if (sliderTag.isNotBlank()) Modifier.testTag(sliderTag) else Modifier
+                )
+            }
+        }
+        return
+    }
+    if (LocalIsAstralUi.current) {
+        AstralControlBox {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        title,
+                        fontWeight = FontWeight.Bold,
+                        color = AstralColors.InkPrimary,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                    )
+                    Text(valueLabel, fontWeight = FontWeight.Bold, color = AstralColors.NeonPink)
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AstralColors.InkSecondary)
+                }
+                Slider(
+                    value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                    onValueChange = onValueChange,
+                    valueRange = valueRange,
+                    modifier = if (sliderTag.isNotBlank()) Modifier.testTag(sliderTag) else Modifier
+                )
+            }
+        }
+        return
+    }
+    if (LocalIsCassateUi.current) {
+        CassateControlBox {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        title,
+                        fontWeight = FontWeight.Bold,
+                        color = CassateColors.InkPrimary,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                    )
+                    Text(valueLabel, fontWeight = FontWeight.Bold, color = CassateColors.AmberGlow)
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CassateColors.InkSecondary)
+                }
+                Slider(
+                    value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                    onValueChange = onValueChange,
+                    valueRange = valueRange,
+                    modifier = if (sliderTag.isNotBlank()) Modifier.testTag(sliderTag) else Modifier
+                )
+            }
+        }
+        return
+    }
+    if (LocalIsGlassmorfUi.current) {
+        GlassmorfControlBox {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        title,
+                        fontWeight = FontWeight.Bold,
+                        color = GlassmorfColors.InkPrimary,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                    )
+                    Text(valueLabel, fontWeight = FontWeight.Bold, color = GlassmorfColors.LuminousLilac)
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassmorfColors.InkSecondary)
                 }
                 Slider(
                     value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -2965,6 +3473,117 @@ private fun SliderSettingCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> NumberChipSettingCard(
+    title: String,
+    valueLabel: String,
+    options: List<T>,
+    labelFor: (T) -> String,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+    subtitle: String? = null,
+    chipTagPrefix: String = ""
+) {
+    val isNeonUi = LocalIsNeonUi.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isCassateUi = LocalIsCassateUi.current
+    val isDualPlayerUi = LocalIsDualPlayerUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
+    val isGreenHive = LocalIsGreenHive.current
+    val isNeoLight = LocalIsNeoLight.current
+
+    val titleColor = when {
+        isNeonUi -> NeonUiColors.InkPrimary
+        isAstralUi -> AstralColors.InkPrimary
+        isCassateUi -> CassateColors.InkPrimary
+        isDualPlayerUi -> DualPlayerColors.InkPrimary
+        isGlassmorfUi -> GlassmorfColors.InkPrimary
+        isGreenHive -> GreenHiveColors.InkPrimary
+        isNeoLight -> NeoLightColors.InkPrimary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = when {
+        isNeonUi -> NeonUiColors.InkSecondary
+        isAstralUi -> AstralColors.InkSecondary
+        isCassateUi -> CassateColors.InkSecondary
+        isDualPlayerUi -> DualPlayerColors.InkSecondary
+        isGlassmorfUi -> GlassmorfColors.InkSecondary
+        isGreenHive -> GreenHiveColors.InkSecondary
+        isNeoLight -> NeoLightColors.InkSecondary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val accentColor = when {
+        isNeonUi -> NeonUiColors.PurpleNeon
+        isAstralUi -> AstralColors.NeonPink
+        isCassateUi -> CassateColors.AmberGlow
+        isDualPlayerUi -> DualPlayerColors.DeckAGreenBright
+        isGlassmorfUi -> GlassmorfColors.LuminousLilac
+        isGreenHive -> GreenHiveColors.AcidLime
+        isNeoLight -> NeoLightColors.AccentBlue
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val content: @Composable () -> Unit = {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    title,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.weight(1f).padding(end = 10.dp)
+                )
+                Text(valueLabel, fontWeight = FontWeight.Bold, color = accentColor)
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                options.forEach { option ->
+                    val label = labelFor(option)
+                    val selected = isSelected(option)
+                    AppThemedFilterChip(
+                        selected = selected,
+                        onClick = { onSelect(option) },
+                        selectedAccent = accentColor,
+                        label = {
+                            Text(
+                                text = label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        modifier = if (chipTagPrefix.isNotBlank()) {
+                            Modifier.testTag("${chipTagPrefix}_${label.replace('.', '_')}")
+                        } else {
+                            Modifier
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    when {
+        isNeonUi -> NeonFrostedControlBox { content() }
+        isAstralUi -> AstralControlBox { content() }
+        isCassateUi -> CassateControlBox { content() }
+        isDualPlayerUi -> DualPlayerControlBox { content() }
+        isGlassmorfUi -> GlassmorfControlBox { content() }
+        isGreenHive -> GreenHiveControlBox { content() }
+        isNeoLight -> NeoLightControlBox { content() }
+        else -> Card(modifier = Modifier.fillMaxWidth()) { content() }
+    }
+}
+
 @Composable
 private fun ThemePreviewDeviceCard(
     theme: AppNaturalTheme,
@@ -2974,21 +3593,19 @@ private fun ThemePreviewDeviceCard(
     modifier: Modifier = Modifier
 ) {
     val isNeoLight = LocalIsNeoLight.current
-    val activeBorderColor = if (isNeoLight) NeoLightColors.LightBlueOutlineActive else MaterialTheme.colorScheme.primary
-    val inactiveBorderColor = if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
+    val activeBorderColor = when {
+        isGlassmorfUi -> GlassmorfColors.LuminousLilac
+        isNeoLight -> NeoLightColors.LightBlueOutlineActive
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val inactiveBorderColor = when {
+        isGlassmorfUi -> GlassmorfColors.SubtleGlassOutline
+        isNeoLight -> NeoLightColors.LightBlueOutline
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    }
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (isSelected) 2.dp else if (isNeoLight) 1.25.dp else 1.dp,
-            color = if (isSelected) activeBorderColor else inactiveBorderColor
-        ),
-        shadowElevation = if (isSelected) 5.dp else if (isNeoLight) 3.dp else 1.dp,
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-    ) {
+    val themeDeviceCardBody: @Composable () -> Unit = {
         Column(modifier = Modifier.padding(12.dp)) {
             // Miniature Phone Now-Playing Mockup
             val mockCanvas = if (theme.isDark) Color(0xFF000000) else Color(0xFFF4F6FA)
@@ -3169,15 +3786,27 @@ private fun ThemePreviewDeviceCard(
                         text = theme.title,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
-                        color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface
+                        color = when {
+                            isGlassmorfUi -> GlassmorfColors.InkPrimary
+                            isNeoLight -> NeoLightColors.InkPrimary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
                         color = if (isSelected) {
-                            if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary
+                            when {
+                                isGlassmorfUi -> GlassmorfColors.LuminousLilac
+                                isNeoLight -> NeoLightColors.AccentBlue
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                         } else {
-                            if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            when {
+                                isGlassmorfUi -> GlassmorfColors.InkSecondary
+                                isNeoLight -> NeoLightColors.InkSecondary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         }
                     )
                 }
@@ -3186,13 +3815,27 @@ private fun ThemePreviewDeviceCard(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary),
+                            .background(
+                                when {
+                                    isGlassmorfUi -> Color(0xFF181C23)
+                                    isNeoLight -> NeoLightColors.AccentBlue
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
+                            )
+                            .then(
+                                if (isGlassmorfUi) Modifier.border(1.dp, GlassmorfColors.CrystalCyan.copy(alpha = 0.70f), CircleShape)
+                                else Modifier
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = "Active",
-                            tint = if (isNeoLight) Color.White else MaterialTheme.colorScheme.onPrimary,
+                            tint = when {
+                                isGlassmorfUi -> GlassmorfColors.CrystalCyan
+                                isNeoLight -> Color.White
+                                else -> MaterialTheme.colorScheme.onPrimary
+                            },
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -3200,10 +3843,44 @@ private fun ThemePreviewDeviceCard(
                     Box(
                         modifier = Modifier
                             .size(24.dp)
-                            .border(1.5.dp, if (isNeoLight) NeoLightColors.LightBlueOutline else MaterialTheme.colorScheme.outline, CircleShape)
+                            .border(
+                                1.5.dp,
+                                when {
+                                    isGlassmorfUi -> GlassmorfColors.SubtleGlassOutline
+                                    isNeoLight -> NeoLightColors.LightBlueOutline
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
+                                CircleShape
+                            )
                     )
                 }
             }
+        }
+    }
+
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(
+            isHighlighted = isSelected,
+            bubbleSeed = theme.name.hashCode(),
+            onClick = onClick,
+            modifier = modifier
+        ) {
+            themeDeviceCardBody()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = if (isNeoLight) NeoLightColors.CardTop else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = if (isSelected) 2.dp else if (isNeoLight) 1.25.dp else 1.dp,
+                color = if (isSelected) activeBorderColor else inactiveBorderColor
+            ),
+            shadowElevation = if (isSelected) 5.dp else if (isNeoLight) 3.dp else 1.dp,
+            modifier = modifier
+                .clip(RoundedCornerShape(22.dp))
+                .clickable(onClick = onClick)
+        ) {
+            themeDeviceCardBody()
         }
     }
 }
@@ -3250,6 +3927,51 @@ private fun SliderStyleOptionCard(
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(title, fontWeight = FontWeight.Bold, color = NeonUiColors.InkPrimary)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NeonUiColors.InkSecondary)
+            }
+        }
+        return
+    }
+    if (LocalIsAstralUi.current) {
+        AstralControlBox(
+            isHighlighted = selected,
+            onClick = onClick,
+            modifier = Modifier
+                .padding(vertical = 5.dp)
+                .testTag(testTag)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(title, fontWeight = FontWeight.Bold, color = AstralColors.InkPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AstralColors.InkSecondary)
+            }
+        }
+        return
+    }
+    if (LocalIsCassateUi.current) {
+        CassateControlBox(
+            isHighlighted = selected,
+            onClick = onClick,
+            modifier = Modifier
+                .padding(vertical = 5.dp)
+                .testTag(testTag)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(title, fontWeight = FontWeight.Bold, color = CassateColors.InkPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CassateColors.InkSecondary)
+            }
+        }
+        return
+    }
+    if (LocalIsGlassmorfUi.current) {
+        GlassmorfControlBox(
+            isHighlighted = selected,
+            onClick = onClick,
+            modifier = Modifier
+                .padding(vertical = 5.dp)
+                .testTag(testTag)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(title, fontWeight = FontWeight.Bold, color = GlassmorfColors.InkPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassmorfColors.InkSecondary)
             }
         }
         return
@@ -3365,6 +4087,9 @@ private fun ClickAnimationSubScreen(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.2.sp,
                     color = when {
+                        LocalIsAstralUi.current -> AstralColors.InkSecondary
+                        LocalIsCassateUi.current -> CassateColors.InkSecondary
+                        LocalIsGlassmorfUi.current -> GlassmorfColors.InkSecondary
                         LocalIsNeonUi.current -> NeonUiColors.InkSecondary
                         LocalIsGreenHive.current -> GreenHiveColors.InkSecondary
                         LocalIsNeoLight.current -> NeoLightColors.InkSecondary
@@ -3417,6 +4142,9 @@ private fun ClickAnimationOptionCard(
     onClick: () -> Unit
 ) {
     val isNeon = LocalIsNeonUi.current
+    val isAstral = LocalIsAstralUi.current
+    val isCassate = LocalIsCassateUi.current
+    val isGlassmorf = LocalIsGlassmorfUi.current
     val isHive = LocalIsGreenHive.current
     val isNeoLight = LocalIsNeoLight.current
 
@@ -3428,7 +4156,14 @@ private fun ClickAnimationOptionCard(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isNeoLight) {
+            if (isGlassmorf) {
+                GlassmorfSquareIconBadge(
+                    icon = icon,
+                    contentDescription = title,
+                    size = 46.dp,
+                    isHighlighted = selected
+                )
+            } else if (isNeoLight) {
                 NeoLightSquareIconBadge(
                     icon = icon,
                     contentDescription = title,
@@ -3475,13 +4210,21 @@ private fun ClickAnimationOptionCard(
                     modifier = Modifier
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(badgeCheckBg),
+                        .background(badgeCheckBg)
+                        .then(
+                            if (isGlassmorf) Modifier.border(1.dp, GlassmorfColors.CrystalCyan.copy(alpha = 0.70f), CircleShape)
+                            else Modifier
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "Selected",
-                        tint = if (isHive) GreenHiveColors.DarkOliveInk else Color.White,
+                        tint = when {
+                            isGlassmorf -> GlassmorfColors.CrystalCyan
+                            isHive -> GreenHiveColors.DarkOliveInk
+                            else -> Color.White
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -3520,6 +4263,75 @@ private fun ClickAnimationOptionCard(
                     titleColor = NeonUiColors.InkPrimary,
                     subtitleColor = NeonUiColors.InkSecondary,
                     badgeCheckBg = NeonUiColors.PurpleNeon
+                )
+            }
+        }
+        isAstral -> {
+            AstralControlBox(
+                isHighlighted = selected,
+                onClick = onClick,
+                modifier = Modifier
+                    .padding(vertical = 5.dp)
+                    .springBounce(
+                        shadowColor = accentColor,
+                        pressedScale = 0.94f,
+                        restingGlowAlpha = if (selected) 0.20f else 0.08f,
+                        pressedGlowAlpha = 0.56f,
+                        glowSpreadDp = 8.dp,
+                        cornerRadiusDp = 20.dp
+                    )
+                    .testTag(testTag)
+            ) {
+                RowContent(
+                    titleColor = AstralColors.InkPrimary,
+                    subtitleColor = AstralColors.InkSecondary,
+                    badgeCheckBg = AstralColors.NeonPink
+                )
+            }
+        }
+        isCassate -> {
+            CassateControlBox(
+                isHighlighted = selected,
+                onClick = onClick,
+                modifier = Modifier
+                    .padding(vertical = 5.dp)
+                    .springBounce(
+                        shadowColor = accentColor,
+                        pressedScale = 0.94f,
+                        restingGlowAlpha = if (selected) 0.18f else 0.06f,
+                        pressedGlowAlpha = 0.44f,
+                        glowSpreadDp = 7.dp,
+                        cornerRadiusDp = 18.dp
+                    )
+                    .testTag(testTag)
+            ) {
+                RowContent(
+                    titleColor = CassateColors.InkPrimary,
+                    subtitleColor = CassateColors.InkSecondary,
+                    badgeCheckBg = CassateColors.AmberGlow
+                )
+            }
+        }
+        isGlassmorf -> {
+            GlassmorfControlBox(
+                isHighlighted = selected,
+                onClick = onClick,
+                modifier = Modifier
+                    .padding(vertical = 5.dp)
+                    .springBounce(
+                        shadowColor = accentColor,
+                        pressedScale = 0.94f,
+                        restingGlowAlpha = if (selected) 0.20f else 0.08f,
+                        pressedGlowAlpha = 0.56f,
+                        glowSpreadDp = 8.dp,
+                        cornerRadiusDp = 22.dp
+                    )
+                    .testTag(testTag)
+            ) {
+                RowContent(
+                    titleColor = GlassmorfColors.InkPrimary,
+                    subtitleColor = GlassmorfColors.InkSecondary,
+                    badgeCheckBg = Color(0xFF181C23)
                 )
             }
         }

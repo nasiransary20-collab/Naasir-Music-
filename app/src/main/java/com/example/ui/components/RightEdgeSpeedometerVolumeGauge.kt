@@ -49,7 +49,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
@@ -58,6 +60,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -133,12 +138,453 @@ fun RightEdgeSpeedometerVolumeGauge(
             modifier = if (fillScreen) Modifier.fillMaxSize() else Modifier,
             contentAlignment = alignment
         ) {
-            CurvedSpeedometerVolumeHud(
-                volumeLevel = volumeLevel.coerceIn(0.0f, 1.0f),
-                settings = settings,
-                onVolumeChange = onVolumeChange,
-                onTouchHold = onTouchHold,
-                onTouchRelease = onTouchRelease
+            if (settings.theme == VolumeGaugeTheme.CASSATE_FADER) {
+                CassateVerticalFaderVolumeHud(
+                    volumeLevel = volumeLevel.coerceIn(0.0f, 1.0f),
+                    settings = settings,
+                    onVolumeChange = onVolumeChange,
+                    onTouchHold = onTouchHold,
+                    onTouchRelease = onTouchRelease
+                )
+            } else {
+                CurvedSpeedometerVolumeHud(
+                    volumeLevel = volumeLevel.coerceIn(0.0f, 1.0f),
+                    settings = settings,
+                    onVolumeChange = onVolumeChange,
+                    onTouchHold = onTouchHold,
+                    onTouchRelease = onTouchRelease
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CassateVerticalFaderVolumeHud(
+    volumeLevel: Float,
+    settings: VolumeGaugeSettings,
+    onVolumeChange: (Float) -> Unit,
+    onTouchHold: () -> Unit,
+    onTouchRelease: () -> Unit
+) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isLeft = settings.position == VolumeGaugePosition.LEFT
+    val density = LocalDensity.current
+
+    val clampedFraction = volumeLevel.coerceIn(0f, 1f)
+    val volumePercent = (clampedFraction * 100f).coerceIn(0f, 100f)
+    val percentageInt = volumePercent.roundToInt()
+
+    val animatedFraction by animateFloatAsState(
+        targetValue = clampedFraction,
+        animationSpec = tween(durationMillis = 70, easing = LinearEasing),
+        label = "cassate_fader_level"
+    )
+
+    var lastHapticInt by remember { mutableIntStateOf(percentageInt) }
+    var isDragging by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var currentVolFraction by remember { mutableFloatStateOf(clampedFraction) }
+    if (!isDragging) {
+        currentVolFraction = clampedFraction
+    }
+    val latestOnVolumeChange by androidx.compose.runtime.rememberUpdatedState(onVolumeChange)
+    val latestOnTouchHold by androidx.compose.runtime.rememberUpdatedState(onTouchHold)
+    val latestOnTouchRelease by androidx.compose.runtime.rememberUpdatedState(onTouchRelease)
+
+    fun checkAndFireHaptic(newInt: Int) {
+        if (settings.hapticEnabled && newInt != lastHapticInt) {
+            lastHapticInt = newInt
+            try {
+                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } catch (_: Throwable) {}
+            com.example.util.HapticFeedbackHelper.triggerTick(context)
+        }
+    }
+
+    val textPaint = remember(density, isLeft) {
+        Paint().apply {
+            isAntiAlias = true
+            textAlign = if (isLeft) Paint.Align.LEFT else Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = with(density) { 10.5.sp.toPx() }
+        }
+    }
+
+    val hudWidth = 98.dp
+    val hudHeight = 296.dp
+    val verticalPaddingDp = 32.dp
+
+    val contourShape = if (isLeft) {
+        RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp, topEnd = 20.dp, bottomEnd = 20.dp)
+    } else {
+        RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 0.dp, bottomEnd = 0.dp)
+    }
+
+    val amberGold = Color(0xFFE5A95E)
+    val amberMinor = Color(0xFF9F7744)
+    val crimsonRed = Color(0xFFE52822)
+
+    Box(
+        modifier = Modifier
+            .width(hudWidth)
+            .height(hudHeight)
+            .testTag("cassate_fader_volume_hud")
+            .semantics {
+                contentDescription = "Cassate Volume Fader"
+                stateDescription = "${percentageInt}%"
+            }
+            .shadow(
+                elevation = 14.dp,
+                shape = contourShape,
+                ambientColor = Color.Black.copy(alpha = 0.65f),
+                spotColor = Color.Black.copy(alpha = 0.78f)
+            )
+            .clip(contourShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF25282D),
+                        Color(0xFF1C1E22),
+                        Color(0xFF141619)
+                    )
+                )
+            )
+            .border(
+                width = 1.2.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF7B828C).copy(alpha = 0.75f),
+                        Color(0xFF42464D),
+                        Color(0xFF23252A)
+                    )
+                ),
+                shape = contourShape
+            )
+            .pointerInput(Unit) {
+                val topPadPx = verticalPaddingDp.toPx()
+                val trackSpanPx = (size.height - topPadPx * 2f).coerceAtLeast(1f)
+                detectTapGestures(
+                    onPress = {
+                        latestOnTouchHold()
+                        tryAwaitRelease()
+                        latestOnTouchRelease()
+                    },
+                    onTap = { offset ->
+                        latestOnTouchHold()
+                        val tappedRatio = (1f - ((offset.y - topPadPx) / trackSpanPx)).coerceIn(0f, 1f)
+                        val newInt = (tappedRatio * 100f).roundToInt()
+                        checkAndFireHaptic(newInt)
+                        currentVolFraction = tappedRatio
+                        latestOnVolumeChange(tappedRatio)
+                        latestOnTouchRelease()
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                val topPadPx = verticalPaddingDp.toPx()
+                val trackSpanPx = (size.height - topPadPx * 2f).coerceAtLeast(1f)
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        latestOnTouchHold()
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        latestOnTouchRelease()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        latestOnTouchRelease()
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        latestOnTouchHold()
+                        val delta = -dragAmount / trackSpanPx
+                        val targetVolume = (currentVolFraction + delta).coerceIn(0f, 1f)
+                        currentVolFraction = targetVolume
+                        val newInt = (targetVolume * 100f).roundToInt()
+                        checkAndFireHaptic(newInt)
+                        latestOnVolumeChange(targetVolume)
+                    }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val topPad = verticalPaddingDp.toPx()
+            val bottomPad = (h - topPad).coerceAtLeast(topPad + 1f)
+            val trackSpan = bottomPad - topPad
+
+            // 1. Subtle brushed charcoal horizontal metal grain
+            val grainStep = 2.6.dp.toPx()
+            var gy = 0f
+            var gIdx = 0
+            while (gy < h) {
+                val alpha = if (gIdx % 3 == 0) 0.035f else 0.015f
+                drawLine(
+                    color = if (gIdx % 2 == 0) Color.White.copy(alpha = alpha) else Color.Black.copy(alpha = alpha * 1.4f),
+                    start = Offset(0f, gy),
+                    end = Offset(w, gy),
+                    strokeWidth = 0.8.dp.toPx()
+                )
+                gy += grainStep
+                gIdx++
+            }
+
+            // Key horizontal geometry mirrored cleanly for Left vs Right edge
+            val slotCenterX = if (isLeft) w - 69.dp.toPx() else 69.dp.toPx()
+            val tickEdgeX = if (isLeft) w - 43.dp.toPx() else 43.dp.toPx()
+            val numX = if (isLeft) w - 27.dp.toPx() else 27.dp.toPx()
+
+            val activeCenterY = bottomPad - animatedFraction * trackSpan
+
+            // 2. Subtle warm amber ambient glow halo behind active fader position
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        amberGold.copy(alpha = 0.19f),
+                        amberGold.copy(alpha = 0.06f),
+                        Color.Transparent
+                    ),
+                    center = Offset(slotCenterX, activeCenterY),
+                    radius = 44.dp.toPx()
+                ),
+                radius = 44.dp.toPx(),
+                center = Offset(slotCenterX, activeCenterY)
+            )
+
+            // 3. Calibrated scale ticks (0..100 in steps of 5) & bold numerals (0, 10..100)
+            for (v in 0..100 step 5) {
+                val frac = v / 100f
+                val y = bottomPad - frac * trackSpan
+                val isMajor = v % 10 == 0
+                val tickLen = if (isMajor) 11.dp.toPx() else 6.dp.toPx()
+                val tickStartX = if (isLeft) tickEdgeX else tickEdgeX - tickLen
+                val tickEndX = if (isLeft) tickEdgeX + tickLen else tickEdgeX
+                val tickColor = if (isMajor) amberGold else amberMinor
+                val tickWidth = if (isMajor) 1.9.dp.toPx() else 1.3.dp.toPx()
+
+                drawLine(
+                    color = tickColor,
+                    start = Offset(tickStartX, y),
+                    end = Offset(tickEndX, y),
+                    strokeWidth = tickWidth,
+                    cap = StrokeCap.Round
+                )
+
+                if (isMajor) {
+                    val distFromKnob = kotlin.math.abs(y - activeCenterY)
+                    val highlightBoost = (1f - (distFromKnob / 28.dp.toPx()).coerceIn(0f, 1f))
+                    val inkColor = lerp(amberGold, Color(0xFFFFD8A3), highlightBoost * 0.65f)
+                    textPaint.color = android.graphics.Color.argb(
+                        (230 + (highlightBoost * 25).roundToInt()).coerceIn(0, 255),
+                        (inkColor.red * 255).roundToInt(),
+                        (inkColor.green * 255).roundToInt(),
+                        (inkColor.blue * 255).roundToInt()
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "$v",
+                        numX,
+                        y + textPaint.textSize * 0.35f,
+                        textPaint
+                    )
+                }
+            }
+
+            // 4. Recessed CNC-milled vertical fader channel + top/bottom semi-circular wells
+            val wellW = 16.dp.toPx()
+            val wellTop = topPad - 17.dp.toPx()
+            val wellBot = bottomPad + 17.dp.toPx()
+            val wellH = wellBot - wellTop
+            val wellRadius = wellW / 2f
+
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFF15171A),
+                        Color(0xFF282B31),
+                        Color(0xFF33373E),
+                        Color(0xFF1D1F23)
+                    ),
+                    startX = slotCenterX - wellRadius,
+                    endX = slotCenterX + wellRadius
+                ),
+                topLeft = Offset(slotCenterX - wellRadius, wellTop),
+                size = Size(wellW, wellH),
+                cornerRadius = CornerRadius(wellRadius, wellRadius)
+            )
+            // Outer machined metallic bevel around recessed well
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.72f),
+                        Color(0xFF565B63).copy(alpha = 0.75f)
+                    ),
+                    startX = slotCenterX - wellRadius,
+                    endX = slotCenterX + wellRadius
+                ),
+                topLeft = Offset(slotCenterX - wellRadius, wellTop),
+                size = Size(wellW, wellH),
+                cornerRadius = CornerRadius(wellRadius, wellRadius),
+                style = Stroke(width = 1.dp.toPx())
+            )
+
+            // Deep dark inner vertical slit
+            val slitW = 5.4.dp.toPx()
+            val slitTop = topPad - 11.dp.toPx()
+            val slitBot = bottomPad + 11.dp.toPx()
+            val slitH = slitBot - slitTop
+            drawRoundRect(
+                color = Color(0xFF060708),
+                topLeft = Offset(slotCenterX - slitW / 2f, slitTop),
+                size = Size(slitW, slitH),
+                cornerRadius = CornerRadius(slitW / 2f, slitW / 2f)
+            )
+
+            // 5. Realistic 3D Brushed-Silver Ridged Fader Cap with Crimson Center Pointer Line
+            val capW = 32.dp.toPx()
+            val capH = 52.dp.toPx()
+            val capLeft = slotCenterX - capW / 2f
+            val capTop = activeCenterY - capH / 2f
+            val capCorner = 5.dp.toPx()
+
+            // Cast drop shadow onto panel and track
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.62f),
+                topLeft = Offset(capLeft - 1.dp.toPx(), capTop + 3.dp.toPx()),
+                size = Size(capW + 2.dp.toPx(), capH + 2.dp.toPx()),
+                cornerRadius = CornerRadius(capCorner + 1.dp.toPx(), capCorner + 1.dp.toPx())
+            )
+
+            val capPath = androidx.compose.ui.graphics.Path().apply {
+                addRoundRect(
+                    androidx.compose.ui.geometry.RoundRect(
+                        left = capLeft,
+                        top = capTop,
+                        right = capLeft + capW,
+                        bottom = capTop + capH,
+                        cornerRadius = CornerRadius(capCorner, capCorner)
+                    )
+                )
+            }
+
+            clipPath(capPath) {
+                // Base vertical metallic shading: top chamfer highlight -> satin body -> bottom chamfer
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color(0xFF7B8088),
+                            0.08f to Color(0xFFF3F5F7),
+                            0.18f to Color(0xFFBCC1C9),
+                            0.46f to Color(0xFF9398A1),
+                            0.50f to Color(0xFF7E838C),
+                            0.54f to Color(0xFFB7BCC4),
+                            0.82f to Color(0xFFDFE3E8),
+                            0.92f to Color(0xFF8B9098),
+                            1.00f to Color(0xFF42464D)
+                        ),
+                        startY = capTop,
+                        endY = capTop + capH
+                    ),
+                    topLeft = Offset(capLeft, capTop),
+                    size = Size(capW, capH)
+                )
+
+                // Subtle horizontal sheen across top/bottom angled facets
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF4A4E55).copy(alpha = 0.45f),
+                            Color.White.copy(alpha = 0.25f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color(0xFF3E4248).copy(alpha = 0.55f)
+                        ),
+                        startX = capLeft,
+                        endX = capLeft + capW
+                    ),
+                    topLeft = Offset(capLeft, capTop),
+                    size = Size(capW, capH)
+                )
+
+                // Upper & Lower tactile machined ridges (5 grooves above center, 5 below center)
+                val ridgeInset = 1.6.dp.toPx()
+                val upperStartY = capTop + capH * 0.22f
+                val upperEndY = activeCenterY - 4.8.dp.toPx()
+                val lowerStartY = activeCenterY + 4.8.dp.toPx()
+                val lowerEndY = capTop + capH * 0.78f
+
+                for (i in 0..4) {
+                    val ryTop = upperStartY + (upperEndY - upperStartY) * (i / 4f)
+                    drawLine(
+                        color = Color(0xFF4E535A).copy(alpha = 0.88f),
+                        start = Offset(capLeft + ridgeInset, ryTop),
+                        end = Offset(capLeft + capW - ridgeInset, ryTop),
+                        strokeWidth = 1.1.dp.toPx()
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.55f),
+                        start = Offset(capLeft + ridgeInset, ryTop + 1.0.dp.toPx()),
+                        end = Offset(capLeft + capW - ridgeInset, ryTop + 1.0.dp.toPx()),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+
+                    val ryBot = lowerStartY + (lowerEndY - lowerStartY) * (i / 4f)
+                    drawLine(
+                        color = Color(0xFF4E535A).copy(alpha = 0.88f),
+                        start = Offset(capLeft + ridgeInset, ryBot),
+                        end = Offset(capLeft + capW - ridgeInset, ryBot),
+                        strokeWidth = 1.1.dp.toPx()
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.55f),
+                        start = Offset(capLeft + ridgeInset, ryBot + 1.0.dp.toPx()),
+                        end = Offset(capLeft + capW - ridgeInset, ryBot + 1.0.dp.toPx()),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                }
+
+                // Precision Red Indicator Channel right at exact activeCenterY
+                val redHalfH = 1.8.dp.toPx()
+                drawLine(
+                    color = Color(0xFF541010),
+                    start = Offset(capLeft, activeCenterY - redHalfH - 0.5.dp.toPx()),
+                    end = Offset(capLeft + capW, activeCenterY - redHalfH - 0.5.dp.toPx()),
+                    strokeWidth = 0.8.dp.toPx()
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFC61D19),
+                            crimsonRed,
+                            Color(0xFFFF5954),
+                            crimsonRed,
+                            Color(0xFFAA1410)
+                        ),
+                        startY = activeCenterY - redHalfH,
+                        endY = activeCenterY + redHalfH
+                    ),
+                    topLeft = Offset(capLeft + 0.5.dp.toPx(), activeCenterY - redHalfH),
+                    size = Size(capW - 1.dp.toPx(), redHalfH * 2f)
+                )
+            }
+
+            // Crisp metallic outer edge bevel on the fader cap
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.72f),
+                        Color(0xFF8B9099).copy(alpha = 0.55f),
+                        Color(0xFF282A2F).copy(alpha = 0.85f)
+                    ),
+                    startY = capTop,
+                    endY = capTop + capH
+                ),
+                topLeft = Offset(capLeft, capTop),
+                size = Size(capW, capH),
+                cornerRadius = CornerRadius(capCorner, capCorner),
+                style = Stroke(width = 1.dp.toPx())
             )
         }
     }

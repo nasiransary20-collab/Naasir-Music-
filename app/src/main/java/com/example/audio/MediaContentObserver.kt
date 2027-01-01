@@ -31,11 +31,14 @@ class MediaContentObserver(
     private var isDisposed = false
 
     override fun onChange(selfChange: Boolean) {
-        onChange(selfChange, null)
+        handleMediaChange(selfChange = selfChange, uri = null)
     }
 
     override fun onChange(selfChange: Boolean, uri: Uri?) {
-        super.onChange(selfChange, uri)
+        handleMediaChange(selfChange = selfChange, uri = uri)
+    }
+
+    private fun handleMediaChange(selfChange: Boolean, uri: Uri?) {
         if (isDisposed) return
         Log.d(TAG, "MediaStore audio change detected: uri=$uri, selfChange=$selfChange")
         // Coalesce rapid MediaStore copy/download bursts (~1.8s) so partial file writes settle first

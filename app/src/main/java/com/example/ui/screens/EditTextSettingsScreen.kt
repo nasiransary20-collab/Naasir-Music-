@@ -44,9 +44,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import com.example.ui.components.AppThemedFilterChip
-import com.example.ui.components.appThemedSwitchColors
+import com.example.ui.components.AppThemedSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -79,6 +79,19 @@ import com.example.ui.components.LocalIsNeoLight
 import com.example.ui.components.NeoLightColors
 import com.example.ui.components.NeoLightControlBox
 import com.example.ui.components.Text
+import com.example.ui.astralui.AstralColors
+import com.example.ui.astralui.AstralControlBox
+import com.example.ui.astralui.LocalIsAstralUi
+import com.example.ui.cassate.CassateColors
+import com.example.ui.cassate.CassateControlBox
+import com.example.ui.cassate.LocalIsCassateUi
+import com.example.ui.dualplayer.DualPlayerColors
+import com.example.ui.dualplayer.DualPlayerControlBox
+import com.example.ui.dualplayer.LocalIsDualPlayerUi
+import com.example.ui.glassmorf.GlassmorfColors
+import com.example.ui.glassmorf.GlassmorfControlBox
+import com.example.ui.glassmorf.LocalIsGlassmorfUi
+import com.example.ui.glassmorf.drawGlassCardBubbles
 import com.example.ui.greenhive.GreenHiveColors
 import com.example.ui.greenhive.GreenHiveControlBox
 import com.example.ui.greenhive.LocalIsGreenHive
@@ -472,6 +485,10 @@ private fun EditTextPreviewAndResetCard(
     onReset: () -> Unit
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isCassateUi = LocalIsCassateUi.current
+    val isDualPlayerUi = LocalIsDualPlayerUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val activeFont = AppTextFontStyle.fromIndex(settings.fontStyleIndex)
     val baseDensity = LocalDensity.current
@@ -484,16 +501,28 @@ private fun EditTextPreviewAndResetCard(
     }
 
     val cardBg = when {
+        isGlassmorfUi -> GlassmorfColors.CharcoalGlassMid
+        isDualPlayerUi -> DualPlayerColors.NavyMid
+        isCassateUi -> CassateColors.BrushedCharcoalMid
+        isAstralUi -> AstralColors.CharcoalMid
         isGreenHive -> Color(0xFF151C08)
         isNeonUi -> Color(0xFF0E162B)
         else -> Color(0xFF111827)
     }
     val accent = when {
+        isGlassmorfUi -> GlassmorfColors.LuminousLilac
+        isDualPlayerUi -> DualPlayerColors.DeckAGreenBright
+        isCassateUi -> CassateColors.AmberGlow
+        isAstralUi -> AstralColors.NeonPink
         isGreenHive -> GreenHiveColors.AcidLime
         isNeonUi -> NeonUiColors.CyanBright
         else -> MaterialTheme.colorScheme.primary
     }
     val stageBrush = when {
+        isGlassmorfUi -> Brush.horizontalGradient(listOf(Color(0xFF12121A), Color(0xFF281F3A), Color(0xFF33224C)))
+        isDualPlayerUi -> Brush.horizontalGradient(listOf(Color(0xFF0B141D), Color(0xFF1B2B22), Color(0xFF2C2314)))
+        isCassateUi -> Brush.horizontalGradient(listOf(Color(0xFF101114), Color(0xFF212429), Color(0xFF2B2219)))
+        isAstralUi -> Brush.horizontalGradient(listOf(Color(0xFF131317), Color(0xFF23192B), Color(0xFF2B1C38)))
         isGreenHive -> Brush.horizontalGradient(listOf(Color(0xFF0E1404), Color(0xFF26330C), Color(0xFF3A4A1C)))
         isNeonUi -> Brush.horizontalGradient(listOf(Color(0xFF090E1E), Color(0xFF1B2447), Color(0xFF2E1E4E)))
         else -> Brush.horizontalGradient(listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF334155)))
@@ -501,13 +530,24 @@ private fun EditTextPreviewAndResetCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = cardBg,
+        color = if (isGlassmorfUi) Color.Transparent else cardBg,
         border = BorderStroke(1.2.dp, accent.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("edit_text_live_preview_card")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isGlassmorfUi) {
+                        Modifier
+                            .background(GlassmorfColors.FrostedCardBrush)
+                            .drawBehind { drawGlassCardBubbles(seed = 73, isHighlighted = true) }
+                    } else Modifier
+                )
+                .padding(14.dp)
+        ) {
             // Emergency Reset header always stays crisp & readable
             CompositionLocalProvider(LocalBypassAppTextOverride provides true) {
                 Row(
@@ -538,8 +578,14 @@ private fun EditTextPreviewAndResetCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = onReset,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isGlassmorfUi) GlassmorfColors.AmethystViolet.copy(alpha = 0.45f)
+                            else Color.White.copy(alpha = 0.35f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (isGlassmorfUi) GlassmorfColors.InkPrimary else Color.White
+                        ),
                         modifier = Modifier.testTag("edit_text_reset_all_button")
                     ) {
                         Icon(
@@ -607,10 +653,18 @@ private fun FontStyleOptionCard(
     modifier: Modifier = Modifier
 ) {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isCassateUi = LocalIsCassateUi.current
+    val isDualPlayerUi = LocalIsDualPlayerUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
 
     val containerColor = when {
+        isGlassmorfUi -> if (selected) GlassmorfColors.AmethystViolet.copy(alpha = 0.24f) else GlassmorfColors.FrostedDarkTop
+        isDualPlayerUi -> if (selected) DualPlayerColors.DeckAGreen.copy(alpha = 0.20f) else DualPlayerColors.CardNavyTop
+        isCassateUi -> if (selected) CassateColors.AmberGlow.copy(alpha = 0.20f) else CassateColors.CardDarkTop
+        isAstralUi -> if (selected) AstralColors.NeonPink.copy(alpha = 0.22f) else AstralColors.CardDarkTop
         isGreenHive -> if (selected) GreenHiveColors.AcidLime.copy(alpha = 0.22f) else GreenHiveColors.CardOliveTop
         isNeonUi -> if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.75f)
         isNeoLight -> if (selected) NeoLightColors.CardSelectedTop else NeoLightColors.CardTop
@@ -619,20 +673,15 @@ private fun FontStyleOptionCard(
     val borderColor = when {
         isNeoLight -> if (selected) NeoLightColors.LightBlueOutlineActive else NeoLightColors.LightBlueOutline
         selected -> MaterialTheme.colorScheme.primary
+        isGlassmorfUi -> GlassmorfColors.SubtleGlassOutline
+        isDualPlayerUi -> DualPlayerColors.SubtleOutline
+        isCassateUi -> CassateColors.SteelOutline
+        isAstralUi -> AstralColors.SubtleOutline
         isGreenHive -> GreenHiveColors.SageBorder
         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
     }
 
-    Surface(
-        shape = RoundedCornerShape(if (isNeoLight) 18.dp else 14.dp),
-        color = containerColor,
-        border = BorderStroke(if (selected) 1.8.dp else if (isNeoLight) 1.25.dp else 1.dp, borderColor),
-        shadowElevation = if (isNeoLight) (if (selected) 5.dp else 3.dp) else 0.dp,
-        modifier = modifier
-            .clip(RoundedCornerShape(if (isNeoLight) 18.dp else 14.dp))
-            .clickable(onClick = onClick)
-            .testTag("edit_text_font_style_${style.index}")
-    ) {
+    val fontBody: @Composable () -> Unit = {
         CompositionLocalProvider(LocalBypassAppTextOverride provides true) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Row(
@@ -644,7 +693,11 @@ private fun FontStyleOptionCard(
                         text = style.categoryTag,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                        color = when {
+                            isGlassmorfUi -> GlassmorfColors.LuminousLilac
+                            isNeoLight -> NeoLightColors.AccentBlue
+                            else -> MaterialTheme.colorScheme.primary
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -652,7 +705,11 @@ private fun FontStyleOptionCard(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = "Selected",
-                            tint = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                            tint = when {
+                                isGlassmorfUi -> GlassmorfColors.LuminousLilac
+                                isNeoLight -> NeoLightColors.AccentBlue
+                                else -> MaterialTheme.colorScheme.primary
+                            },
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -662,7 +719,11 @@ private fun FontStyleOptionCard(
                     text = style.displayName,
                     fontFamily = style.fontFamily,
                     fontSize = if (style == AppTextFontStyle.PRESS_START_2P) 11.sp else 15.sp,
-                    color = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkPrimary
+                        isNeoLight -> NeoLightColors.InkPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -671,12 +732,36 @@ private fun FontStyleOptionCard(
                     text = "Naasir Music 123",
                     fontFamily = style.fontFamily,
                     fontSize = if (style == AppTextFontStyle.PRESS_START_2P) 9.sp else 12.sp,
-                    color = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        isGlassmorfUi -> GlassmorfColors.InkSecondary
+                        isNeoLight -> NeoLightColors.InkSecondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
+    }
+
+    if (isGlassmorfUi) {
+        GlassmorfControlBox(
+            isHighlighted = selected,
+            bubbleSeed = style.index * 23 + 7,
+            onClick = onClick,
+            modifier = modifier.testTag("edit_text_font_style_${style.index}")
+        ) { fontBody() }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(if (isNeoLight) 18.dp else 14.dp),
+            color = containerColor,
+            border = BorderStroke(if (selected) 1.8.dp else if (isNeoLight) 1.25.dp else 1.dp, borderColor),
+            shadowElevation = if (isNeoLight) (if (selected) 5.dp else 3.dp) else 0.dp,
+            modifier = modifier
+                .clip(RoundedCornerShape(if (isNeoLight) 18.dp else 14.dp))
+                .clickable(onClick = onClick)
+                .testTag("edit_text_font_style_${style.index}")
+        ) { fontBody() }
     }
 }
 
@@ -908,10 +993,9 @@ private fun EditTextToggleCard(
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Switch(
+            AppThemedSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                colors = appThemedSwitchColors(),
                 modifier = Modifier.testTag(testTag)
             )
         }
@@ -981,6 +1065,27 @@ private fun EditTextCardContainer(
     when {
         LocalIsNeonUi.current -> {
             NeonFrostedControlBox(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                content()
+            }
+        }
+        LocalIsGlassmorfUi.current -> {
+            GlassmorfControlBox(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                content()
+            }
+        }
+        LocalIsAstralUi.current -> {
+            AstralControlBox(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                content()
+            }
+        }
+        LocalIsCassateUi.current -> {
+            CassateControlBox(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 content()

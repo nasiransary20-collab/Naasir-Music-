@@ -277,3 +277,123 @@ fun TouchableProgressBar(
         }
     }
 }
+
+@Composable
+fun MiniPlayerProgressTrack(
+    progress: Float,
+    isPlaying: Boolean,
+    isWavy: Boolean,
+    trackBgColor: Color,
+    gradientColors: List<Color>,
+    modifier: Modifier = Modifier
+) {
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val lifecycleActive = rememberIsLifecycleActive()
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    val amplitudeScale by animateFloatAsState(
+        targetValue = if (isWavy && isPlaying) 1.0f else 0f,
+        animationSpec = tween(durationMillis = 320),
+        label = "mini_player_wavy_amplitude"
+    )
+
+    LaunchedEffect(isWavy, isPlaying, lifecycleActive) {
+        if (!isWavy || !isPlaying || !lifecycleActive) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        var lastEmitNanos = 0L
+        val twoPi = (2.0 * PI).toFloat()
+        val speedRadPerSec = 2.4f
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos == 0L) {
+                    lastFrameNanos = frameNanos
+                    lastEmitNanos = frameNanos
+                    return@withFrameNanos
+                }
+                if (frameNanos - lastEmitNanos >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    lastFrameNanos = frameNanos
+                    lastEmitNanos = frameNanos
+                    wavePhase = (wavePhase + speedRadPerSec * dtSec) % twoPi
+                }
+            }
+        }
+    }
+
+    val wavePath = remember { Path() }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(5.dp)
+    ) {
+        val w = size.width
+        val cy = size.height / 2f
+        if (w <= 2f) return@Canvas
+
+        val strokePx = 2.4.dp.toPx()
+        val activeW = (w * clampedProgress).coerceIn(0f, w)
+
+        if (activeW < w - 0.5f) {
+            drawLine(
+                color = trackBgColor,
+                start = Offset(activeW, cy),
+                end = Offset(w, cy),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        if (activeW > 1f) {
+            val ampPx = 1.55.dp.toPx() * amplitudeScale
+            val brush = Brush.horizontalGradient(
+                colors = gradientColors,
+                startX = 0f,
+                endX = w.coerceAtLeast(1f)
+            )
+            if (ampPx > 0.2f && activeW > 8f) {
+                val wavelengthPx = 16.dp.toPx()
+                val stepPx = 1.6.dp.toPx().coerceAtLeast(1.2f)
+                val edgeFadePx = minOf(6.dp.toPx(), activeW * 0.28f)
+                val twoPi = (2.0 * PI).toFloat()
+
+                wavePath.reset()
+                var x = 0f
+                var first = true
+                while (true) {
+                    val cx = x.coerceAtMost(activeW)
+                    val startEnv = if (cx < edgeFadePx && edgeFadePx > 0f) {
+                        sin((cx / edgeFadePx) * (PI / 2.0)).toFloat()
+                    } else 1f
+                    val endDist = activeW - cx
+                    val endEnv = if (endDist < edgeFadePx && edgeFadePx > 0f) {
+                        sin((endDist / edgeFadePx) * (PI / 2.0)).toFloat()
+                    } else 1f
+                    val env = minOf(startEnv, endEnv)
+                    val y = cy + ampPx * env * sin((cx / wavelengthPx) * twoPi - wavePhase)
+                    if (first) {
+                        wavePath.moveTo(cx, y)
+                        first = false
+                    } else {
+                        wavePath.lineTo(cx, y)
+                    }
+                    if (cx >= activeW) break
+                    x += stepPx
+                }
+                drawPath(
+                    path = wavePath,
+                    brush = brush,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            } else {
+                drawLine(
+                    brush = brush,
+                    start = Offset(0f, cy),
+                    end = Offset(activeW, cy),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
+

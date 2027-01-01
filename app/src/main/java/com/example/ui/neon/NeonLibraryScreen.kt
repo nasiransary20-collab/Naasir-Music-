@@ -708,8 +708,9 @@ fun NeonLibraryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeleteSong(target.id)
+                        val targetId = target.id
                         songToDelete = null
+                        onDeleteSong(targetId)
                     }
                 ) { Text("Delete", color = Color(0xFFDC2626)) }
             },

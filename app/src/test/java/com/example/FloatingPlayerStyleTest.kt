@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.AudioPlayerManager
 import com.example.model.AppNaturalTheme
+import com.example.model.FloatingLayoutStyle
 import com.example.model.FloatingUiPreset
 import com.example.model.getPaletteForPreset
 import com.example.model.resolveFloatingPlayerAppearance
@@ -97,5 +98,53 @@ class FloatingPlayerStyleTest {
         assertTrue(prefs.loadFloatingSyncButtonStyle())
         assertEquals(FloatingUiPreset.SUNSET_SYNTHWAVE, prefs.loadFloatingUiPreset())
         assertEquals(0, player.getPlaylist().size)
+    }
+
+    @Test
+    fun `three floating layout styles exist and persist properly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = SettingsPreferencesManager(context)
+
+        val layouts = FloatingLayoutStyle.entries
+        assertEquals(3, layouts.size)
+        assertEquals(FloatingLayoutStyle.TURNTABLE_VINYL, layouts[0])
+        assertEquals(FloatingLayoutStyle.LIQUID_GLASS, layouts[1])
+        assertEquals(FloatingLayoutStyle.SLATE_FLOATING, layouts[2])
+        assertEquals("Turntable Vinyl", FloatingLayoutStyle.TURNTABLE_VINYL.title)
+        assertEquals("Liquid Glass", FloatingLayoutStyle.LIQUID_GLASS.title)
+        assertEquals("Slate Floating", FloatingLayoutStyle.SLATE_FLOATING.title)
+
+        // Default is Turntable Vinyl
+        assertEquals(FloatingLayoutStyle.TURNTABLE_VINYL, prefs.loadFloatingLayoutStyle())
+
+        prefs.saveFloatingLayoutStyle(FloatingLayoutStyle.LIQUID_GLASS)
+        assertEquals(FloatingLayoutStyle.LIQUID_GLASS, prefs.loadFloatingLayoutStyle())
+
+        prefs.saveFloatingLayoutStyle(FloatingLayoutStyle.SLATE_FLOATING)
+        assertEquals(FloatingLayoutStyle.SLATE_FLOATING, prefs.loadFloatingLayoutStyle())
+
+        prefs.saveFloatingLayoutStyle(FloatingLayoutStyle.TURNTABLE_VINYL)
+        assertEquals(FloatingLayoutStyle.TURNTABLE_VINYL, prefs.loadFloatingLayoutStyle())
+        assertEquals(FloatingLayoutStyle.TURNTABLE_VINYL, FloatingLayoutStyle.fromId("unknown"))
+    }
+
+    @Test
+    fun `floating window resize scale persists and clamps within safe bounds`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = SettingsPreferencesManager(context)
+
+        assertEquals(1.0f, prefs.loadFloatingWindowScale(), 0.001f)
+
+        prefs.saveFloatingWindowScale(1.22f)
+        assertEquals(1.22f, prefs.loadFloatingWindowScale(), 0.001f)
+
+        prefs.saveFloatingWindowScale(0.30f)
+        assertEquals(0.78f, prefs.loadFloatingWindowScale(), 0.001f)
+
+        prefs.saveFloatingWindowScale(2.50f)
+        assertEquals(1.32f, prefs.loadFloatingWindowScale(), 0.001f)
+
+        prefs.saveFloatingWindowScale(1.0f)
+        assertEquals(1.0f, prefs.loadFloatingWindowScale(), 0.001f)
     }
 }

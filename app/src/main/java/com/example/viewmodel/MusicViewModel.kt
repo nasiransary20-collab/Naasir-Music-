@@ -11,6 +11,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioPlayerManager
 import com.example.audio.AudioScanner
+import com.example.audio.DualDeckState
+import com.example.audio.DualPlayerDeckController
 import com.example.audio.MediaPlaybackService
 import com.example.audio.OrbitTelemetry
 import com.example.audio.PlaybackProgress
@@ -20,6 +22,8 @@ import com.example.data.DeviceDeleteResult
 import com.example.data.SongRepository
 import com.example.database.AppDatabase
 import com.example.model.AppButtonStyleSettings
+import com.example.model.NavPillSettings
+import com.example.model.OrbitalWaveSettings
 import com.example.model.AppNaturalTheme
 import com.example.model.AppTextEditSettings
 import com.example.model.AppThemeMode
@@ -29,19 +33,16 @@ import com.example.model.ButtonStylePreset
 import com.example.model.CategoryIndex
 import com.example.model.CustomThemeSettings
 import com.example.model.DEFAULT_PALETTE
-import com.example.model.DpsProfile
 import com.example.model.EdgeLightingSettings
 import com.example.model.EdgeLightingShape
 import com.example.model.EdgeLightingStyle
 import com.example.model.LibraryCategory
 import com.example.model.MultiElementColorMap
-import com.example.model.Naasir3dPreset
 import com.example.model.RepeatMode
-import com.example.model.ReverbPreset
 import com.example.model.Song
 import com.example.model.SongSortOption
-import com.example.model.SpatialEnvironment
 import com.example.model.VolumeGaugeSettings
+import com.example.model.VolumeGaugeTheme
 import com.example.model.getPaletteForPreset
 import com.example.storage.SettingsPreferencesManager
 import com.example.ui.components.ClickAnimationStyle
@@ -110,7 +111,7 @@ data class MusicUiState(
     val shakeToSkip: Boolean = false,
     val sleepTimerMinutes: Int = 0,
     val spinningVinyl: Boolean = false,
-    val albumArtStyle: String = "Classic Cover",
+    val albumArtStyle: String = "Green Hive",
     val customThemeSettings: CustomThemeSettings = CustomThemeSettings(),
     val appThemeMode: AppThemeMode = AppThemeMode.LIGHT_WHITE,
     val useSystemMediaNotification: Boolean = true,
@@ -120,7 +121,9 @@ data class MusicUiState(
     val appTextEditSettings: AppTextEditSettings = AppTextEditSettings(),
     val appButtonStyleSettings: AppButtonStyleSettings = AppButtonStyleSettings(),
     val springBounceEnabled: Boolean = true,
-    val clickAnimationStyle: ClickAnimationStyle = ClickAnimationStyle.SPRING_BOUNCE
+    val clickAnimationStyle: ClickAnimationStyle = ClickAnimationStyle.SPRING_BOUNCE,
+    val orbitalWaveSettings: OrbitalWaveSettings = OrbitalWaveSettings(),
+    val navPillSettings: NavPillSettings = NavPillSettings()
 )
 
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
@@ -148,6 +151,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         context = application
     )
     private val playerManager = AudioPlayerManager.getInstance(application)
+    private val dualDeckController = DualPlayerDeckController(application, playerManager, prefsManager)
+    val dualDeckState: StateFlow<DualDeckState> = dualDeckController.state
     private val audioManager: AudioManager by lazy {
         application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -222,6 +227,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _appButtonStyleSettings = MutableStateFlow(prefsManager.loadAppButtonStyleSettings())
     private val _springBounceEnabled = MutableStateFlow(prefsManager.loadSpringBounceEnabled())
     private val _clickAnimationStyle = MutableStateFlow(prefsManager.loadClickAnimationStyle())
+    private val _orbitalWaveSettings = MutableStateFlow(prefsManager.loadOrbitalWaveSettings())
+    private val _navPillSettings = MutableStateFlow(prefsManager.loadNavPillSettings())
     private val _songLanguageOverrides = MutableStateFlow<Map<Long, String>>(emptyMap())
 
     private val _scrollToCurrentSongTrigger = MutableStateFlow(0L)
@@ -271,7 +278,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val appTextEditSettings: AppTextEditSettings,
         val appButtonStyleSettings: AppButtonStyleSettings,
         val springBounceEnabled: Boolean,
-        val clickAnimationStyle: ClickAnimationStyle
+        val clickAnimationStyle: ClickAnimationStyle,
+        val orbitalWaveSettings: OrbitalWaveSettings,
+        val navPillSettings: NavPillSettings
     )
 
     private data class PlaybackPrefsBundle(
@@ -446,7 +455,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _appTextEditSettings,
             _appButtonStyleSettings,
             _springBounceEnabled,
-            _clickAnimationStyle
+            _clickAnimationStyle,
+            _orbitalWaveSettings,
+            _navPillSettings
         ) { arr ->
             arr
         }
@@ -467,7 +478,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             appTextEditSettings = b[7] as AppTextEditSettings,
             appButtonStyleSettings = b[8] as AppButtonStyleSettings,
             springBounceEnabled = b[9] as Boolean,
-            clickAnimationStyle = b[10] as ClickAnimationStyle
+            clickAnimationStyle = b[10] as ClickAnimationStyle,
+            orbitalWaveSettings = b[11] as OrbitalWaveSettings,
+            navPillSettings = b[12] as NavPillSettings
         )
     }
 
@@ -547,7 +560,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             appTextEditSettings = visual.appTextEditSettings,
             appButtonStyleSettings = visual.appButtonStyleSettings,
             springBounceEnabled = visual.springBounceEnabled,
-            clickAnimationStyle = visual.clickAnimationStyle
+            clickAnimationStyle = visual.clickAnimationStyle,
+            orbitalWaveSettings = visual.orbitalWaveSettings,
+            navPillSettings = visual.navPillSettings
         )
     }.stateIn(
         viewModelScope,
@@ -583,7 +598,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             appTextEditSettings = _appTextEditSettings.value,
             appButtonStyleSettings = _appButtonStyleSettings.value,
             springBounceEnabled = _springBounceEnabled.value,
-            clickAnimationStyle = _clickAnimationStyle.value
+            clickAnimationStyle = _clickAnimationStyle.value,
+            orbitalWaveSettings = _orbitalWaveSettings.value,
+            navPillSettings = _navPillSettings.value
         )
     )
 
@@ -591,6 +608,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         restoreSavedPlayerState()
         loadInitialLanguageOverridesAsync()
         loadInitialSongs()
+        viewModelScope.launch {
+            patchedSongsFlow.collect { songs ->
+                dualDeckController.updateSongsCatalog(songs)
+            }
+        }
+        if (_albumArtStyle.value == "Dual player UI") {
+            dualDeckController.onEnterDualPlayerUi()
+        }
     }
 
     private fun loadInitialLanguageOverridesAsync() {
@@ -614,7 +639,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun restoreSavedPlayerState() {
-        val loadedEq = prefsManager.loadEqualizer()
         val loadedFavs = prefsManager.loadFavorites()
         val loadedShuffle = prefsManager.loadLastShuffle()
         val loadedRepeat = try {
@@ -625,7 +649,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val loadedVol = prefsManager.loadAppVolume()
         val loadedSmartShuffle = prefsManager.loadSmartShuffleEnabled()
         playerManager.restoreSavedSettings(
-            equalizerState = loadedEq,
             favorites = loadedFavs,
             shuffle = loadedShuffle,
             repeat = loadedRepeat,
@@ -639,7 +662,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun tryRestoreLastPlayedSong(songs: List<Song>, isPartialCache: Boolean = false) {
         if (hasRestoredLastPlayback || songs.isEmpty()) return
-        if (playerManager.isPartyGuest()) return
         if (playerManager.state.value.currentSong != null || playerManager.isPreparingAnyTrack()) {
             hasRestoredLastPlayback = true
             return
@@ -919,6 +941,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadSongPreservingPlaybackState(song: Song) {
+        val shouldPlay = playerManager.state.value.isPlaying
+        playerManager.playSong(song, autoPlay = shouldPlay)
+        if (shouldPlay) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    songRepository.recordSongPlayed(song.id)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
     fun ensureTrackLoaded(autoPlay: Boolean = false) {
         val current = playerManager.state.value.currentSong
         if (current == null) {
@@ -1147,21 +1181,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun completeSongDeletion(songId: Long, songTitle: String, wasPlayingTarget: Boolean) {
+        withContext(Dispatchers.Main.immediate) {
+            _songs.value = _songs.value.filter { it.id != songId }
+            try {
+                playerManager.removeSong(songId, autoAdvanceIfWasPlaying = wasPlayingTarget)
+            } catch (_: Throwable) {}
+        }
         try {
             withContext(Dispatchers.IO) {
                 songRepository.finalizeSongDeletionFromDb(songId)
             }
         } catch (_: Throwable) {}
-        _songs.value = _songs.value.filter { it.id != songId }
-        try {
-            playerManager.removeSong(songId, autoAdvanceIfWasPlaying = wasPlayingTarget)
-        } catch (_: Throwable) {}
         showToastSafe("Deleted \"$songTitle\"")
     }
 
     fun isMusicPlaying(): Boolean = playerManager.state.value.isPlaying
-    fun isPartyGuest(): Boolean = playerManager.isPartyGuest()
-    fun isPartyHost(): Boolean = playerManager.isPartyHost()
 
     // --- Theme & Visual Controls ---
     fun setTheme(theme: AppNaturalTheme) {
@@ -1337,19 +1371,52 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefsManager.saveClickAnimationStyle(style)
     }
 
+    fun setOrbitalWaveSettings(settings: OrbitalWaveSettings) {
+        _orbitalWaveSettings.value = settings
+        prefsManager.saveOrbitalWaveSettings(settings)
+    }
+
+    fun setNavPillSettings(settings: NavPillSettings) {
+        _navPillSettings.value = settings
+        prefsManager.saveNavPillSettings(settings)
+    }
+
     // --- Volume Gauge ---
     fun setVolumeGaugeSettings(settings: VolumeGaugeSettings) {
+        val previous = _volumeGaugeSettings.value
+        if (settings.theme != previous.theme) {
+            prefsManager.saveVolumeGaugeCassateAutoActive(false)
+        }
         _volumeGaugeSettings.value = settings
         prefsManager.saveVolumeGaugeSettings(settings)
     }
 
     fun onVolumeKeyChanged(isUp: Boolean): Boolean {
-        val stepFrac = (_volumeGaugeSettings.value.stepSizePercent.toFloat() / 100f).coerceIn(0.01f, 0.25f)
-        val delta = if (isUp) stepFrac else -stepFrac
-        val newFrac = (_volumeLevel.value + delta).coerceIn(0f, 1f)
-        onVolumeGaugeScrub(newFrac)
-        triggerSpeedometerVolumeDisplay(newFrac)
+        adjustVolumeStep(isUp = isUp, showHud = true)
         return true
+    }
+
+    fun adjustVolumeStep(isUp: Boolean, showHud: Boolean = true) {
+        try {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+            val stepPct = _volumeGaugeSettings.value.stepSizePercent
+            val stepUnits = kotlin.math.max(1, kotlin.math.round((stepPct / 100f) * max).toInt())
+            val target = (if (isUp) cur + stepUnits else cur - stepUnits).coerceIn(0, max)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            val newFrac = (target.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+            _volumeLevel.value = newFrac
+            if (showHud) {
+                triggerSpeedometerVolumeDisplay(newFrac)
+            }
+        } catch (_: Throwable) {
+            val stepFrac = (_volumeGaugeSettings.value.stepSizePercent.toFloat() / 100f).coerceIn(0.05f, 0.25f)
+            val newFrac = (_volumeLevel.value + if (isUp) stepFrac else -stepFrac).coerceIn(0f, 1f)
+            _volumeLevel.value = newFrac
+            if (showHud) {
+                triggerSpeedometerVolumeDisplay(newFrac)
+            }
+        }
     }
 
     fun onVolumeGaugeScrub(fraction: Float) {
@@ -1357,7 +1424,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _volumeLevel.value = clamped
         try {
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            val target = (clamped * max).toInt().coerceIn(0, max)
+            val target = kotlin.math.round(clamped * max).toInt().coerceIn(0, max)
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         } catch (_: Throwable) {}
     }
@@ -1403,8 +1470,34 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAlbumArtStyle(style: String) {
+        val previousStyle = _albumArtStyle.value
         _albumArtStyle.value = style
         prefsManager.saveAlbumArtStyle(style)
+
+        val currentGauge = _volumeGaugeSettings.value
+        if (style == "Cassate UI") {
+            if (currentGauge.theme != VolumeGaugeTheme.CASSATE_FADER) {
+                prefsManager.saveVolumeGaugePrevBeforeCassate(currentGauge.theme)
+                prefsManager.saveVolumeGaugeCassateAutoActive(true)
+                val updatedGauge = currentGauge.copy(theme = VolumeGaugeTheme.CASSATE_FADER)
+                _volumeGaugeSettings.value = updatedGauge
+                prefsManager.saveVolumeGaugeSettings(updatedGauge)
+            }
+        } else if (previousStyle == "Cassate UI") {
+            if (prefsManager.loadVolumeGaugeCassateAutoActive() && currentGauge.theme == VolumeGaugeTheme.CASSATE_FADER) {
+                val restoredTheme = prefsManager.loadVolumeGaugePrevBeforeCassate()
+                prefsManager.saveVolumeGaugeCassateAutoActive(false)
+                val restoredGauge = currentGauge.copy(theme = restoredTheme)
+                _volumeGaugeSettings.value = restoredGauge
+                prefsManager.saveVolumeGaugeSettings(restoredGauge)
+            }
+        }
+
+        if (style == "Dual player UI") {
+            dualDeckController.onEnterDualPlayerUi()
+        } else if (previousStyle == "Dual player UI") {
+            dualDeckController.onExitDualPlayerUi()
+        }
     }
 
     fun setSpinningVinyl(spinning: Boolean) {
@@ -1474,44 +1567,39 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setPlaybackSpeed(speed: Float) {
         playerManager.setPlaybackSpeed(speed)
         prefsManager.savePlaybackSpeed(speed)
+        dualDeckController.setPlaybackParams(speed, prefsManager.loadPlaybackPitch())
     }
 
     fun setPlaybackPitch(pitch: Float) {
         playerManager.setPlaybackPitch(pitch)
         prefsManager.savePlaybackPitch(pitch)
+        dualDeckController.setPlaybackParams(prefsManager.loadPlaybackSpeed(), pitch)
     }
 
-    // --- Equalizer & Spatial DSP Delegates ---
-    fun setEqualizerEnabled(enabled: Boolean) {
-        playerManager.setEqualizerEnabled(enabled)
-        prefsManager.saveEqualizer(playerManager.state.value.equalizerState)
-    }
+    // --- Dual player UI Delegates ---
+    fun setDualSyncSameSong(enabled: Boolean) = dualDeckController.setSyncSameSong(enabled)
+    fun setDeckADelayMs(delayMs: Long) = dualDeckController.setDeckADelayMs(delayMs)
+    fun setDeckBDelayMs(delayMs: Long) = dualDeckController.setDeckBDelayMs(delayMs)
+    fun setBothDecksDelayMs(delayMs: Long) = dualDeckController.setBothDecksDelayMs(delayMs)
+    fun triggerDualDelayedPlay() = dualDeckController.triggerDelayedPlayBoth()
+    fun dualDeckATogglePlayPause() = dualDeckController.togglePlayPauseDeckA()
+    fun dualDeckASeekTo(positionMs: Long) = dualDeckController.seekDeckA(positionMs)
+    fun dualDeckANext() = dualDeckController.nextDeckA()
+    fun dualDeckAPrevious() = dualDeckController.previousDeckA()
+    fun dualDeckASelectSong(song: Song, autoPlay: Boolean = true) = dualDeckController.selectSongForDeckA(song, autoPlay)
+    fun dualDeckBTogglePlayPause() = dualDeckController.togglePlayPauseDeckB()
+    fun dualDeckBSeekTo(positionMs: Long) = dualDeckController.seekDeckB(positionMs)
+    fun dualDeckBNext() = dualDeckController.nextDeckB()
+    fun dualDeckBPrevious() = dualDeckController.previousDeckB()
+    fun dualDeckBToggleShuffle() = dualDeckController.toggleShuffleDeckB()
+    fun dualDeckBCycleRepeat() = dualDeckController.cycleRepeatDeckB()
+    fun dualDeckBSelectSong(song: Song, autoPlay: Boolean = true) = dualDeckController.selectSongForDeckB(song, autoPlay)
+    fun dualDeckBStartFastForward() = dualDeckController.startFastForwardDeckB()
+    fun dualDeckBStopFastForward() = dualDeckController.stopFastForwardDeckB()
+    fun dualDeckBStartRewind() = dualDeckController.startRewindDeckB()
+    fun dualDeckBStopRewind() = dualDeckController.stopRewindDeckB()
 
-    fun setEqualizerPreset(presetName: String) {
-        playerManager.setEqualizerPreset(presetName)
-        prefsManager.saveEqualizer(playerManager.state.value.equalizerState)
-    }
-
-    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
-        playerManager.setEqualizerBandGain(bandIndex, gainDb)
-        prefsManager.saveEqualizer(playerManager.state.value.equalizerState)
-    }
-
-    fun setEqualizerPreAmp(preAmpDb: Float) {
-        playerManager.setEqualizerPreAmp(preAmpDb)
-        prefsManager.saveEqualizer(playerManager.state.value.equalizerState)
-    }
-
-    fun setEqualizerBassPunch(punch: Float) {
-        playerManager.setEqualizerBassPunch(punch)
-        prefsManager.saveEqualizer(playerManager.state.value.equalizerState)
-    }
-
-    fun setEqualizerTrebleSparkle(sparkle: Float) {
-        playerManager.setEqualizerTrebleSparkle(sparkle)
-        prefsManager.saveEqualizer(playerManager.state.value.equalizerState)
-    }
-
+    // --- 360° Rotation Delegates ---
     fun setAutoRotateEnabled(enabled: Boolean) = playerManager.setAutoRotateEnabled(enabled)
     fun setAutoRotateSpeed(speed: Float) = playerManager.setAutoRotateSpeed(speed)
     fun setRotationSpeedMultiplier(mult: Float) = playerManager.setRotationSpeedMultiplier(mult)
@@ -1519,59 +1607,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setRandomRotationEnabled(enabled: Boolean) = playerManager.setRandomRotationEnabled(enabled)
     fun setStereoWidth(width: Float) = playerManager.setStereoWidth(width)
     fun setManualPan(pan: Float) = playerManager.setManualPan(pan)
-
-    fun setVirtualizer(enabled: Boolean, strength: Int) = playerManager.setVirtualizer(enabled, strength)
-    fun setVirtualizerMaster(enabled: Boolean, strength: Int = playerManager.state.value.virtualizerStrength) =
-        playerManager.setVirtualizerMaster(enabled, strength)
-    fun setVirtualizerStrength(strength: Int) = playerManager.setVirtualizer(playerManager.state.value.virtualizerEnabled, strength)
-    fun setVirtualizerMode(mode: String) = playerManager.setVirtualizerMode(mode)
-    fun toggleVirtualizer() = playerManager.toggleVirtualizer()
-
-    fun setBassBoost(enabled: Boolean, strength: Int) = playerManager.setBassBoost(enabled, strength)
-    fun setSpatialEnvironment(env: SpatialEnvironment) = playerManager.setSpatialEnvironment(env)
-    fun setAcousticEnvironment(env: SpatialEnvironment) = playerManager.setAcousticEnvironment(env)
-    fun setReverbMaster(enabled: Boolean) = playerManager.setReverbMaster(enabled)
-    fun setReverbWetDryMix(mix: Float) = playerManager.setReverbWetDryMix(mix)
-    fun setReverbDecayTime(decay: Float) = playerManager.setReverbDecayTime(decay)
-    fun setReverbStrength(strength: Float) = playerManager.setReverbStrength(strength)
-    fun setReverbPreset(env: SpatialEnvironment) = playerManager.setReverbPreset(env)
-    fun setReverbPreset(preset: ReverbPreset) = playerManager.setReverbPreset(preset)
-
-    fun setDpsMaster(enabled: Boolean) = playerManager.setDpsMaster(enabled)
-    fun setDpsProfile(profile: DpsProfile) = playerManager.setDpsProfile(profile)
-    fun setDpsBassBoost(boostPercent: Int) = playerManager.setDpsBassBoost(boostPercent)
-    fun setDpsClarity(clarityPercent: Int) = playerManager.setDpsClarity(clarityPercent)
-
-    fun setSoundstageDistance(distance: String) = playerManager.setSoundstageDistance(distance)
-    fun setElevation(elevation: String) = playerManager.setElevation(elevation)
-    fun setHeadShadow(enabled: Boolean) = playerManager.setHeadShadowEnabled(enabled)
-    fun setBinauralWidener(widener: Float) = playerManager.setBinauralWidener(widener)
-
-    fun setDelayEnabled(enabled: Boolean) = playerManager.setDelayEnabled(enabled)
-    fun setDelayTimeMs(timeMs: Int) = playerManager.setDelayTimeMs(timeMs)
-    fun setDelayFeedbackPercent(percent: Int) = playerManager.setDelayFeedbackPercent(percent)
-    fun setDelayMixPercent(percent: Int) = playerManager.setDelayMixPercent(percent)
-
-    fun setNaasir3dEnabled(enabled: Boolean) = playerManager.setNaasir3dEnabled(enabled)
-    fun setNaasir3dPreset(preset: Naasir3dPreset) = playerManager.setNaasir3dPreset(preset)
-    fun setNaasir3dDamp(value: Float) = playerManager.setNaasir3dDamp(value)
-    fun setNaasir3dFilter(value: Float) = playerManager.setNaasir3dFilter(value)
-    fun setNaasir3dFade(value: Float) = playerManager.setNaasir3dFade(value)
-    fun setNaasir3dPreDelay(value: Float) = playerManager.setNaasir3dPreDelay(value)
-    fun setNaasir3dPreDelayMix(value: Float) = playerManager.setNaasir3dPreDelayMix(value)
-    fun setNaasir3dSize(value: Float) = playerManager.setNaasir3dSize(value)
-    fun setNaasir3dMix(value: Float) = playerManager.setNaasir3dMix(value)
-    fun saveNaasir3dSettings() = prefsManager.saveSpatial(playerManager.state.value)
-    fun resetNaasir3dDefaults() = playerManager.resetNaasir3dDefaults()
-
-    fun setDvcEnabled(enabled: Boolean) = playerManager.setDvcEnabled(enabled)
-    fun setDvcHeadroomDb(headroomDb: Float) = playerManager.setDvcHeadroomDb(headroomDb)
-    fun set64BitAudioEngineEnabled(enabled: Boolean) = playerManager.set64BitAudioEngineEnabled(enabled)
-    fun setAaudioEngineEnabled(enabled: Boolean) = playerManager.setAaudioEngineEnabled(enabled)
-    fun setBypassMixer(bypass: Boolean) = playerManager.setBypassMixer(bypass)
-    fun setAaudioBufferMultiplier(multiplier: Int) = playerManager.setAaudioBufferMultiplier(multiplier)
-    fun setOboeExclusiveMode(enabled: Boolean) = playerManager.setOboeExclusiveMode(enabled)
-    fun setBitPerfectOutput(enabled: Boolean) = playerManager.setBitPerfectOutput(enabled)
 
     fun resetSpatialEffects() = playerManager.resetSpatialEffects()
     fun resetAudioSettings() = playerManager.resetAudioSettings()
@@ -1583,12 +1618,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         setClickAnimationStyle(ClickAnimationStyle.SPRING_BOUNCE)
         resetAudioSettings()
         resetThemeToDefault()
+        setAlbumArtStyle("Green Hive")
         resetAppTextEditSettings()
         resetAppButtonStyleSettings()
+        setOrbitalWaveSettings(OrbitalWaveSettings())
+        setNavPillSettings(NavPillSettings())
+        _volumeGaugeSettings.value = prefsManager.loadVolumeGaugeSettings()
     }
 
     override fun onCleared() {
         super.onCleared()
+        dualDeckController.release()
         speedometerHideJob?.cancel()
         sleepTimerJob?.cancel()
         silentSyncJob?.cancel()

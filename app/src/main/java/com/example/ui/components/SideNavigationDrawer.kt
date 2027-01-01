@@ -42,7 +42,7 @@ import androidx.compose.material3.Icon
 import com.example.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import com.example.ui.components.AppThemedSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +73,6 @@ fun SideNavigationDrawerContent(
     onSelectCategory: (LibraryCategory) -> Unit,
     onNavigateSettings: () -> Unit,
     onCloseDrawer: () -> Unit,
-    onOpenListenTogether: () -> Unit = {},
     isCosmicOrbit: Boolean = false,
     isNeoLight: Boolean = false,
     smartShuffleEnabled: Boolean = true,
@@ -249,16 +248,6 @@ fun SideNavigationDrawerContent(
             )
 
             NetworkFeatureRow(
-                title = "Network / Cloud",
-                subtitle = "Listen Together & party sync",
-                icon = Icons.Default.Cloud,
-                iconTint = primaryBlue,
-                isNeoLight = useNeoLight,
-                testTag = "drawer_item_network_cloud",
-                onClick = onOpenListenTogether
-            )
-
-            NetworkFeatureRow(
                 title = "Settings / Preferences",
                 subtitle = "Player UI, audio engine & themes",
                 icon = Icons.Default.Settings,
@@ -383,10 +372,9 @@ private fun DrawerToggleRow(
                     )
                 }
             }
-            Switch(
+            AppThemedSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                colors = appThemedSwitchColors(),
                 modifier = Modifier
                     .semantics { contentDescription = title }
                     .testTag(testTag)

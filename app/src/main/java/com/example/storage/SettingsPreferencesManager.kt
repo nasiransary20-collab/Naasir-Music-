@@ -5,22 +5,22 @@ import android.content.SharedPreferences
 import com.example.audio.PlayerState
 import com.example.model.AppThemePreset
 import com.example.model.AutoRotateDirection
-import com.example.model.DpsProfile
 import com.example.model.EdgeLightingSettings
 import com.example.model.EdgeLightingStyle
-import com.example.model.EqualizerState
-import com.example.model.Naasir3dAudioState
-import com.example.model.Naasir3dPreset
+import com.example.model.NavPillSettings
+import com.example.model.NavPillSpringStyle
+import com.example.model.OrbitalWaveColor
+import com.example.model.OrbitalWaveSettings
+import com.example.model.OrbitalWaveStyle
 import com.example.model.SongSortOption
 import com.example.model.AppTextEditSettings
-import com.example.model.SpatialEnvironment
 import com.example.model.VolumeGaugePosition
 import com.example.model.VolumeGaugeSettings
 import com.example.model.VolumeGaugeTheme
 import com.example.ui.components.ClickAnimationStyle
 
 /**
- * Manages persistent user preferences including audio equalizer, 3D spatial settings,
+ * Manages persistent user preferences including 360° rotation settings,
  * UI theme, edge lighting parameters, favorites, and storage permissions.
  */
 class SettingsPreferencesManager(context: Context) {
@@ -54,64 +54,13 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_EDGE_NOTIFICATION_BORDER = "key_edge_notification_border"
         private const val KEY_USE_SYSTEM_MEDIA_NOTIFICATION = "key_use_system_media_notification"
 
-        // Equalizer
-        private const val KEY_EQ_ENABLED = "key_eq_enabled"
-        private const val KEY_EQ_PRESET = "key_eq_preset"
-        private const val KEY_EQ_GAINS = "key_eq_gains"
-        private const val KEY_EQ_PREAMP = "key_eq_preamp"
-        private const val KEY_EQ_BASS_PUNCH = "key_eq_bass_punch"
-        private const val KEY_EQ_TREBLE = "key_eq_treble"
-
-        // 3D Spatial
+        // 360° Rotation Spatial Settings
         private const val KEY_SPATIAL_AUTO_ROTATE = "key_spatial_auto_rotate"
         private const val KEY_SPATIAL_SPEED = "key_spatial_speed"
         private const val KEY_ROTATION_SPEED_MULT = "key_rotation_speed_mult"
         private const val KEY_SPATIAL_DIRECTION = "key_spatial_direction"
         private const val KEY_SPATIAL_WIDTH = "key_spatial_width"
-        private const val KEY_SPATIAL_VIRTUALIZER = "key_spatial_virtualizer"
-        private const val KEY_SPATIAL_VIRT_STRENGTH = "key_spatial_virt_strength"
-        private const val KEY_VIRTUALIZER_MODE = "key_virtualizer_mode"
-        private const val KEY_SPATIAL_BASS = "key_spatial_bass"
-        private const val KEY_SPATIAL_BASS_STRENGTH = "key_spatial_bass_strength"
-        private const val KEY_SPATIAL_ENV = "key_spatial_env"
-        private const val KEY_REVERB_MASTER_ENABLED = "key_reverb_master_enabled"
-        private const val KEY_REVERB_WET_DRY = "key_reverb_wet_dry"
-        private const val KEY_REVERB_DECAY = "key_reverb_decay"
-        private const val KEY_DPS_MASTER_ENABLED = "key_dps_master_enabled"
-        private const val KEY_DPS_PROFILE = "key_dps_profile"
-        private const val KEY_DPS_BASS_BOOST = "key_dps_bass_boost"
-        private const val KEY_DPS_CLARITY = "key_dps_clarity"
-        private const val KEY_SPATIAL_HEAD_SHADOW = "key_spatial_head_shadow"
-        private const val KEY_SPATIAL_WIDENER = "key_spatial_widener"
-
-        // Stereo Delay / Echo Effect Module
-        private const val KEY_DELAY_ENABLED = "key_delay_enabled"
-        private const val KEY_DELAY_TIME_MS = "key_delay_time_ms"
-        private const val KEY_DELAY_FEEDBACK_PCT = "key_delay_feedback_pct"
-        private const val KEY_DELAY_MIX_PCT = "key_delay_mix_pct"
-
-        // Naasir 3D Audio Effect (Dedicated 3D Reverb & Echo DSP Engine)
-        private const val KEY_NAASIR_3D_ENABLED = "key_naasir_3d_enabled"
-        private const val KEY_NAASIR_3D_PRESET = "key_naasir_3d_preset"
-        private const val KEY_NAASIR_3D_DAMP = "key_naasir_3d_damp"
-        private const val KEY_NAASIR_3D_FILTER = "key_naasir_3d_filter"
-        private const val KEY_NAASIR_3D_FADE = "key_naasir_3d_fade"
-        private const val KEY_NAASIR_3D_PRE_DELAY = "key_naasir_3d_pre_delay"
-        private const val KEY_NAASIR_3D_PRE_DELAY_MIX = "key_naasir_3d_pre_delay_mix"
-        private const val KEY_NAASIR_3D_SIZE = "key_naasir_3d_size"
-        private const val KEY_NAASIR_3D_MIX = "key_naasir_3d_mix"
-
-        // 64-Bit Custom Audio Engine & Direct Volume Control (DVC)
-        private const val KEY_64BIT_ENGINE_ENABLED = "key_64bit_engine_enabled"
-        private const val KEY_DVC_ENABLED = "key_dvc_enabled"
-        private const val KEY_DVC_HEADROOM_DB = "key_dvc_headroom_db"
-
-        // AAudio / Oboe Native Low-Latency Engine & Mixer Bypass
-        private const val KEY_AAUDIO_ENGINE_ENABLED = "key_aaudio_engine_enabled"
-        private const val KEY_BYPASS_ANDROID_MIXER = "key_bypass_android_mixer"
-        private const val KEY_AAUDIO_BUFFER_MULTIPLIER = "key_aaudio_buffer_multiplier"
-        private const val KEY_OBOE_EXCLUSIVE_MODE = "key_oboe_exclusive_mode"
-        private const val KEY_BIT_PERFECT_OUTPUT = "key_bit_perfect_output"
+        private const val KEY_SPATIAL_RANDOM = "key_spatial_random"
 
         // Favorites
         private const val KEY_FAVORITES = "key_favorite_ids"
@@ -129,6 +78,11 @@ class SettingsPreferencesManager(context: Context) {
         const val DEFAULT_VISUALIZER_TEXT = "Naasir"
         private const val KEY_GREEN_HIVE_VIZ_ENABLED = "key_green_hive_viz_enabled"
         private const val KEY_GREEN_HIVE_VIZ_STYLE = "key_green_hive_viz_style"
+        private const val KEY_ORBITAL_WAVE_ENABLED = "key_orbital_wave_enabled"
+        private const val KEY_ORBITAL_WAVE_STYLE = "key_orbital_wave_style"
+        private const val KEY_ORBITAL_WAVE_COLOR = "key_orbital_wave_color"
+        private const val KEY_NAV_PILL_ENABLED = "key_nav_pill_enabled"
+        private const val KEY_NAV_PILL_STYLE = "key_nav_pill_style"
 
         // Whole-App Edit Text Settings
         private const val KEY_APP_TEXT_EDIT_ENABLED = "key_app_text_edit_enabled"
@@ -182,6 +136,8 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_VOL_GAUGE_HAPTIC = "key_vol_gauge_haptic"
         private const val KEY_VOL_GAUGE_DELAY = "key_vol_gauge_delay"
         private const val KEY_VOL_GAUGE_OVERLAY = "key_vol_gauge_overlay"
+        private const val KEY_VOL_GAUGE_CASSATE_AUTO = "key_vol_gauge_cassate_auto"
+        private const val KEY_VOL_GAUGE_PREV_BEFORE_CASSATE = "key_vol_gauge_prev_before_cassate"
 
         // Floating Desktop Player Overlay
         private const val KEY_FLOATING_PLAYER_ENABLED = "key_floating_player_enabled"
@@ -189,6 +145,8 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_FLOATING_SYNC_WITH_APP_UI = "key_floating_sync_with_app_ui"
         private const val KEY_FLOATING_SYNC_BUTTON_STYLE = "key_floating_sync_button_style"
         private const val KEY_FLOATING_UI_PRESET_ID = "key_floating_ui_preset_id"
+        private const val KEY_FLOATING_TURNTABLE_CLASSIC = "key_floating_turntable_classic"
+        private const val KEY_FLOATING_LAYOUT_STYLE = "key_floating_layout_style"
         private const val KEY_APP_THEME_MODE = "key_app_theme_mode"
 
         // Whole-App Button Style Studio
@@ -212,6 +170,11 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_BTN_BOLD_TEXT = "key_btn_bold_text"
         private const val KEY_BTN_ALL_CAPS = "key_btn_all_caps"
         private const val KEY_BTN_PADDING_SCALE = "key_btn_padding_scale"
+
+        // Dual Player UI
+        private const val KEY_DUAL_SYNC_SAME_SONG = "key_dual_sync_same_song"
+        private const val KEY_DUAL_DECK_A_DELAY_MS = "key_dual_deck_a_delay_ms"
+        private const val KEY_DUAL_DECK_B_DELAY_MS = "key_dual_deck_b_delay_ms"
     }
 
     // --- APP THEME MODE (DARK / LIGHT / SYSTEM) ---
@@ -371,13 +334,18 @@ class SettingsPreferencesManager(context: Context) {
     }
 
     fun saveAlbumArtStyle(style: String) {
-        prefs.edit().putString(KEY_ALBUM_ART_STYLE, style).apply()
+        val normalized = if (style == "Glassmorf UI") "Slate UI" else style
+        prefs.edit().putString(KEY_ALBUM_ART_STYLE, normalized).apply()
     }
 
     fun loadAlbumArtStyle(): String {
-        val raw = prefs.getString(KEY_ALBUM_ART_STYLE, "Classic Cover") ?: "Classic Cover"
-        val saved = if (raw == "Cassette Tape") "Neo Light" else raw
-        return if (saved in listOf("Classic Cover", "Walkman", "Neo Light", "Neon Ui", "Green Hive")) saved else "Classic Cover"
+        val raw = prefs.getString(KEY_ALBUM_ART_STYLE, "Green Hive") ?: "Green Hive"
+        val saved = when (raw) {
+            "Cassette Tape" -> "Neo Light"
+            "Glassmorf UI" -> "Slate UI"
+            else -> raw
+        }
+        return if (saved in listOf("Classic Cover", "Walkman", "Neo Light", "Neon Ui", "Green Hive", "Astral UI", "Slate UI", "Cassate UI")) saved else "Green Hive"
     }
 
     fun saveSeekIntervalSec(seconds: Int) {
@@ -581,43 +549,7 @@ class SettingsPreferencesManager(context: Context) {
         return prefs.getBoolean(KEY_EDGE_NOTIFICATION_BORDER, true)
     }
 
-    // --- EQUALIZER ---
-    fun saveEqualizer(state: EqualizerState) {
-        val gainsString = state.bandGains.joinToString(",") { it.toString() }
-        prefs.edit()
-            .putBoolean(KEY_EQ_ENABLED, state.isEnabled)
-            .putString(KEY_EQ_PRESET, state.selectedPresetName)
-            .putString(KEY_EQ_GAINS, gainsString)
-            .putFloat(KEY_EQ_PREAMP, state.preAmpGainDb)
-            .putFloat(KEY_EQ_BASS_PUNCH, state.bassPunch)
-            .putFloat(KEY_EQ_TREBLE, state.trebleSparkle)
-            .apply()
-    }
-
-    fun loadEqualizer(): EqualizerState {
-        val enabled = prefs.getBoolean(KEY_EQ_ENABLED, true)
-        val preset = prefs.getString(KEY_EQ_PRESET, "Vocal & Bass Boost") ?: "Vocal & Bass Boost"
-        val gainsStr = prefs.getString(KEY_EQ_GAINS, null)
-        val gains = if (gainsStr != null) {
-            gainsStr.split(",").mapNotNull { it.toFloatOrNull() }
-        } else {
-            EqualizerState().bandGains
-        }
-        val preAmp = prefs.getFloat(KEY_EQ_PREAMP, 0.0f)
-        val bassPunch = prefs.getFloat(KEY_EQ_BASS_PUNCH, 0.5f)
-        val treble = prefs.getFloat(KEY_EQ_TREBLE, 0.5f)
-
-        return EqualizerState(
-            isEnabled = enabled,
-            selectedPresetName = preset,
-            bandGains = gains,
-            preAmpGainDb = preAmp,
-            bassPunch = bassPunch,
-            trebleSparkle = treble
-        )
-    }
-
-    // --- 3D SPATIAL & STEREO DELAY ---
+    // --- 360° ROTATION SETTINGS ---
     fun saveSpatial(playerState: PlayerState) {
         prefs.edit()
             .putBoolean(KEY_SPATIAL_AUTO_ROTATE, playerState.autoRotateEnabled)
@@ -625,56 +557,11 @@ class SettingsPreferencesManager(context: Context) {
             .putFloat(KEY_ROTATION_SPEED_MULT, playerState.rotationSpeedMultiplier)
             .putString(KEY_SPATIAL_DIRECTION, playerState.autoRotateDirection.name)
             .putFloat(KEY_SPATIAL_WIDTH, playerState.stereoWidth)
-            .putBoolean(KEY_SPATIAL_VIRTUALIZER, playerState.virtualizerEnabled)
-            .putInt(KEY_SPATIAL_VIRT_STRENGTH, playerState.virtualizerStrength)
-            .putString(KEY_VIRTUALIZER_MODE, playerState.virtualizerMode)
-            .putBoolean(KEY_SPATIAL_BASS, playerState.bassBoostEnabled)
-            .putInt(KEY_SPATIAL_BASS_STRENGTH, playerState.bassBoostStrength)
-            .putString(KEY_SPATIAL_ENV, playerState.spatialEnvironment.name)
-            .putBoolean(KEY_REVERB_MASTER_ENABLED, playerState.reverbMasterEnabled)
-            .putFloat(KEY_REVERB_WET_DRY, playerState.reverbWetDryMix)
-            .putFloat(KEY_REVERB_DECAY, playerState.reverbDecayTime)
-            .putBoolean(KEY_DPS_MASTER_ENABLED, playerState.dpsEnabled)
-            .putString(KEY_DPS_PROFILE, playerState.dpsProfile.name)
-            .putInt(KEY_DPS_BASS_BOOST, playerState.dpsBassBoost)
-            .putInt(KEY_DPS_CLARITY, playerState.dpsClarity)
-            .putBoolean(KEY_SPATIAL_HEAD_SHADOW, playerState.headShadowEnabled)
-            .putFloat(KEY_SPATIAL_WIDENER, playerState.binauralWidener)
-            .putBoolean(KEY_DELAY_ENABLED, playerState.delayEnabled)
-            .putInt(KEY_DELAY_TIME_MS, playerState.delayTimeMs)
-            .putInt(KEY_DELAY_FEEDBACK_PCT, playerState.delayFeedbackPercent)
-            .putInt(KEY_DELAY_MIX_PCT, playerState.delayMixPercent)
-            .putBoolean(KEY_NAASIR_3D_ENABLED, playerState.naasir3dState.isEnabled)
-            .putString(KEY_NAASIR_3D_PRESET, playerState.naasir3dState.selectedPreset.id)
-            .putFloat(KEY_NAASIR_3D_DAMP, playerState.naasir3dState.damp)
-            .putFloat(KEY_NAASIR_3D_FILTER, playerState.naasir3dState.filter)
-            .putFloat(KEY_NAASIR_3D_FADE, playerState.naasir3dState.fade)
-            .putFloat(KEY_NAASIR_3D_PRE_DELAY, playerState.naasir3dState.preDelay)
-            .putFloat(KEY_NAASIR_3D_PRE_DELAY_MIX, playerState.naasir3dState.preDelayMix)
-            .putFloat(KEY_NAASIR_3D_SIZE, playerState.naasir3dState.size)
-            .putFloat(KEY_NAASIR_3D_MIX, playerState.naasir3dState.mix)
-            .putBoolean(KEY_64BIT_ENGINE_ENABLED, playerState.is64BitAudioEngine)
-            .putBoolean(KEY_DVC_ENABLED, playerState.isDvcEnabled)
-            .putFloat(KEY_DVC_HEADROOM_DB, playerState.dvcHeadroomDb)
-            .putBoolean(KEY_AAUDIO_ENGINE_ENABLED, playerState.isAaudioEngineEnabled)
-            .putBoolean(KEY_BYPASS_ANDROID_MIXER, playerState.isMixerBypassed)
-            .putInt(KEY_AAUDIO_BUFFER_MULTIPLIER, playerState.aaudioBufferMultiplier)
-            .putBoolean(KEY_OBOE_EXCLUSIVE_MODE, playerState.isOboeExclusiveMode)
-            .putBoolean(KEY_BIT_PERFECT_OUTPUT, playerState.isBitPerfectOutput)
-            .apply()
-    }
-
-    fun saveDelaySettings(enabled: Boolean, timeMs: Int, feedbackPct: Int, mixPct: Int) {
-        prefs.edit()
-            .putBoolean(KEY_DELAY_ENABLED, enabled)
-            .putInt(KEY_DELAY_TIME_MS, timeMs)
-            .putInt(KEY_DELAY_FEEDBACK_PCT, feedbackPct)
-            .putInt(KEY_DELAY_MIX_PCT, mixPct)
+            .putBoolean(KEY_SPATIAL_RANDOM, playerState.randomRotationEnabled)
             .apply()
     }
 
     fun loadSpatial(defaultState: PlayerState): PlayerState {
-        // Default 8D auto-rotate to false on app launch per Request 5
         val autoRotate = prefs.getBoolean(KEY_SPATIAL_AUTO_ROTATE, false)
         val speed = prefs.getFloat(KEY_SPATIAL_SPEED, defaultState.autoRotateSpeedSec)
         val speedMult = prefs.getFloat(KEY_ROTATION_SPEED_MULT, defaultState.rotationSpeedMultiplier)
@@ -685,72 +572,7 @@ class SettingsPreferencesManager(context: Context) {
             AutoRotateDirection.LEFT_TO_RIGHT
         }
         val width = prefs.getFloat(KEY_SPATIAL_WIDTH, defaultState.stereoWidth)
-        val virtEnabled = prefs.getBoolean(KEY_SPATIAL_VIRTUALIZER, defaultState.virtualizerEnabled)
-        val virtStrength = prefs.getInt(KEY_SPATIAL_VIRT_STRENGTH, defaultState.virtualizerStrength)
-        val virtMode = prefs.getString(KEY_VIRTUALIZER_MODE, defaultState.virtualizerMode) ?: defaultState.virtualizerMode
-        val bassEnabled = prefs.getBoolean(KEY_SPATIAL_BASS, defaultState.bassBoostEnabled)
-        val bassStrength = prefs.getInt(KEY_SPATIAL_BASS_STRENGTH, defaultState.bassBoostStrength)
-        val envName = prefs.getString(KEY_SPATIAL_ENV, defaultState.spatialEnvironment.name)
-        val env = try {
-            when (envName) {
-                "OFF", "STUDIO", "STUDIO_DRY" -> SpatialEnvironment.STUDIO_DRY
-                "ACOUSTIC_ROOM" -> SpatialEnvironment.ACOUSTIC_ROOM
-                "PLATE", "LIVE_STAGE" -> SpatialEnvironment.LIVE_STAGE
-                "CONCERT_HALL" -> SpatialEnvironment.CONCERT_HALL
-                "CATHEDRAL", "GREAT_HALL" -> SpatialEnvironment.GREAT_HALL
-                "ARENA", "MEGA_STADIUM" -> SpatialEnvironment.MEGA_STADIUM
-                "ECHO_CHAMBER" -> SpatialEnvironment.ECHO_CHAMBER
-                else -> SpatialEnvironment.valueOf(envName ?: SpatialEnvironment.STUDIO_DRY.name)
-            }
-        } catch (t: Throwable) {
-            SpatialEnvironment.STUDIO_DRY
-        }
-        val reverbMaster = prefs.getBoolean(KEY_REVERB_MASTER_ENABLED, defaultState.reverbMasterEnabled)
-        val reverbWetDry = prefs.getFloat(KEY_REVERB_WET_DRY, defaultState.reverbWetDryMix)
-        val reverbDecay = prefs.getFloat(KEY_REVERB_DECAY, defaultState.reverbDecayTime)
-
-        val dpsMaster = prefs.getBoolean(KEY_DPS_MASTER_ENABLED, defaultState.dpsEnabled)
-        val dpsProfileName = prefs.getString(KEY_DPS_PROFILE, defaultState.dpsProfile.name)
-        val dpsProfile = try {
-            DpsProfile.valueOf(dpsProfileName ?: DpsProfile.MUSIC.name)
-        } catch (t: Throwable) {
-            DpsProfile.MUSIC
-        }
-        val dpsBass = prefs.getInt(KEY_DPS_BASS_BOOST, defaultState.dpsBassBoost)
-        val dpsClarity = prefs.getInt(KEY_DPS_CLARITY, defaultState.dpsClarity)
-
-        val headShadow = prefs.getBoolean(KEY_SPATIAL_HEAD_SHADOW, defaultState.headShadowEnabled)
-        val widener = prefs.getFloat(KEY_SPATIAL_WIDENER, defaultState.binauralWidener)
-
-        // Restore Stereo Delay settings
-        val delayEnabled = prefs.getBoolean(KEY_DELAY_ENABLED, defaultState.delayEnabled)
-        val delayTimeMs = prefs.getInt(KEY_DELAY_TIME_MS, defaultState.delayTimeMs)
-        val delayFeedbackPct = prefs.getInt(KEY_DELAY_FEEDBACK_PCT, defaultState.delayFeedbackPercent)
-        val delayMixPct = prefs.getInt(KEY_DELAY_MIX_PCT, defaultState.delayMixPercent)
-
-        // Naasir 3D settings
-        val naasir3dEnabled = prefs.getBoolean(KEY_NAASIR_3D_ENABLED, defaultState.naasir3dState.isEnabled)
-        val naasir3dPresetId = prefs.getString(KEY_NAASIR_3D_PRESET, defaultState.naasir3dState.selectedPreset.id) ?: "echo"
-        val naasir3dPreset = Naasir3dPreset.fromId(naasir3dPresetId)
-        val naasir3dDamp = prefs.getFloat(KEY_NAASIR_3D_DAMP, defaultState.naasir3dState.damp)
-        val naasir3dFilter = prefs.getFloat(KEY_NAASIR_3D_FILTER, defaultState.naasir3dState.filter)
-        val naasir3dFade = prefs.getFloat(KEY_NAASIR_3D_FADE, defaultState.naasir3dState.fade)
-        val naasir3dPreDelay = prefs.getFloat(KEY_NAASIR_3D_PRE_DELAY, defaultState.naasir3dState.preDelay)
-        val naasir3dPreDelayMix = prefs.getFloat(KEY_NAASIR_3D_PRE_DELAY_MIX, defaultState.naasir3dState.preDelayMix)
-        val naasir3dSize = prefs.getFloat(KEY_NAASIR_3D_SIZE, defaultState.naasir3dState.size)
-        val naasir3dMix = prefs.getFloat(KEY_NAASIR_3D_MIX, defaultState.naasir3dState.mix)
-
-        // 64-bit Engine & DVC settings
-        val is64BitEngine = prefs.getBoolean(KEY_64BIT_ENGINE_ENABLED, defaultState.is64BitAudioEngine)
-        val isDvc = prefs.getBoolean(KEY_DVC_ENABLED, defaultState.isDvcEnabled)
-        val dvcHeadroom = prefs.getFloat(KEY_DVC_HEADROOM_DB, defaultState.dvcHeadroomDb)
-
-        // AAudio / Oboe Native Low-Latency Engine & Mixer Bypass
-        val isAaudio = prefs.getBoolean(KEY_AAUDIO_ENGINE_ENABLED, defaultState.isAaudioEngineEnabled)
-        val isBypassMixer = prefs.getBoolean(KEY_BYPASS_ANDROID_MIXER, defaultState.isMixerBypassed)
-        val bufferMult = prefs.getInt(KEY_AAUDIO_BUFFER_MULTIPLIER, defaultState.aaudioBufferMultiplier)
-        val isOboeExclusive = prefs.getBoolean(KEY_OBOE_EXCLUSIVE_MODE, defaultState.isOboeExclusiveMode)
-        val isBitPerfect = prefs.getBoolean(KEY_BIT_PERFECT_OUTPUT, defaultState.isBitPerfectOutput)
+        val randomRot = prefs.getBoolean(KEY_SPATIAL_RANDOM, defaultState.randomRotationEnabled)
 
         return defaultState.copy(
             autoRotateEnabled = autoRotate,
@@ -758,44 +580,7 @@ class SettingsPreferencesManager(context: Context) {
             rotationSpeedMultiplier = speedMult,
             autoRotateDirection = dir,
             stereoWidth = width,
-            virtualizerEnabled = virtEnabled,
-            virtualizerStrength = virtStrength,
-            virtualizerMode = virtMode,
-            bassBoostEnabled = bassEnabled,
-            bassBoostStrength = bassStrength,
-            reverbMasterEnabled = reverbMaster,
-            reverbWetDryMix = reverbWetDry,
-            reverbDecayTime = reverbDecay,
-            spatialEnvironment = env,
-            dpsEnabled = dpsMaster,
-            dpsProfile = dpsProfile,
-            dpsBassBoost = dpsBass,
-            dpsClarity = dpsClarity,
-            headShadowEnabled = headShadow,
-            binauralWidener = widener,
-            delayEnabled = delayEnabled,
-            delayTimeMs = delayTimeMs,
-            delayFeedbackPercent = delayFeedbackPct,
-            delayMixPercent = delayMixPct,
-            is64BitAudioEngine = is64BitEngine,
-            isDvcEnabled = isDvc,
-            dvcHeadroomDb = dvcHeadroom,
-            isAaudioEngineEnabled = isAaudio,
-            isMixerBypassed = isBypassMixer,
-            aaudioBufferMultiplier = bufferMult,
-            isOboeExclusiveMode = isOboeExclusive,
-            isBitPerfectOutput = isBitPerfect,
-            naasir3dState = Naasir3dAudioState(
-                isEnabled = naasir3dEnabled,
-                selectedPreset = naasir3dPreset,
-                damp = naasir3dDamp,
-                filter = naasir3dFilter,
-                fade = naasir3dFade,
-                preDelay = naasir3dPreDelay,
-                preDelayMix = naasir3dPreDelayMix,
-                size = naasir3dSize,
-                mix = naasir3dMix
-            )
+            randomRotationEnabled = randomRot
         )
     }
 
@@ -942,6 +727,26 @@ class SettingsPreferencesManager(context: Context) {
         )
     }
 
+    fun saveVolumeGaugeCassateAutoActive(autoActive: Boolean) {
+        prefs.edit().putBoolean(KEY_VOL_GAUGE_CASSATE_AUTO, autoActive).apply()
+    }
+
+    fun loadVolumeGaugeCassateAutoActive(): Boolean {
+        return prefs.getBoolean(KEY_VOL_GAUGE_CASSATE_AUTO, false)
+    }
+
+    fun saveVolumeGaugePrevBeforeCassate(theme: VolumeGaugeTheme) {
+        val safeTheme = if (theme == VolumeGaugeTheme.CASSATE_FADER) VolumeGaugeTheme.CYBERPUNK_NEON else theme
+        prefs.edit().putString(KEY_VOL_GAUGE_PREV_BEFORE_CASSATE, safeTheme.name).apply()
+    }
+
+    fun loadVolumeGaugePrevBeforeCassate(): VolumeGaugeTheme {
+        val raw = prefs.getString(KEY_VOL_GAUGE_PREV_BEFORE_CASSATE, VolumeGaugeTheme.CYBERPUNK_NEON.name)
+            ?: VolumeGaugeTheme.CYBERPUNK_NEON.name
+        val parsed = try { VolumeGaugeTheme.valueOf(raw) } catch (_: Throwable) { VolumeGaugeTheme.CYBERPUNK_NEON }
+        return if (parsed == VolumeGaugeTheme.CASSATE_FADER) VolumeGaugeTheme.CYBERPUNK_NEON else parsed
+    }
+
     fun saveFloatingPlayerEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FLOATING_PLAYER_ENABLED, enabled).apply()
     }
@@ -982,6 +787,14 @@ class SettingsPreferencesManager(context: Context) {
         return prefs.getFloat("key_floating_window_opacity", 0.95f)
     }
 
+    fun saveFloatingWindowScale(scale: Float) {
+        prefs.edit().putFloat("key_floating_window_scale", scale.coerceIn(0.78f, 1.32f)).apply()
+    }
+
+    fun loadFloatingWindowScale(): Float {
+        return prefs.getFloat("key_floating_window_scale", 1.0f).coerceIn(0.78f, 1.32f)
+    }
+
     fun saveFloatingSyncWithAppUi(sync: Boolean) {
         prefs.edit().putBoolean(KEY_FLOATING_SYNC_WITH_APP_UI, sync).apply()
     }
@@ -1005,6 +818,23 @@ class SettingsPreferencesManager(context: Context) {
     fun loadFloatingUiPreset(): com.example.model.FloatingUiPreset {
         val id = prefs.getString(KEY_FLOATING_UI_PRESET_ID, com.example.model.FloatingUiPreset.CYBER_FROST.id)
         return com.example.model.FloatingUiPreset.fromId(id)
+    }
+
+    fun saveFloatingTurntableClassic(classic: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_TURNTABLE_CLASSIC, classic).apply()
+    }
+
+    fun loadFloatingTurntableClassic(): Boolean {
+        return prefs.getBoolean(KEY_FLOATING_TURNTABLE_CLASSIC, true)
+    }
+
+    fun saveFloatingLayoutStyle(style: com.example.model.FloatingLayoutStyle) {
+        prefs.edit().putString(KEY_FLOATING_LAYOUT_STYLE, style.id).apply()
+    }
+
+    fun loadFloatingLayoutStyle(): com.example.model.FloatingLayoutStyle {
+        val id = prefs.getString(KEY_FLOATING_LAYOUT_STYLE, com.example.model.FloatingLayoutStyle.TURNTABLE_VINYL.id)
+        return com.example.model.FloatingLayoutStyle.fromId(id)
     }
 
     fun saveShowTopBar(show: Boolean) {
@@ -1199,5 +1029,60 @@ class SettingsPreferencesManager(context: Context) {
             isAllCapsText = prefs.getBoolean(KEY_BTN_ALL_CAPS, false),
             paddingScale = prefs.getFloat(KEY_BTN_PADDING_SCALE, 1.0f).coerceIn(0.85f, 1.25f)
         )
+    }
+
+    fun saveOrbitalWaveSettings(settings: OrbitalWaveSettings) {
+        prefs.edit()
+            .putBoolean(KEY_ORBITAL_WAVE_ENABLED, settings.enabled)
+            .putString(KEY_ORBITAL_WAVE_STYLE, settings.style.id)
+            .putString(KEY_ORBITAL_WAVE_COLOR, settings.color.id)
+            .apply()
+    }
+
+    fun loadOrbitalWaveSettings(): OrbitalWaveSettings {
+        return OrbitalWaveSettings(
+            enabled = prefs.getBoolean(KEY_ORBITAL_WAVE_ENABLED, true),
+            style = OrbitalWaveStyle.fromId(prefs.getString(KEY_ORBITAL_WAVE_STYLE, OrbitalWaveStyle.ORBITAL_VORTEX.id)),
+            color = OrbitalWaveColor.fromId(prefs.getString(KEY_ORBITAL_WAVE_COLOR, OrbitalWaveColor.ACID_LIME.id))
+        )
+    }
+
+    fun saveNavPillSettings(settings: NavPillSettings) {
+        prefs.edit()
+            .putBoolean(KEY_NAV_PILL_ENABLED, settings.enabled)
+            .putString(KEY_NAV_PILL_STYLE, settings.style.id)
+            .apply()
+    }
+
+    fun loadNavPillSettings(): NavPillSettings {
+        return NavPillSettings(
+            enabled = prefs.getBoolean(KEY_NAV_PILL_ENABLED, true),
+            style = NavPillSpringStyle.fromId(prefs.getString(KEY_NAV_PILL_STYLE, NavPillSpringStyle.GLOWING_PILL.id))
+        )
+    }
+
+    // --- DUAL PLAYER UI ---
+    fun saveDualSyncSameSong(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DUAL_SYNC_SAME_SONG, enabled).apply()
+    }
+
+    fun loadDualSyncSameSong(): Boolean {
+        return prefs.getBoolean(KEY_DUAL_SYNC_SAME_SONG, true)
+    }
+
+    fun saveDualDeckADelayMs(delayMs: Long) {
+        prefs.edit().putLong(KEY_DUAL_DECK_A_DELAY_MS, delayMs.coerceIn(0L, 10_000L)).apply()
+    }
+
+    fun loadDualDeckADelayMs(): Long {
+        return prefs.getLong(KEY_DUAL_DECK_A_DELAY_MS, 0L).coerceIn(0L, 10_000L)
+    }
+
+    fun saveDualDeckBDelayMs(delayMs: Long) {
+        prefs.edit().putLong(KEY_DUAL_DECK_B_DELAY_MS, delayMs.coerceIn(0L, 10_000L)).apply()
+    }
+
+    fun loadDualDeckBDelayMs(): Long {
+        return prefs.getLong(KEY_DUAL_DECK_B_DELAY_MS, 0L).coerceIn(0L, 10_000L)
     }
 }

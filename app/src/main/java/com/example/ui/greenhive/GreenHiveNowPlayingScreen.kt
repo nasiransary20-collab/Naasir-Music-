@@ -13,6 +13,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import com.example.ui.components.holdableTransportGesture
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -74,6 +76,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -92,6 +96,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -120,14 +125,20 @@ import coil.transform.Transformation
 import androidx.core.content.res.ResourcesCompat
 import com.example.model.AppTextFontStyle
 import com.example.model.AppTextWeightMode
+import com.example.model.OrbitalWaveColor
+import com.example.model.OrbitalWaveSettings
+import com.example.model.OrbitalWaveStyle
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.ui.components.AnimationFramePacer
 import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.NaasirMusicLogo
 import com.example.ui.components.Text
 import com.example.ui.components.ThemedMusicNoteIcon
+import com.example.ui.components.rememberIsLifecycleActive
 import com.example.ui.components.springBounce
 import com.example.util.AppImageLoader
+
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
@@ -135,6 +146,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+val LocalOrbitalWaveSettings = staticCompositionLocalOf { OrbitalWaveSettings() }
 
 @Composable
 fun GreenHiveNowPlayingScreen(
@@ -165,13 +178,11 @@ fun GreenHiveNowPlayingScreen(
     onOpenDrawer: () -> Unit = {},
     onOpenEqualizer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    isPartyGuest: Boolean = false,
-    partyBadgeText: String = "",
-    onOpenPartyControls: () -> Unit = {},
     isBottomBarVisible: Boolean = false,
     isVisualizationEnabled: Boolean = false,
     visualizationStyle: Int = 0,
     audioSessionId: Int = 0,
+    isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -350,36 +361,6 @@ fun GreenHiveNowPlayingScreen(
                     }
                 }
 
-                if (isPartyGuest) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = GreenHiveColors.CardOliveTop.copy(alpha = 0.85f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GreenHiveColors.AcidLime.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .clickable { onOpenPartyControls() }
-                            .testTag("party_guest_host_control_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Headphones,
-                                contentDescription = "Party Mode",
-                                tint = GreenHiveColors.AcidLime,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = partyBadgeText.ifBlank { "Listen Together" },
-                                color = GreenHiveColors.InkPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
                 if (!isBottomBarVisible) {
                     Box {
                         GreenHiveGlassCircleButton(
@@ -408,19 +389,11 @@ fun GreenHiveNowPlayingScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("3D Effects & Equalizer") },
+                                text = { Text("360° Rotation") },
                                 leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
                                 onClick = {
                                     moreMenuExpanded = false
                                     onOpenEqualizer()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Listen Together") },
-                                leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    onOpenPartyControls()
                                 }
                             )
                             DropdownMenuItem(
@@ -474,8 +447,7 @@ fun GreenHiveNowPlayingScreen(
                 .fillMaxWidth()
                 .height(totalHeight * if (isBottomBarVisible) 0.63f else 0.68f)
                 .align(Alignment.TopCenter)
-                .pointerInput(isPartyGuest) {
-                    if (isPartyGuest) return@pointerInput
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { swipeDragX = 0f },
                         onDragEnd = {
@@ -1042,7 +1014,9 @@ fun GreenHiveNowPlayingScreen(
             ) {
                 GreenHiveCurvedArcSeekBar(
                     progressRatio = displayRatio,
-                    enabled = !isPartyGuest,
+                    enabled = true,
+                    isWavy = isSeekBarWavy,
+                    isPlaying = isPlaying,
                     onRatioChanging = { ratio ->
                         isDraggingSeek = true
                         dragSeekRatio = ratio
@@ -1145,7 +1119,7 @@ fun GreenHiveNowPlayingScreen(
                 GreenHiveCircleControlButton(
                     size = 48.dp,
                     isActive = shuffleEnabled,
-                    enabled = !isPartyGuest,
+                    enabled = true,
                     onClick = onToggleShuffle,
                     testTag = "shuffle_button"
                 ) {
@@ -1160,7 +1134,7 @@ fun GreenHiveNowPlayingScreen(
                 GreenHiveCircleControlButton(
                     size = 48.dp,
                     isActive = repeatMode != RepeatMode.OFF,
-                    enabled = !isPartyGuest,
+                    enabled = true,
                     onClick = onCycleRepeat,
                     testTag = "repeat_button"
                 ) {
@@ -1206,7 +1180,6 @@ fun GreenHiveNowPlayingScreen(
                             .weight(1f)
                             .height(74.dp)
                             .springBounce(
-                                enabled = !isPartyGuest,
                                 shadowColor = GreenHiveColors.AcidLime,
                                 pressedScale = 0.94f,
                                 restingGlowAlpha = if (isRewinding) 0.22f else 0.06f,
@@ -1215,17 +1188,11 @@ fun GreenHiveNowPlayingScreen(
                                 cornerRadiusDp = 37.dp
                             )
                             .clip(RoundedCornerShape(topStart = 37.dp, bottomStart = 37.dp))
-                            .pointerInput(!isPartyGuest) {
-                                if (isPartyGuest) return@pointerInput
-                                detectTapGestures(
-                                    onTap = { onPrevious() },
-                                    onLongPress = { onStartRewind() },
-                                    onPress = {
-                                        tryAwaitRelease()
-                                        onStopRewind()
-                                    }
-                                )
-                            }
+                            .holdableTransportGesture(
+                                onClick = onPrevious,
+                                onHoldStart = onStartRewind,
+                                onHoldEnd = onStopRewind
+                            )
                             .testTag("previous_button"),
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -1247,7 +1214,6 @@ fun GreenHiveNowPlayingScreen(
                             .weight(1f)
                             .height(74.dp)
                             .springBounce(
-                                enabled = !isPartyGuest,
                                 shadowColor = GreenHiveColors.AcidLime,
                                 pressedScale = 0.94f,
                                 restingGlowAlpha = if (isFastForwarding) 0.22f else 0.06f,
@@ -1256,17 +1222,11 @@ fun GreenHiveNowPlayingScreen(
                                 cornerRadiusDp = 37.dp
                             )
                             .clip(RoundedCornerShape(topEnd = 37.dp, bottomEnd = 37.dp))
-                            .pointerInput(!isPartyGuest) {
-                                if (isPartyGuest) return@pointerInput
-                                detectTapGestures(
-                                    onTap = { onNext() },
-                                    onLongPress = { onStartFastForward() },
-                                    onPress = {
-                                        tryAwaitRelease()
-                                        onStopFastForward()
-                                    }
-                                )
-                            }
+                            .holdableTransportGesture(
+                                onClick = onNext,
+                                onHoldStart = onStartFastForward,
+                                onHoldEnd = onStopFastForward
+                            )
                             .testTag("next_button"),
                         contentAlignment = Alignment.CenterEnd
                     ) {
@@ -1284,7 +1244,7 @@ fun GreenHiveNowPlayingScreen(
                 // Center Orbital Play/Pause Vortex Ring + Acid Lime Top Arc Block + Pure White Play Disc
                 GreenHiveOrbitalPlayButton(
                     isPlaying = isPlaying,
-                    enabled = !isPartyGuest,
+                    enabled = true,
                     onClick = onTogglePlayPause
                 )
             }
@@ -1298,11 +1258,46 @@ fun GreenHiveNowPlayingScreen(
 private fun GreenHiveCurvedArcSeekBar(
     progressRatio: Float,
     enabled: Boolean,
+    isWavy: Boolean = true,
+    isPlaying: Boolean = true,
     onRatioChanging: (Float) -> Unit,
     onRatioCommitted: (Float) -> Unit,
     onTapRatio: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleActive = rememberIsLifecycleActive()
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    val waveAmpScale by animateFloatAsState(
+        targetValue = if (isWavy && isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 320),
+        label = "green_hive_arc_wave_amp"
+    )
+
+    LaunchedEffect(isWavy, isPlaying, lifecycleActive) {
+        if (!isWavy || !isPlaying || !lifecycleActive) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        var lastEmitNanos = 0L
+        val twoPi = (2.0 * PI).toFloat()
+        val speedRadPerSec = 2.2f
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos == 0L) {
+                    lastFrameNanos = frameNanos
+                    lastEmitNanos = frameNanos
+                    return@withFrameNanos
+                }
+                if (frameNanos - lastEmitNanos >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    lastFrameNanos = frameNanos
+                    lastEmitNanos = frameNanos
+                    wavePhase = (wavePhase + speedRadPerSec * dtSec) % twoPi
+                }
+            }
+        }
+    }
+
+    val wavePath = remember { Path() }
+
     Canvas(
         modifier = modifier
             .pointerInput(enabled) {
@@ -1362,40 +1357,80 @@ private fun GreenHiveCurvedArcSeekBar(
             )
         }
 
-        // Faint unplayed full arc track
-        val bgPath = Path()
-        for (i in 0..steps) {
-            val pt = arcPoint(i.toFloat() / steps)
-            if (i == 0) bgPath.moveTo(pt.x, pt.y) else bgPath.lineTo(pt.x, pt.y)
-        }
+        val clampedRatio = progressRatio.coerceIn(0f, 1f)
         val arcInactiveColor = Color.White.copy(alpha = 0.22f)
         val arcActiveColor = Color.White
-        drawPath(
-            path = bgPath,
-            color = arcInactiveColor,
-            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-        )
 
-        // Bright white / crisp lime played arc with subtle halo
-        val clampedRatio = progressRatio.coerceIn(0f, 1f)
-        val activeSteps = (steps * clampedRatio).roundToInt().coerceAtLeast(1)
-        val activePath = Path()
-        for (i in 0..activeSteps) {
-            val t = (i.toFloat() / steps).coerceAtMost(clampedRatio)
-            val pt = arcPoint(t)
-            if (i == 0) activePath.moveTo(pt.x, pt.y) else activePath.lineTo(pt.x, pt.y)
+        // Clean unplayed remainder arc track (clampedRatio .. 1f)
+        if (clampedRatio < 0.995f) {
+            val bgPath = Path()
+            val remainSteps = ((1f - clampedRatio) * steps).roundToInt().coerceAtLeast(4)
+            for (i in 0..remainSteps) {
+                val t = clampedRatio + (1f - clampedRatio) * (i.toFloat() / remainSteps)
+                val pt = arcPoint(t)
+                if (i == 0) bgPath.moveTo(pt.x, pt.y) else bgPath.lineTo(pt.x, pt.y)
+            }
+            drawPath(
+                path = bgPath,
+                color = arcInactiveColor,
+                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            )
         }
+
+        // Bright white / crisp lime played arc (live wave along arc normal when wavy+playing, clean flat arc otherwise)
         if (clampedRatio > 0.005f) {
-            drawPath(
-                path = activePath,
-                color = GreenHiveColors.AcidLime.copy(alpha = 0.24f),
-                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
-            )
-            drawPath(
-                path = activePath,
-                color = arcActiveColor,
-                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
-            )
+            val maxAmpPx = 3.4.dp.toPx() * waveAmpScale
+            if (maxAmpPx > 0.25f && clampedRatio > 0.03f) {
+                val waveSteps = 96
+                val edgeT = minOf(0.08f, clampedRatio * 0.28f)
+                wavePath.reset()
+                for (i in 0..waveSteps) {
+                    val t = clampedRatio * (i.toFloat() / waveSteps)
+                    val a = -maxAngleRad + (2f * maxAngleRad) * t
+                    val baseX = cx + radius * sin(a)
+                    val baseY = centerY - radius * cos(a)
+                    val startEnv = if (t < edgeT && edgeT > 0f) {
+                        sin((t / edgeT) * (PI / 2.0)).toFloat()
+                    } else 1f
+                    val endDist = clampedRatio - t
+                    val endEnv = if (endDist < edgeT && edgeT > 0f) {
+                        sin((endDist / edgeT) * (PI / 2.0)).toFloat()
+                    } else 1f
+                    val env = minOf(startEnv, endEnv)
+                    val waveOff = maxAmpPx * env * sin(t * 28f - wavePhase)
+                    val px = baseX + sin(a) * waveOff
+                    val py = baseY - cos(a) * waveOff
+                    if (i == 0) wavePath.moveTo(px, py) else wavePath.lineTo(px, py)
+                }
+                drawPath(
+                    path = wavePath,
+                    color = GreenHiveColors.AcidLime.copy(alpha = 0.26f),
+                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = wavePath,
+                    color = arcActiveColor,
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            } else {
+                val activeSteps = (steps * clampedRatio).roundToInt().coerceAtLeast(1)
+                val activePath = Path()
+                for (i in 0..activeSteps) {
+                    val t = (i.toFloat() / steps).coerceAtMost(clampedRatio)
+                    val pt = arcPoint(t)
+                    if (i == 0) activePath.moveTo(pt.x, pt.y) else activePath.lineTo(pt.x, pt.y)
+                }
+                drawPath(
+                    path = activePath,
+                    color = GreenHiveColors.AcidLime.copy(alpha = 0.24f),
+                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPath(
+                    path = activePath,
+                    color = arcActiveColor,
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
         }
 
         val thumbPos = arcPoint(clampedRatio)
@@ -1474,13 +1509,13 @@ private fun GreenHiveCircleControlButton(
 }
 
 @Composable
-private fun GreenHiveOrbitalPlayButton(
+fun GreenHiveOrbitalPlayWaveCanvas(
+    settings: OrbitalWaveSettings,
     isPlaying: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     val lifecycleActive = com.example.ui.components.rememberIsLifecycleActive()
-    val isOrbitalActive = isPlaying && lifecycleActive
+    val isOrbitalActive = settings.enabled && isPlaying && lifecycleActive
     val activeSpin by com.example.ui.components.rememberCappedAnimationPhase(
         isActive = isOrbitalActive,
         cycleDurationMs = 7000,
@@ -1493,76 +1528,267 @@ private fun GreenHiveOrbitalPlayButton(
         targetValue = 360f,
         targetFps = com.example.ui.components.AnimationFramePacer.TARGET_MAX_FPS
     )
+    val pulsePhase by com.example.ui.components.rememberCappedAnimationPhase(
+        isActive = isOrbitalActive,
+        cycleDurationMs = 2400,
+        targetValue = 1f,
+        targetFps = com.example.ui.components.AnimationFramePacer.TARGET_MAX_FPS
+    )
     val activeCounter = if (isOrbitalActive) (360f - counterSpinPhase) else 0f
+    val primaryColor = Color(settings.color.primaryHex)
+    val secondaryColor = Color(settings.color.secondaryHex)
+
+    Canvas(modifier = modifier.testTag("green_hive_orbital_wave")) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outerR = size.minDimension * 0.46f
+
+        // Concentric pedestal circle
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(GreenHiveColors.CardOliveTop, GreenHiveColors.DeepOliveBg)
+            ),
+            radius = outerR * 1.04f,
+            center = Offset(cx, cy)
+        )
+
+        if (!settings.enabled) {
+            drawCircle(
+                color = GreenHiveColors.SageBorder,
+                radius = outerR,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.4.dp.toPx())
+            )
+            return@Canvas
+        }
+
+        // Outer subtle groove ring tinted with chosen color
+        drawCircle(
+            color = primaryColor.copy(alpha = 0.24f),
+            radius = outerR,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+
+        when (settings.style) {
+            OrbitalWaveStyle.ORBITAL_VORTEX -> {
+                val wedgeR = outerR * 0.90f
+                drawArc(
+                    color = primaryColor,
+                    startAngle = -108f,
+                    sweepAngle = 36f,
+                    useCenter = false,
+                    topLeft = Offset(cx - wedgeR, cy - wedgeR),
+                    size = Size(wedgeR * 2f, wedgeR * 2f),
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Butt)
+                )
+                val ellipseAngles = listOf(0f, 52f, 108f, 155f)
+                ellipseAngles.forEachIndexed { idx, baseDeg ->
+                    val spin = if (idx % 2 == 0) activeSpin else activeCounter
+                    rotate(degrees = baseDeg + spin, pivot = Offset(cx, cy)) {
+                        val rx = outerR * (0.76f + (idx % 2) * 0.05f)
+                        val ry = outerR * (0.64f + ((idx + 1) % 2) * 0.04f)
+                        drawOval(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    primaryColor.copy(alpha = 0.80f),
+                                    secondaryColor.copy(alpha = 0.38f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(cx, cy)
+                            ),
+                            topLeft = Offset(cx - rx, cy - ry),
+                            size = Size(rx * 2f, ry * 2f),
+                            style = Stroke(width = if (idx % 2 == 0) 2.2.dp.toPx() else 1.4.dp.toPx())
+                        )
+                    }
+                }
+            }
+
+            OrbitalWaveStyle.SONIC_RIPPLE -> {
+                val minWaveR = outerR * 0.56f
+                val maxWaveR = outerR * 1.02f
+                val phaseOffset = if (isOrbitalActive) pulsePhase else 0.35f
+                for (ringIdx in 0 until 4) {
+                    val t = (phaseOffset + ringIdx * 0.25f) % 1f
+                    val radius = minWaveR + (maxWaveR - minWaveR) * t
+                    val ringAlpha = ((1f - t) * 0.85f).coerceIn(0.08f, 0.85f)
+                    drawCircle(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                primaryColor.copy(alpha = ringAlpha),
+                                secondaryColor.copy(alpha = ringAlpha * 0.72f),
+                                primaryColor.copy(alpha = ringAlpha)
+                            ),
+                            center = Offset(cx, cy)
+                        ),
+                        radius = radius,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = (3.0f - t * 1.7f).coerceAtLeast(1.0f).dp.toPx())
+                    )
+                }
+                val accentAngle = -90f + activeSpin
+                drawArc(
+                    color = primaryColor.copy(alpha = 0.90f),
+                    startAngle = accentAngle,
+                    sweepAngle = 52f,
+                    useCenter = false,
+                    topLeft = Offset(cx - outerR * 0.86f, cy - outerR * 0.86f),
+                    size = Size(outerR * 1.72f, outerR * 1.72f),
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            OrbitalWaveStyle.RADIAL_EQ_HALO -> {
+                val barCount = 28
+                val baseInner = outerR * 0.62f
+                val phaseRad = Math.toRadians(activeSpin.toDouble()).toFloat()
+                for (i in 0 until barCount) {
+                    val theta = (i.toFloat() / barCount) * (2f * Math.PI.toFloat())
+                    val modWave = if (isOrbitalActive) {
+                        0.45f + 0.55f * kotlin.math.abs(sin(theta * 3f + phaseRad * 2f) * cos(theta * 2f - phaseRad))
+                    } else {
+                        0.32f + 0.24f * kotlin.math.abs(sin(theta * 3f))
+                    }
+                    val barLen = outerR * (0.12f + 0.26f * modWave)
+                    val x0 = cx + baseInner * cos(theta)
+                    val y0 = cy + baseInner * sin(theta)
+                    val x1 = cx + (baseInner + barLen) * cos(theta)
+                    val y1 = cy + (baseInner + barLen) * sin(theta)
+                    val barColor = if (i % 2 == 0) primaryColor else secondaryColor
+                    drawLine(
+                        color = barColor.copy(alpha = 0.45f + 0.48f * modWave),
+                        start = Offset(x0, y0),
+                        end = Offset(x1, y1),
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            OrbitalWaveStyle.DOUBLE_HELIX -> {
+                val steps = 72
+                val baseR = outerR * 0.78f
+                val amp = outerR * 0.14f
+                val p1 = Math.toRadians(activeSpin.toDouble()).toFloat()
+                val p2 = Math.toRadians(activeCounter.toDouble()).toFloat()
+
+                val wave1 = Path()
+                val wave2 = Path()
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val theta = t * 2f * Math.PI.toFloat()
+                    val r1 = baseR + amp * sin(theta * 5f + p1 * 2f)
+                    val r2 = baseR - amp * sin(theta * 5f - p2 * 2f)
+                    val x1 = cx + r1 * cos(theta)
+                    val y1 = cy + r1 * sin(theta)
+                    val x2 = cx + r2 * cos(theta)
+                    val y2 = cy + r2 * sin(theta)
+                    if (i == 0) {
+                        wave1.moveTo(x1, y1)
+                        wave2.moveTo(x2, y2)
+                    } else {
+                        wave1.lineTo(x1, y1)
+                        wave2.lineTo(x2, y2)
+                    }
+                }
+                wave1.close()
+                wave2.close()
+                drawPath(
+                    path = wave1,
+                    color = primaryColor.copy(alpha = 0.85f),
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPath(
+                    path = wave2,
+                    color = secondaryColor.copy(alpha = 0.72f),
+                    style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            OrbitalWaveStyle.SOLAR_CORONA -> {
+                val breath = if (isOrbitalActive) 0.5f + 0.5f * sin(pulsePhase * 2f * Math.PI.toFloat()) else 0.4f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = 0.34f + 0.18f * breath),
+                            secondaryColor.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, cy),
+                        radius = outerR * 1.06f
+                    ),
+                    radius = outerR * 1.06f,
+                    center = Offset(cx, cy)
+                )
+                val coronaPath = Path()
+                val steps = 80
+                val rotRad = Math.toRadians(activeSpin.toDouble()).toFloat()
+                val baseR = outerR * 0.79f
+                val amp = outerR * (0.11f + 0.06f * breath)
+                for (i in 0..steps) {
+                    val theta = (i.toFloat() / steps) * 2f * Math.PI.toFloat()
+                    val r = baseR + amp * cos(theta * 8f - rotRad * 2f)
+                    val x = cx + r * cos(theta)
+                    val y = cy + r * sin(theta)
+                    if (i == 0) coronaPath.moveTo(x, y) else coronaPath.lineTo(x, y)
+                }
+                coronaPath.close()
+                drawPath(
+                    path = coronaPath,
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = 0.92f),
+                            secondaryColor.copy(alpha = 0.70f),
+                            primaryColor.copy(alpha = 0.92f)
+                        ),
+                        center = Offset(cx, cy)
+                    ),
+                    style = Stroke(width = 2.6.dp.toPx())
+                )
+                drawArc(
+                    color = primaryColor,
+                    startAngle = -108f + activeCounter * 0.25f,
+                    sweepAngle = 42f,
+                    useCenter = false,
+                    topLeft = Offset(cx - outerR * 0.92f, cy - outerR * 0.92f),
+                    size = Size(outerR * 1.84f, outerR * 1.84f),
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GreenHiveOrbitalPlayButton(
+    isPlaying: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val waveSettings = LocalOrbitalWaveSettings.current
+    val resolvedWaveAccent = if (waveSettings.enabled) {
+        Color(waveSettings.color.primaryHex)
+    } else {
+        GreenHiveColors.AcidLime
+    }
 
     Box(
         modifier = Modifier.size(134.dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            val outerR = size.minDimension * 0.46f
-
-            // Concentric pedestal circle
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(GreenHiveColors.CardOliveTop, GreenHiveColors.DeepOliveBg)
-                ),
-                radius = outerR * 1.04f,
-                center = Offset(cx, cy)
-            )
-
-            // Outer subtle olive groove ring
-            drawCircle(
-                color = GreenHiveColors.AcidLime.copy(alpha = 0.22f),
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-
-            // Iconic bright Acid-Lime Top Arc Wedge at 12 o'clock matching screenshot
-            val wedgeR = outerR * 0.90f
-            drawArc(
-                color = GreenHiveColors.AcidLime,
-                startAngle = -108f,
-                sweepAngle = 36f,
-                useCenter = false,
-                topLeft = Offset(cx - wedgeR, cy - wedgeR),
-                size = Size(wedgeR * 2f, wedgeR * 2f),
-                style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Butt)
-            )
-
-            // Animated swirling Acid-Lime orbital ellipses surrounding the white orb
-            val ellipseAngles = listOf(0f, 52f, 108f, 155f)
-            ellipseAngles.forEachIndexed { idx, baseDeg ->
-                val spin = if (idx % 2 == 0) activeSpin else activeCounter
-                rotate(degrees = baseDeg + spin, pivot = Offset(cx, cy)) {
-                    val rx = outerR * (0.76f + (idx % 2) * 0.05f)
-                    val ry = outerR * (0.64f + ((idx + 1) % 2) * 0.04f)
-                    drawOval(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                GreenHiveColors.AcidLime.copy(alpha = 0.78f),
-                                GreenHiveColors.OliveGold.copy(alpha = 0.35f),
-                                Color.Transparent
-                            ),
-                            center = Offset(cx, cy)
-                        ),
-                        topLeft = Offset(cx - rx, cy - ry),
-                        size = Size(rx * 2f, ry * 2f),
-                        style = Stroke(width = if (idx % 2 == 0) 2.2.dp.toPx() else 1.4.dp.toPx())
-                    )
-                }
-            }
-        }
+        GreenHiveOrbitalPlayWaveCanvas(
+            settings = waveSettings,
+            isPlaying = isPlaying,
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Pure White / Crisp Lime Center Play/Pause Disc
         val btnStyle = LocalAppButtonStyleSettings.current
         val hiveSurface = GreenHiveColors.CardOliveTop
         val centerShape = if (btnStyle.isEnabled) btnStyle.resolveOrbShape() else CircleShape
-        val centerGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
+        val centerGlow = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(resolvedWaveAccent) else resolvedWaveAccent
         val centerBgBrush = if (btnStyle.isEnabled) {
             btnStyle.resolveBackgroundBrush(
                 primaryFallback = GreenHiveColors.AcidLime,

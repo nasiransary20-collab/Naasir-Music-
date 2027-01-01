@@ -122,6 +122,7 @@ class MiniPlayerLayoutTest {
 
     @Test
     fun `neon mini player buttons do not overlap with default button style`() {
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             MyApplicationTheme {
                 CompositionLocalProvider(LocalAppButtonStyleSettings provides AppButtonStyleSettings()) {
@@ -145,6 +146,7 @@ class MiniPlayerLayoutTest {
 
     @Test
     fun `neon mini player buttons do not overlap with custom button style`() {
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             MyApplicationTheme {
                 CompositionLocalProvider(LocalAppButtonStyleSettings provides customButtonStyle) {
@@ -168,6 +170,7 @@ class MiniPlayerLayoutTest {
 
     @Test
     fun `green hive mini player buttons do not overlap with default button style`() {
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             MyApplicationTheme {
                 CompositionLocalProvider(LocalAppButtonStyleSettings provides AppButtonStyleSettings()) {
@@ -191,6 +194,7 @@ class MiniPlayerLayoutTest {
 
     @Test
     fun `green hive mini player buttons do not overlap with custom button style`() {
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             MyApplicationTheme {
                 CompositionLocalProvider(LocalAppButtonStyleSettings provides customButtonStyle) {

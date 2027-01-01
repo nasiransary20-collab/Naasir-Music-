@@ -5,6 +5,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 
+enum class FloatingLayoutStyle(
+    val id: String,
+    val title: String,
+    val tagline: String,
+    val badge: String
+) {
+    TURNTABLE_VINYL(
+        id = "turntable_vinyl",
+        title = "Turntable Vinyl",
+        tagline = "Hardware pill chassis with spinning vinyl platter & tonearm",
+        badge = "CLASSIC"
+    ),
+    LIQUID_GLASS(
+        id = "liquid_glass",
+        title = "Liquid Glass",
+        tagline = "Sculpted iridescent droplet glass with top art & crystal orbs",
+        badge = "LIQUID"
+    ),
+    SLATE_FLOATING(
+        id = "slate_floating",
+        title = "Slate Floating",
+        tagline = "Frosted slate silver chassis with glowing obsidian waveform dial",
+        badge = "SLATE"
+    );
+
+    companion object {
+        fun fromId(id: String?): FloatingLayoutStyle {
+            return entries.firstOrNull { it.id == id } ?: TURNTABLE_VINYL
+        }
+    }
+}
+
 @Immutable
 data class FloatingPlayerAppearance(
     val id: String,
@@ -367,6 +399,99 @@ fun resolveFloatingPlayerAppearance(
         "Green Hive" -> FloatingUiPreset.GREEN_HIVE.appearance.copy(
             title = "Green Hive (Auto)",
             subtitle = "Matched to active Green Hive design"
+        )
+        "Astral UI" -> FloatingUiPreset.NEON_PRISM.appearance.copy(
+            id = "astral_ui_auto",
+            title = "Astral UI (Auto)",
+            subtitle = "Matched to active Astral UI design",
+            badgeLabel = "ASTRAL",
+            cardBgTopHex = 0xFF1F1F27L,
+            cardBgBottomHex = 0xFF141419L,
+            borderColorHex = 0xFFFF4D8DL,
+            borderAlpha = 0.58f,
+            accentPrimaryHex = 0xFFFF4D8DL,
+            accentSecondaryHex = 0xFFA855F7L,
+            titleColorHex = 0xFFF6F6FBL,
+            subtitleColorHex = 0xFF9C9CA9L,
+            discBgHex = 0xFF0A0A0EL,
+            discRingHex = 0xFFFF4D8DL,
+            discGrooveHex = 0xFF282834L,
+            unplayedTrackHex = 0xFFFFFFFFL,
+            unplayedTrackAlpha = 0.16f,
+            controlTintHex = 0xFFF6F6FBL,
+            mutedControlTintHex = 0xFF8C5FD4L,
+            playButtonContentHex = 0xFFFFFFFFL,
+            isLightSurface = false
+        )
+        "Cassate UI" -> FloatingUiPreset.NEON_PRISM.appearance.copy(
+            id = "cassate_ui_auto",
+            title = "Cassate UI (Auto)",
+            subtitle = "Matched to active Cassate UI design",
+            badgeLabel = "CASSATE",
+            cardBgTopHex = 0xFF232529L,
+            cardBgBottomHex = 0xFF141517L,
+            borderColorHex = 0xFF8C929BL,
+            borderAlpha = 0.62f,
+            accentPrimaryHex = 0xFFFF9F43L,
+            accentSecondaryHex = 0xFFCFD4DBL,
+            titleColorHex = 0xFFF3F4F6L,
+            subtitleColorHex = 0xFFA0A5AEL,
+            discBgHex = 0xFF0A0B0DL,
+            discRingHex = 0xFFFF9F43L,
+            discGrooveHex = 0xFF31343AL,
+            unplayedTrackHex = 0xFFFFFFFFL,
+            unplayedTrackAlpha = 0.16f,
+            controlTintHex = 0xFFCFD4DBL,
+            mutedControlTintHex = 0xFF6F747DL,
+            playButtonContentHex = 0xFF16120EL,
+            isLightSurface = false
+        )
+        "Dual player UI" -> FloatingUiPreset.NEON_PRISM.appearance.copy(
+            id = "dual_player_ui_auto",
+            title = "Dual player UI (Auto)",
+            subtitle = "Matched to active Dual player UI design",
+            badgeLabel = "DUAL",
+            cardBgTopHex = 0xFF1A252FL,
+            cardBgBottomHex = 0xFF0C141DL,
+            borderColorHex = 0xFF9BE15DL,
+            borderAlpha = 0.62f,
+            accentPrimaryHex = 0xFFA5EC5EL,
+            accentSecondaryHex = 0xFFF4B65AL,
+            titleColorHex = 0xFFF4F7FAL,
+            subtitleColorHex = 0xFF9AA8B7L,
+            discBgHex = 0xFF080E14L,
+            discRingHex = 0xFFF4B65AL,
+            discGrooveHex = 0xFF223140L,
+            unplayedTrackHex = 0xFFFFFFFFL,
+            unplayedTrackAlpha = 0.16f,
+            controlTintHex = 0xFFF4F7FAL,
+            mutedControlTintHex = 0xFF6B7C8FL,
+            playButtonContentHex = 0xFF0C141DL,
+            isLightSurface = false
+        )
+        "Slate UI", "Glassmorf UI" -> FloatingUiPreset.NEO_LIGHT.appearance.copy(
+            id = "slate_ui_auto",
+            title = "Slate UI (Auto)",
+            subtitle = "Matched to active Slate UI design",
+            badgeLabel = "SLATE",
+            cardBgTopHex = 0xFFE3E9F3L,
+            cardBgBottomHex = 0xFFB8C0CEL,
+            borderColorHex = 0xFF8F6BFFL,
+            borderAlpha = 0.56f,
+            accentPrimaryHex = 0xFF35D6EAL,
+            accentSecondaryHex = 0xFF8F6BFFL,
+            titleColorHex = 0xFF1A1E27L,
+            subtitleColorHex = 0xFF3F4656L,
+            discBgHex = 0xFF14181FL,
+            discRingHex = 0xFF8F6BFFL,
+            discGrooveHex = 0xFF282E39L,
+            unplayedTrackHex = 0xFF15181FL,
+            unplayedTrackAlpha = 0.28f,
+            controlTintHex = 0xFF1A1E27L,
+            mutedControlTintHex = 0xFF5A6272L,
+            playButtonContentHex = 0xFF101318L,
+            cornerRadiusDp = 28f,
+            isLightSurface = true
         )
         "Neo Light", "Cassette Tape" -> FloatingUiPreset.NEO_LIGHT.appearance.copy(
             title = "Neo Light (Auto)",

@@ -103,6 +103,16 @@ enum class VolumeGaugeTheme(
             Color(0xFF9B5DE5),
             Color(0xFFF15BB5)
         )
+    ),
+    CASSATE_FADER(
+        displayName = "Cassate Fader",
+        primaryColor = Color(0xFFE5A95E),
+        glowColor = Color(0xFFE52822),
+        gradientColors = listOf(
+            Color(0xFFB5BAC2),
+            Color(0xFFE5A95E),
+            Color(0xFFE52822)
+        )
     )
 }
 

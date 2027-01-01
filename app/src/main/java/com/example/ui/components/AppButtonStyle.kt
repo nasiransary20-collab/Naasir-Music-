@@ -25,6 +25,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SelectableChipColors
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -53,6 +54,16 @@ import com.example.model.ButtonSurfaceStyle
 import com.example.model.compositeOver
 import com.example.model.contrastRatio
 import com.example.model.mixColors
+import com.example.ui.astralui.AstralColors
+import com.example.ui.astralui.AstralToggleSwitch
+import com.example.ui.astralui.LocalIsAstralUi
+import com.example.ui.cassate.CassateColors
+import com.example.ui.cassate.LocalIsCassateUi
+import com.example.ui.dualplayer.DualPlayerColors
+import com.example.ui.dualplayer.LocalIsDualPlayerUi
+import com.example.ui.glassmorf.GlassmorfColors
+import com.example.ui.glassmorf.LocalIsGlassmorfUi
+import com.example.ui.glassmorf.drawGlassCardBubbles
 import com.example.ui.greenhive.GreenHiveColors
 import com.example.ui.greenhive.LocalIsGreenHive
 import com.example.ui.neon.LocalIsNeonUi
@@ -161,13 +172,15 @@ private fun StyledMaterialButtonImpl(
             .then(
                 if (settings.surfaceStyle == ButtonSurfaceStyle.METALLIC_3D && !isTextOnlyVariant) {
                     Modifier.drawBehind {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                                startY = 0f,
-                                endY = size.height * 0.48f
+                        if (size.width > 1f && size.height > 1f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                                    startY = 0f,
+                                    endY = size.height * 0.48f
+                                )
                             )
-                        )
+                        }
                     }
                 } else {
                     Modifier
@@ -550,22 +563,44 @@ fun appThemedSwitchColors(
     activeColorOverride: Color? = null
 ): SwitchColors {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
 
     val checkedTrack = when {
         activeColorOverride != null -> activeColorOverride
+        isGlassmorfUi -> Color(0xFF181C23)
+        isAstralUi -> AstralColors.NeonPink
         isGreenHive -> GreenHiveColors.AcidLime
         isNeonUi -> NeonUiColors.PurpleNeon
         isNeoLight -> NeoLightColors.AccentBlue
         else -> MaterialTheme.colorScheme.primary
     }
-    val checkedThumb = if (checkedTrack.luminance() > 0.45f) Color(0xFF0A0F18) else Color.White
+    val checkedThumb = when {
+        isGlassmorfUi && activeColorOverride == null -> GlassmorfColors.CrystalCyan
+        checkedTrack.luminance() > 0.45f -> Color(0xFF0A0F18)
+        else -> Color.White
+    }
+    val checkedBorder = when {
+        isGlassmorfUi && activeColorOverride == null -> GlassmorfColors.AmethystViolet
+        else -> checkedTrack
+    }
 
     val uncheckedTrack: Color
     val uncheckedThumb: Color
     val uncheckedBorder: Color
     when {
+        isGlassmorfUi -> {
+            uncheckedTrack = Color(0xFFB4BDCB)
+            uncheckedThumb = Color(0xFF252A34)
+            uncheckedBorder = Color(0xFF7B8597)
+        }
+        isAstralUi -> {
+            uncheckedTrack = Color(0xFF1D1D26)
+            uncheckedThumb = Color(0xFFDCDCE6)
+            uncheckedBorder = Color(0xFF474759)
+        }
         isGreenHive -> {
             uncheckedTrack = Color(0xFF1A2208)
             uncheckedThumb = Color(0xFFD6E2BC)
@@ -592,7 +627,7 @@ fun appThemedSwitchColors(
     return SwitchDefaults.colors(
         checkedThumbColor = checkedThumb,
         checkedTrackColor = checkedTrack,
-        checkedBorderColor = checkedTrack,
+        checkedBorderColor = checkedBorder,
         uncheckedThumbColor = uncheckedThumb,
         uncheckedTrackColor = uncheckedTrack,
         uncheckedBorderColor = uncheckedBorder,
@@ -606,15 +641,49 @@ fun appThemedSwitchColors(
 }
 
 @Composable
+fun AppThemedSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    activeColorOverride: Color? = null
+) {
+    if (LocalIsAstralUi.current) {
+        AstralToggleSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled
+        )
+    } else {
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled,
+            colors = appThemedSwitchColors(activeColorOverride = activeColorOverride)
+        )
+    }
+}
+
+@Composable
 fun appThemedFilterChipColors(
     selectedAccent: Color? = null
 ): SelectableChipColors {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isCassateUi = LocalIsCassateUi.current
+    val isDualPlayerUi = LocalIsDualPlayerUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
 
     val selectedBg = when {
         selectedAccent != null -> selectedAccent
+        isDualPlayerUi -> DualPlayerColors.DeckAGreenBright
+        isCassateUi -> CassateColors.AmberGlow
+        isGlassmorfUi -> GlassmorfColors.AmethystViolet
+        isAstralUi -> AstralColors.NeonPink
         isGreenHive -> GreenHiveColors.AcidLime
         isNeonUi -> NeonUiColors.PurpleNeon
         isNeoLight -> NeoLightColors.AccentBlue
@@ -625,6 +694,18 @@ fun appThemedFilterChipColors(
     val unselectedBg: Color
     val unselectedInk: Color
     when {
+        isDualPlayerUi -> {
+            unselectedBg = DualPlayerColors.CardNavyTop
+            unselectedInk = DualPlayerColors.InkPrimary
+        }
+        isGlassmorfUi -> {
+            unselectedBg = GlassmorfColors.CharcoalElevated
+            unselectedInk = GlassmorfColors.InkPrimary
+        }
+        isAstralUi -> {
+            unselectedBg = AstralColors.CharcoalElevated
+            unselectedInk = AstralColors.InkPrimary
+        }
         isGreenHive -> {
             unselectedBg = GreenHiveColors.CardOliveTop
             unselectedInk = GreenHiveColors.InkPrimary
@@ -660,17 +741,23 @@ fun appThemedFilterChipBorder(
     selectedAccent: Color? = null
 ): BorderStroke {
     val isGreenHive = LocalIsGreenHive.current
+    val isAstralUi = LocalIsAstralUi.current
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val isNeonUi = LocalIsNeonUi.current
     val isNeoLight = LocalIsNeoLight.current
 
     val activeBorder = when {
         selectedAccent != null -> selectedAccent
+        isGlassmorfUi -> GlassmorfColors.LuminousLilac
+        isAstralUi -> AstralColors.NeonPink
         isGreenHive -> GreenHiveColors.AcidLime
         isNeonUi -> NeonUiColors.CyanBright
         isNeoLight -> NeoLightColors.AccentBlue
         else -> MaterialTheme.colorScheme.primary
     }
     val inactiveBorder = when {
+        isGlassmorfUi -> GlassmorfColors.SubtleGlassOutline
+        isAstralUi -> AstralColors.SubtleOutline
         isGreenHive -> Color(0xFF6B8430)
         isNeonUi -> Color(0xFF7B8DA6)
         isNeoLight -> Color(0xFF7B92B8)
@@ -695,8 +782,64 @@ fun AppThemedFilterChip(
     shape: Shape = FilterChipDefaults.shape,
     interactionSource: MutableInteractionSource? = null
 ) {
+    val isGlassmorfUi = LocalIsGlassmorfUi.current
     val chipColors = appThemedFilterChipColors(selectedAccent)
     val chipBorder = appThemedFilterChipBorder(selected, selectedAccent)
+
+    if (isGlassmorfUi) {
+        val tintBrush = if (selected) {
+            GlassmorfColors.OrbActiveBrush
+        } else {
+            GlassmorfColors.FrostedCardBrush
+        }
+        val contentColor = if (selected) {
+            selectedAccent ?: GlassmorfColors.CrystalCyan
+        } else {
+            GlassmorfColors.InkPrimary
+        }
+        Box(
+            modifier = modifier.minimumInteractiveComponentSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(tintBrush)
+                    .drawBehind {
+                        drawGlassCardBubbles(seed = 37, isHighlighted = selected)
+                    }
+                    .border(chipBorder, shape)
+                    .clickable(
+                        enabled = enabled,
+                        role = Role.Checkbox,
+                        interactionSource = interactionSource,
+                        indication = ripple(),
+                        onClick = onClick
+                    )
+                    .defaultMinSize(minHeight = 32.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .alpha(if (enabled) 1f else 0.45f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CompositionLocalProvider(
+                    LocalContentColor provides contentColor,
+                    LocalBypassAppTextColorOverride provides true
+                ) {
+                    if (leadingIcon != null) {
+                        leadingIcon()
+                    }
+                    ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+                        label()
+                    }
+                    if (trailingIcon != null) {
+                        trailingIcon()
+                    }
+                }
+            }
+        }
+        return
+    }
 
     FilterChip(
         selected = selected,

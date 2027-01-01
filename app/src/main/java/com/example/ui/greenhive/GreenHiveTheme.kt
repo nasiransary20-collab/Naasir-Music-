@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +37,10 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
+import com.example.ui.components.DraggableNavGlowPillContainer
 import com.example.ui.components.IconButton
+import com.example.ui.components.MiniPlayerProgressTrack
+import com.example.ui.components.holdableTransportGesture
 import androidx.compose.material3.Surface
 import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.Text
@@ -242,10 +246,8 @@ fun GreenHiveGlassCircleButton(
 @Composable
 fun GreenHiveTopHeader(
     title: String,
-    isListenTogetherActive: Boolean = false,
     showRightShortcuts: Boolean = false,
     onOpenDrawer: () -> Unit,
-    onOpenListenTogether: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -316,15 +318,6 @@ fun GreenHiveTopHeader(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            if (isListenTogetherActive) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(GreenHiveColors.AcidLime)
-                        .clickable(onClick = onOpenListenTogether)
                 )
             }
             if (showRightShortcuts) {
@@ -458,55 +451,76 @@ fun GreenHiveBottomNavigationBar(
                         )
                     )
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(70.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val isLibrary = selectedTab == AppTab.ALL_SONGS
-                val isNowPlaying = selectedTab == AppTab.NOW_PLAYING
-                val isSpatial = selectedTab == AppTab.SPATIAL_3D || selectedTab == AppTab.EQUALIZER
-                val isSettings = selectedTab == AppTab.SETTINGS
+            val greenHiveNavTabs = remember {
+                listOf(AppTab.ALL_SONGS, AppTab.NOW_PLAYING, AppTab.SPATIAL_3D, AppTab.SETTINGS)
+            }
+            val selectedTabIndex = when (selectedTab) {
+                AppTab.ALL_SONGS -> 0
+                AppTab.NOW_PLAYING -> 1
+                AppTab.SPATIAL_3D, AppTab.EQUALIZER -> 2
+                AppTab.SETTINGS -> 3
+                else -> -1
+            }
+            DraggableNavGlowPillContainer(
+                tabs = greenHiveNavTabs,
+                selectedIndex = selectedTabIndex,
+                onSelectTab = onSelectTab,
+                pillGlowColor = GreenHiveColors.AcidLime,
+                pillSecondaryGlowColor = GreenHiveColors.ChartreuseBright,
+                pillFillColor = GreenHiveColors.AcidLime.copy(alpha = 0.18f),
+                pillBorderColor = GreenHiveColors.AcidLime.copy(alpha = 0.72f),
+                horizontalPadding = 8.dp
+            ) { dragHoverIndex ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(70.dp)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val isLibrary = selectedTab == AppTab.ALL_SONGS || dragHoverIndex == 0
+                    val isNowPlaying = selectedTab == AppTab.NOW_PLAYING || dragHoverIndex == 1
+                    val isSpatial = selectedTab == AppTab.SPATIAL_3D || selectedTab == AppTab.EQUALIZER || dragHoverIndex == 2
+                    val isSettings = selectedTab == AppTab.SETTINGS || dragHoverIndex == 3
 
-                GreenHiveNavTabItem(
-                    label = "Library",
-                    icon = Icons.Default.LibraryMusic,
-                    selected = isLibrary,
-                    tag = "nav_tab_library",
-                    onClick = { onSelectTab(AppTab.ALL_SONGS) },
-                    modifier = Modifier.weight(1f)
-                )
+                    GreenHiveNavTabItem(
+                        label = "Library",
+                        icon = Icons.Default.LibraryMusic,
+                        selected = isLibrary,
+                        tag = "nav_tab_library",
+                        onClick = { onSelectTab(AppTab.ALL_SONGS) },
+                        modifier = Modifier.weight(1f)
+                    )
 
-                GreenHiveNavTabItem(
-                    label = "Now Playing",
-                    icon = Icons.Default.PlayCircle,
-                    selected = isNowPlaying,
-                    tag = "nav_tab_now_playing",
-                    onClick = { onSelectTab(AppTab.NOW_PLAYING) },
-                    modifier = Modifier.weight(1f)
-                )
+                    GreenHiveNavTabItem(
+                        label = "Now Playing",
+                        icon = Icons.Default.PlayCircle,
+                        selected = isNowPlaying,
+                        tag = "nav_tab_now_playing",
+                        onClick = { onSelectTab(AppTab.NOW_PLAYING) },
+                        modifier = Modifier.weight(1f)
+                    )
 
-                GreenHiveNavTabItem(
-                    label = "3D Effects",
-                    icon = Icons.Default.SurroundSound,
-                    selected = isSpatial,
-                    showDot = hasActiveAudioFx,
-                    tag = "nav_tab_spatial_3d",
-                    onClick = { onSelectTab(AppTab.SPATIAL_3D) },
-                    modifier = Modifier.weight(1f)
-                )
+                    GreenHiveNavTabItem(
+                        label = "3D Effects",
+                        icon = Icons.Default.SurroundSound,
+                        selected = isSpatial,
+                        showDot = hasActiveAudioFx,
+                        tag = "nav_tab_spatial_3d",
+                        onClick = { onSelectTab(AppTab.SPATIAL_3D) },
+                        modifier = Modifier.weight(1f)
+                    )
 
-                GreenHiveNavTabItem(
-                    label = "Settings",
-                    icon = Icons.Default.Settings,
-                    selected = isSettings,
-                    tag = "nav_tab_settings",
-                    onClick = { onSelectTab(AppTab.SETTINGS) },
-                    modifier = Modifier.weight(1f)
-                )
+                    GreenHiveNavTabItem(
+                        label = "Settings",
+                        icon = Icons.Default.Settings,
+                        selected = isSettings,
+                        tag = "nav_tab_settings",
+                        onClick = { onSelectTab(AppTab.SETTINGS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -599,6 +613,13 @@ fun GreenHiveMiniPlayer(
     onPreviousClick: () -> Unit,
     onNextClick: () -> Unit,
     onExpandClick: () -> Unit,
+    isFastForwarding: Boolean = false,
+    isRewinding: Boolean = false,
+    onStartFastForward: (() -> Unit)? = null,
+    onStopFastForward: (() -> Unit)? = null,
+    onStartRewind: (() -> Unit)? = null,
+    onStopRewind: (() -> Unit)? = null,
+    isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -730,8 +751,11 @@ fun GreenHiveMiniPlayer(
                         buttonShape = controlShape,
                         isCircle = isCircleControl,
                         btnStyle = btnStyle,
+                        isHolding = isRewinding,
                         testTag = "mini_player_prev",
-                        onClick = onPreviousClick
+                        onClick = onPreviousClick,
+                        onHoldStart = onStartRewind,
+                        onHoldEnd = onStopRewind
                     )
 
                     // Play/Pause orb matching Green Hive Now Playing disc (or synced AppButtonStyle)
@@ -804,30 +828,22 @@ fun GreenHiveMiniPlayer(
                         buttonShape = controlShape,
                         isCircle = isCircleControl,
                         btnStyle = btnStyle,
+                        isHolding = isFastForwarding,
                         testTag = "mini_player_next",
-                        onClick = onNextClick
+                        onClick = onNextClick,
+                        onHoldStart = onStartFastForward,
+                        onHoldEnd = onStopFastForward
                     )
                 }
             }
 
-            // Crisp white-lime curved-style hairline progress track
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.12f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(3.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(GreenHiveColors.AcidLime, Color.White)
-                            )
-                        )
-                )
-            }
+            MiniPlayerProgressTrack(
+                progress = progress,
+                isPlaying = isPlaying,
+                isWavy = isSeekBarWavy,
+                trackBgColor = Color.White.copy(alpha = 0.12f),
+                gradientColors = listOf(GreenHiveColors.AcidLime, Color.White)
+            )
         }
     }
 }
@@ -839,13 +855,17 @@ private fun GreenHiveMiniControlButton(
     buttonShape: Shape,
     isCircle: Boolean,
     btnStyle: com.example.model.AppButtonStyleSettings,
+    isHolding: Boolean = false,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onHoldStart: (() -> Unit)? = null,
+    onHoldEnd: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val primaryColor = if (btnStyle.isEnabled) btnStyle.resolvePrimaryColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
     val glowColor = if (btnStyle.isEnabled) btnStyle.resolveGlowColor(GreenHiveColors.AcidLime) else GreenHiveColors.AcidLime
     val iconTint = when {
+        isHolding -> GreenHiveColors.AcidLime
         btnStyle.isEnabled && btnStyle.useCustomTextColor -> Color(btnStyle.textColorHex)
         btnStyle.isEnabled && btnStyle.useCustomButtonColor -> primaryColor
         else -> GreenHiveColors.InkPrimary
@@ -862,15 +882,17 @@ private fun GreenHiveMiniControlButton(
                 shape = buttonShape,
                 shadowColor = glowColor,
                 pressedScale = 0.88f,
-                restingGlowAlpha = 0.08f,
+                restingGlowAlpha = if (isHolding) 0.34f else 0.08f,
                 pressedGlowAlpha = 0.42f,
                 glowSpreadDp = 4.dp
             )
             .clip(buttonShape)
             .then(
-                if (btnStyle.isEnabled) {
-                    Modifier.background(primaryColor.copy(alpha = 0.14f), buttonShape)
-                } else Modifier
+                when {
+                    isHolding -> Modifier.background(GreenHiveColors.AcidLime.copy(alpha = 0.22f), buttonShape)
+                    btnStyle.isEnabled -> Modifier.background(primaryColor.copy(alpha = 0.14f), buttonShape)
+                    else -> Modifier
+                }
             )
             .then(
                 if (borderStroke != null) {
@@ -881,11 +903,23 @@ private fun GreenHiveMiniControlButton(
                     )
                 } else Modifier
             )
-            .clickable(
-                role = Role.Button,
-                interactionSource = interactionSource,
-                indication = ripple(bounded = true, color = iconTint),
-                onClick = onClick
+            .then(
+                if (onHoldStart != null && onHoldEnd != null) {
+                    Modifier
+                        .indication(interactionSource, ripple(bounded = true, color = iconTint))
+                        .holdableTransportGesture(
+                            onClick = onClick,
+                            onHoldStart = onHoldStart,
+                            onHoldEnd = onHoldEnd
+                        )
+                } else {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        interactionSource = interactionSource,
+                        indication = ripple(bounded = true, color = iconTint),
+                        onClick = onClick
+                    )
+                }
             )
             .testTag(testTag),
         contentAlignment = Alignment.Center

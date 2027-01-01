@@ -39,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.example.ui.components.IconButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import com.example.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,8 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.LibraryCategory
+import com.example.ui.components.AppThemedSwitch
 import com.example.ui.components.NaasirMusicLogo
-import com.example.ui.components.appThemedSwitchColors
 import com.example.ui.components.springBounce
 
 private data class GreenHiveDrawerMenuItem(
@@ -74,7 +73,6 @@ fun GreenHiveSideNavigationDrawerContent(
     onSelectCategory: (LibraryCategory) -> Unit,
     onNavigateSettings: () -> Unit,
     onCloseDrawer: () -> Unit,
-    onOpenListenTogether: () -> Unit = {},
     smartShuffleEnabled: Boolean = true,
     onToggleSmartShuffle: (Boolean) -> Unit = {},
     springBounceEnabled: Boolean = true,
@@ -233,15 +231,6 @@ fun GreenHiveSideNavigationDrawerContent(
             )
 
             GreenHiveHierarchyCard(
-                title = "Network / Cloud",
-                subtitle = "Listen Together & party sync",
-                icon = Icons.Default.Cloud,
-                badgeSize = 46.dp,
-                testTag = "drawer_item_network_cloud",
-                onClick = onOpenListenTogether
-            )
-
-            GreenHiveHierarchyCard(
                 title = "Settings / Preferences",
                 subtitle = "Player UI, audio engine & themes",
                 icon = Icons.Default.Settings,
@@ -316,10 +305,9 @@ private fun GreenHiveDrawerToggleRow(
                     )
                 }
             }
-            Switch(
+            AppThemedSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                colors = appThemedSwitchColors(),
                 modifier = Modifier
                     .semantics { contentDescription = title }
                     .testTag(testTag)

@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -56,6 +57,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import com.example.ui.components.LocalAppButtonStyleSettings
 import com.example.ui.components.Text
+import com.example.ui.components.holdableTransportGesture
 import com.example.ui.components.resolveOrbShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -65,6 +67,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +78,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -88,7 +93,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.ui.components.AnimationFramePacer
+import com.example.ui.components.rememberIsLifecycleActive
 import com.example.ui.components.springBounce
+import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -121,9 +129,7 @@ fun NeonNowPlayingScreen(
     onStartRewind: () -> Unit = {},
     onStopRewind: () -> Unit = {},
     onBack: () -> Unit = {},
-    isPartyGuest: Boolean = false,
-    partyBadgeText: String = "",
-    onOpenPartyControls: () -> Unit = {},
+    isSeekBarWavy: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -218,36 +224,6 @@ fun NeonNowPlayingScreen(
                         testTag = "neon_now_playing_search_bar"
                     )
 
-                    if (isPartyGuest) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = NeonUiColors.PurpleNeon.copy(alpha = 0.16f),
-                            modifier = Modifier
-                                .clickable { onOpenPartyControls() }
-                                .testTag("party_guest_host_control_badge")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Headphones,
-                                    contentDescription = "Party Mode",
-                                    tint = NeonUiColors.PurpleNeon,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = partyBadgeText.ifBlank { "Listen Together • Host Control" },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonUiColors.VioletDeep
-                                )
-                            }
-                        }
-                    }
-
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Centered Album / Playlist label + Track Title + Artist + Right Heart
@@ -330,8 +306,7 @@ fun NeonNowPlayingScreen(
                     formatLabel = formatLabel,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(isPartyGuest) {
-                            if (isPartyGuest) return@pointerInput
+                        .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragStart = { swipeDragX = 0f },
                                 onDragEnd = {
@@ -358,7 +333,9 @@ fun NeonNowPlayingScreen(
                         currentPositionMs = currentPositionMs,
                         durationMs = effectiveDuration,
                         songCountText = songCountText,
-                        onSeekTo = { if (!isPartyGuest) onSeekTo(it) },
+                        isWavy = isSeekBarWavy,
+                        isPlaying = isPlaying,
+                        onSeekTo = onSeekTo,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("track_progress_slider")
@@ -383,7 +360,7 @@ fun NeonNowPlayingScreen(
                             size = 52.dp,
                             glowColor = NeonUiColors.MagentaNeon,
                             isHighlighted = shuffleEnabled,
-                            enabled = !isPartyGuest,
+                            enabled = true,
                             onClick = onToggleShuffle,
                             testTag = "shuffle_button"
                         ) {
@@ -399,7 +376,7 @@ fun NeonNowPlayingScreen(
                             size = 52.dp,
                             glowColor = NeonUiColors.PurpleNeon,
                             isHighlighted = repeatMode != RepeatMode.OFF,
-                            enabled = !isPartyGuest,
+                            enabled = true,
                             onClick = onCycleRepeat,
                             testTag = "repeat_button"
                         ) {
@@ -423,7 +400,7 @@ fun NeonNowPlayingScreen(
                             size = 58.dp,
                             glowColor = if (isRewinding) NeonUiColors.CyanBright else Color(0xFF94A3B8),
                             isActiveGlow = isRewinding,
-                            enabled = !isPartyGuest,
+                            enabled = true,
                             onClick = onPrevious,
                             onHoldStart = onStartRewind,
                             onHoldEnd = onStopRewind,
@@ -491,7 +468,6 @@ fun NeonNowPlayingScreen(
                             modifier = Modifier
                                 .size(80.dp)
                                 .springBounce(
-                                    enabled = !isPartyGuest,
                                     isCircle = neonPlayShape == CircleShape,
                                     shape = neonPlayShape,
                                     shadowColor = neonPlayGlow,
@@ -529,7 +505,7 @@ fun NeonNowPlayingScreen(
                                 .clip(neonPlayShape)
                                 .background(neonPlayBg)
                                 .then(if (neonPlayBorder != null) Modifier.border(neonPlayBorder, neonPlayShape) else Modifier)
-                                .clickable(enabled = !isPartyGuest) { onTogglePlayPause() }
+                                .clickable { onTogglePlayPause() }
                                 .testTag("play_pause_button"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -545,7 +521,7 @@ fun NeonNowPlayingScreen(
                             size = 58.dp,
                             glowColor = if (isFastForwarding) NeonUiColors.CyanBright else Color(0xFF94A3B8),
                             isActiveGlow = isFastForwarding,
-                            enabled = !isPartyGuest,
+                            enabled = true,
                             onClick = onNext,
                             onHoldStart = onStartFastForward,
                             onHoldEnd = onStopFastForward,
@@ -911,6 +887,8 @@ private fun NeonCapsuleSeekBar(
     currentPositionMs: Long,
     durationMs: Long,
     songCountText: String = "",
+    isWavy: Boolean = true,
+    isPlaying: Boolean = true,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -920,6 +898,39 @@ private fun NeonCapsuleSeekBar(
     var dragRatio by remember { mutableFloatStateOf(baseRatio) }
     val displayRatio = if (isDragging) dragRatio else baseRatio
     val displayPosMs = if (isDragging) (dragRatio * safeDuration).toLong() else currentPositionMs
+
+    val lifecycleActive = rememberIsLifecycleActive()
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    val waveAmpScale by animateFloatAsState(
+        targetValue = if (isWavy && isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 320),
+        label = "neon_capsule_wave_amp"
+    )
+
+    LaunchedEffect(isWavy, isPlaying, lifecycleActive) {
+        if (!isWavy || !isPlaying || !lifecycleActive) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        var lastEmitNanos = 0L
+        val twoPi = (2.0 * PI).toFloat()
+        val speedRadPerSec = 2.4f
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos == 0L) {
+                    lastFrameNanos = frameNanos
+                    lastEmitNanos = frameNanos
+                    return@withFrameNanos
+                }
+                if (frameNanos - lastEmitNanos >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    lastFrameNanos = frameNanos
+                    lastEmitNanos = frameNanos
+                    wavePhase = (wavePhase + speedRadPerSec * dtSec) % twoPi
+                }
+            }
+        }
+    }
+
+    val wavePath = remember { Path() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -956,7 +967,7 @@ private fun NeonCapsuleSeekBar(
             (maxWidth - knobSize).toPx().coerceAtLeast(0f)
         }
 
-        // Capsule track + cyan-to-teal progress fill + embedded timestamps
+        // Capsule track + cyan-to-teal progress fill + live neon wave + embedded timestamps
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -980,6 +991,54 @@ private fun NeonCapsuleSeekBar(
                         )
                     )
             )
+
+            if (waveAmpScale > 0.02f && displayRatio > 0.02f) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val activeW = (size.width * displayRatio).coerceIn(0f, size.width)
+                    if (activeW > 8f) {
+                        val cy = size.height / 2f
+                        val ampPx = 3.4.dp.toPx() * waveAmpScale
+                        val wavelengthPx = 20.dp.toPx()
+                        val stepPx = 2.dp.toPx().coerceAtLeast(1.5f)
+                        val edgeFadePx = minOf(8.dp.toPx(), activeW * 0.28f)
+                        val twoPi = (2.0 * PI).toFloat()
+
+                        wavePath.reset()
+                        var x = 0f
+                        var first = true
+                        while (true) {
+                            val cx = x.coerceAtMost(activeW)
+                            val startEnv = if (cx < edgeFadePx && edgeFadePx > 0f) {
+                                sin((cx / edgeFadePx) * (PI / 2.0)).toFloat()
+                            } else 1f
+                            val endDist = activeW - cx
+                            val endEnv = if (endDist < edgeFadePx && edgeFadePx > 0f) {
+                                sin((endDist / edgeFadePx) * (PI / 2.0)).toFloat()
+                            } else 1f
+                            val env = minOf(startEnv, endEnv)
+                            val y = cy + ampPx * env * sin((cx / wavelengthPx) * twoPi - wavePhase)
+                            if (first) {
+                                wavePath.moveTo(cx, y)
+                                first = false
+                            } else {
+                                wavePath.lineTo(cx, y)
+                            }
+                            if (cx >= activeW) break
+                            x += stepPx
+                        }
+                        drawPath(
+                            path = wavePath,
+                            color = NeonUiColors.CyanBright.copy(alpha = 0.35f),
+                            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        drawPath(
+                            path = wavePath,
+                            color = Color(0xFFA5F3FC).copy(alpha = 0.85f),
+                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -1235,17 +1294,12 @@ private fun NeonHoldableOrbButton(
             .clip(orbShape)
             .background(bgBrush)
             .then(if (orbBorder != null) Modifier.border(orbBorder, orbShape) else Modifier)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(
-                    onTap = { onClick() },
-                    onLongPress = { onHoldStart() },
-                    onPress = {
-                        tryAwaitRelease()
-                        onHoldEnd()
-                    }
-                )
-            }
+            .holdableTransportGesture(
+                enabled = enabled,
+                onClick = onClick,
+                onHoldStart = onHoldStart,
+                onHoldEnd = onHoldEnd
+            )
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {

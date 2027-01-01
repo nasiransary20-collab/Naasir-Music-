@@ -1,11 +1,11 @@
 package com.example.audio
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.graphics.Matrix
-import android.graphics.PixelFormat
-import android.graphics.SweepGradient
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,53 +16,22 @@ import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import android.graphics.PixelFormat
 import com.example.ui.components.AnimationFramePacer
+import com.example.ui.components.FloatingLiquidGlassPlayerCard
+import com.example.ui.components.FloatingResizeBounds
+import com.example.ui.components.FloatingSlatePlayerCard
+import com.example.ui.components.FloatingTurntablePlayerCard
 import com.example.ui.components.rememberCappedAnimationPhase
 import com.example.ui.components.rememberIsLifecycleActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.LocalAppButtonStyleSettings
-import com.example.ui.components.Text
-import com.example.ui.components.resolveOrbShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -72,36 +41,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.example.util.AppImageLoader
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -114,18 +57,15 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
-import com.example.R
 import com.example.model.AppButtonStyleSettings
 import com.example.model.AppNaturalTheme
 import com.example.model.AppTextEditSettings
-import com.example.model.ButtonSurfaceStyle
-import com.example.model.FloatingPlayerAppearance
+import com.example.model.FloatingLayoutStyle
 import com.example.model.FloatingUiPreset
-import com.example.model.RepeatMode as AppRepeatMode
+import com.example.model.RepeatMode
 import com.example.model.getPaletteForPreset
 import com.example.model.resolveFloatingPlayerAppearance
 import com.example.storage.SettingsPreferencesManager
-import com.example.ui.components.AutoScrollText
 
 /**
  * Custom lifecycle & saved-state owner for hosting Jetpack Compose inside WindowManager
@@ -186,6 +126,7 @@ class FloatingPlayerService : Service() {
     private val rainbowBorderSizeState = mutableFloatStateOf(5.0f)
     private val rainbowAnimSpeedState = mutableFloatStateOf(2.5f)
     private val windowOpacityState = mutableFloatStateOf(0.95f)
+    private val windowScaleState = mutableFloatStateOf(1.0f)
     private val styleSyncTickState = mutableIntStateOf(0)
 
     companion object {
@@ -197,11 +138,13 @@ class FloatingPlayerService : Service() {
         const val ACTION_STOP_PREVIEW = "com.example.audio.ACTION_STOP_PREVIEW"
         const val ACTION_UPDATE_RAINBOW = "com.example.audio.ACTION_UPDATE_RAINBOW"
         const val ACTION_UPDATE_OPACITY = "com.example.audio.ACTION_UPDATE_OPACITY"
+        const val ACTION_UPDATE_SCALE = "com.example.audio.ACTION_UPDATE_SCALE"
         const val ACTION_REFRESH_STYLE = "com.example.audio.ACTION_REFRESH_FLOATING_STYLE"
         const val EXTRA_RAINBOW_ENABLED = "extra_rainbow_enabled"
         const val EXTRA_RAINBOW_BORDER_SIZE = "extra_rainbow_border_size"
         const val EXTRA_RAINBOW_ANIM_SPEED = "extra_rainbow_anim_speed"
         const val EXTRA_FLOATING_OPACITY = "extra_floating_opacity"
+        const val EXTRA_FLOATING_SCALE = "extra_floating_scale"
 
         @Volatile
         var isRunning: Boolean = false
@@ -293,6 +236,20 @@ class FloatingPlayerService : Service() {
             } catch (_: Throwable) {}
         }
 
+        fun updateScale(context: Context, scale: Float) {
+            if (!isRunning && !isPreviewMode) return
+            try {
+                val intent = Intent(context, FloatingPlayerService::class.java).apply {
+                    action = ACTION_UPDATE_SCALE
+                    putExtra(
+                        EXTRA_FLOATING_SCALE,
+                        scale.coerceIn(FloatingResizeBounds.MIN_SCALE, FloatingResizeBounds.MAX_SCALE)
+                    )
+                }
+                context.startService(intent)
+            } catch (_: Throwable) {}
+        }
+
         fun refreshStyle(context: Context) {
             if (!isRunning && !isPreviewMode) return
             try {
@@ -316,6 +273,7 @@ class FloatingPlayerService : Service() {
         rainbowBorderSizeState.floatValue = prefs.loadFloatingBorderSize()
         rainbowAnimSpeedState.floatValue = prefs.loadFloatingAnimationSpeed()
         windowOpacityState.floatValue = prefs.loadFloatingWindowOpacity()
+        windowScaleState.floatValue = prefs.loadFloatingWindowScale()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -332,6 +290,7 @@ class FloatingPlayerService : Service() {
                 rainbowBorderSizeState.floatValue = prefs.loadFloatingBorderSize()
                 rainbowAnimSpeedState.floatValue = prefs.loadFloatingAnimationSpeed()
                 windowOpacityState.floatValue = prefs.loadFloatingWindowOpacity()
+                windowScaleState.floatValue = prefs.loadFloatingWindowScale()
                 showOverlayView()
             }
             ACTION_STOP_PREVIEW -> {
@@ -357,8 +316,22 @@ class FloatingPlayerService : Service() {
                     showOverlayView()
                 }
             }
+            ACTION_UPDATE_SCALE -> {
+                val scale = intent.getFloatExtra(EXTRA_FLOATING_SCALE, 1.0f)
+                    .coerceIn(FloatingResizeBounds.MIN_SCALE, FloatingResizeBounds.MAX_SCALE)
+                windowScaleState.floatValue = scale
+                val prefs = SettingsPreferencesManager(applicationContext)
+                updateOverlayWindowSize(prefs.loadFloatingLayoutStyle(), scale)
+                if (isPreviewMode && !isViewAttached) {
+                    showOverlayView()
+                }
+            }
             ACTION_REFRESH_STYLE -> {
-                // In-place live re-read of UI preset, App UI Design & Button Style without tearing down overlay or pausing playback
+                // In-place live re-read of layout style, UI preset, App UI Design & Button Style without pausing playback
+                val prefs = SettingsPreferencesManager(applicationContext)
+                val savedScale = prefs.loadFloatingWindowScale()
+                windowScaleState.floatValue = savedScale
+                updateOverlayWindowSize(prefs.loadFloatingLayoutStyle(), savedScale)
                 styleSyncTickState.intValue = styleSyncTickState.intValue + 1
             }
             ACTION_START, null -> {
@@ -372,6 +345,7 @@ class FloatingPlayerService : Service() {
                     rainbowBorderSizeState.floatValue = prefs.loadFloatingBorderSize()
                     rainbowAnimSpeedState.floatValue = prefs.loadFloatingAnimationSpeed()
                     windowOpacityState.floatValue = prefs.loadFloatingWindowOpacity()
+                    windowScaleState.floatValue = prefs.loadFloatingWindowScale()
                     showOverlayView()
                 }
             }
@@ -403,9 +377,8 @@ class FloatingPlayerService : Service() {
             val owner = FloatingOverlayLifecycleOwner()
             lifecycleOwner = owner
 
-            val density = resources.displayMetrics.density
-            val widthPx = (320 * density).toInt()
-            val heightPx = (140 * density).toInt()
+            val prefs = SettingsPreferencesManager(applicationContext)
+            val (widthPx, heightPx) = computeOverlayWindowSize(prefs.loadFloatingLayoutStyle())
 
             val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -468,6 +441,9 @@ class FloatingPlayerService : Service() {
                         },
                         onDragWindow = { dx, dy ->
                             handleWindowDrag(dx, dy)
+                        },
+                        onResizeWindow = { dx, dy, layoutStyle, persist ->
+                            handleWindowResize(dx, dy, layoutStyle, persist)
                         }
                     )
                 }
@@ -488,6 +464,55 @@ class FloatingPlayerService : Service() {
         }
     }
 
+    private fun baseOverlayDimensionsDp(layoutStyle: FloatingLayoutStyle): Pair<Float, Float> {
+        return when (layoutStyle) {
+            FloatingLayoutStyle.TURNTABLE_VINYL -> 344f to 124f
+            FloatingLayoutStyle.LIQUID_GLASS -> 352f to 234f
+            FloatingLayoutStyle.SLATE_FLOATING -> 352f to 196f
+        }
+    }
+
+    private fun computeOverlayWindowSize(
+        layoutStyle: FloatingLayoutStyle,
+        scale: Float = windowScaleState.floatValue
+    ): Pair<Int, Int> {
+        val density = resources.displayMetrics.density
+        val (baseWidthDp, baseHeightDp) = baseOverlayDimensionsDp(layoutStyle)
+        val maxSafeWidthPx = (screenWidthPx - (12f * density)).coerceAtLeast(240f * density)
+        val maxSafeHeightPx = (screenHeightPx - (24f * density)).coerceAtLeast(96f * density)
+        val maxScaleW = maxSafeWidthPx / (baseWidthDp * density)
+        val maxScaleH = maxSafeHeightPx / (baseHeightDp * density)
+        val maxAllowedScale = minOf(FloatingResizeBounds.MAX_SCALE, maxScaleW, maxScaleH)
+            .coerceAtLeast(FloatingResizeBounds.MIN_SCALE)
+        val clampedScale = scale.coerceIn(FloatingResizeBounds.MIN_SCALE, maxAllowedScale)
+
+        val widthPx = (baseWidthDp * density * clampedScale).roundToInt()
+        val heightPx = (baseHeightDp * density * clampedScale).roundToInt()
+        return widthPx to heightPx
+    }
+
+    private fun updateOverlayWindowSize(
+        layoutStyle: FloatingLayoutStyle,
+        scale: Float = windowScaleState.floatValue
+    ) {
+        if (!isViewAttached) return
+        val params = windowLayoutParams ?: return
+        val view = composeView ?: return
+        if (!view.isAttachedToWindow) return
+        val (newWidth, newHeight) = computeOverlayWindowSize(layoutStyle, scale)
+        if (params.width == newWidth && params.height == newHeight) return
+
+        params.width = newWidth
+        params.height = newHeight
+        val maxX = (screenWidthPx - newWidth).coerceAtLeast(0)
+        val maxY = (screenHeightPx - newHeight).coerceAtLeast(0)
+        params.x = params.x.coerceIn(0, maxX)
+        params.y = params.y.coerceIn(0, maxY)
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Throwable) {}
+    }
+
     private fun handleWindowDrag(dx: Float, dy: Float) {
         if (!isViewAttached) return
         val params = windowLayoutParams ?: return
@@ -504,6 +529,37 @@ class FloatingPlayerService : Service() {
         try {
             windowManager.updateViewLayout(view, params)
         } catch (_: Throwable) {}
+    }
+
+    private fun handleWindowResize(
+        dx: Float,
+        dy: Float,
+        layoutStyle: FloatingLayoutStyle,
+        persist: Boolean
+    ) {
+        val density = resources.displayMetrics.density
+        val (baseWidthDp, baseHeightDp) = baseOverlayDimensionsDp(layoutStyle)
+        val baseWPx = (baseWidthDp * density).coerceAtLeast(1f)
+        val baseHPx = (baseHeightDp * density).coerceAtLeast(1f)
+        val maxSafeWidthPx = (screenWidthPx - (12f * density)).coerceAtLeast(240f * density)
+        val maxSafeHeightPx = (screenHeightPx - (24f * density)).coerceAtLeast(96f * density)
+        val maxAllowedScale = minOf(
+            FloatingResizeBounds.MAX_SCALE,
+            maxSafeWidthPx / baseWPx,
+            maxSafeHeightPx / baseHPx
+        ).coerceAtLeast(FloatingResizeBounds.MIN_SCALE)
+
+        if (dx != 0f || dy != 0f) {
+            val deltaScale = ((dx / baseWPx) + (dy / baseHPx)) * 0.5f
+            val nextScale = (windowScaleState.floatValue + deltaScale)
+                .coerceIn(FloatingResizeBounds.MIN_SCALE, maxAllowedScale)
+            windowScaleState.floatValue = nextScale
+            updateOverlayWindowSize(layoutStyle, nextScale)
+        }
+        if (persist) {
+            SettingsPreferencesManager(applicationContext)
+                .saveFloatingWindowScale(windowScaleState.floatValue)
+        }
     }
 
     private fun removeOverlayView() {
@@ -532,11 +588,13 @@ class FloatingPlayerService : Service() {
 private data class FloatingPrefsSnapshot(
     val seekBarWavy: Boolean = true,
     val textSettings: AppTextEditSettings = AppTextEditSettings(),
-    val albumArtStyle: String = "Classic Cover",
+    val albumArtStyle: String = "Green Hive",
     val naturalTheme: AppNaturalTheme = AppNaturalTheme.WHITE,
     val syncWithAppUi: Boolean = true,
     val syncButtonStyle: Boolean = true,
     val selectedPreset: FloatingUiPreset = FloatingUiPreset.CYBER_FROST,
+    val turntableClassic: Boolean = true,
+    val layoutStyle: FloatingLayoutStyle = FloatingLayoutStyle.TURNTABLE_VINYL,
     val buttonStyle: AppButtonStyleSettings = AppButtonStyleSettings()
 )
 
@@ -551,6 +609,8 @@ private fun readFloatingPrefsSnapshot(context: Context): FloatingPrefsSnapshot {
             syncWithAppUi = mgr.loadFloatingSyncWithAppUi(),
             syncButtonStyle = mgr.loadFloatingSyncButtonStyle(),
             selectedPreset = mgr.loadFloatingUiPreset(),
+            turntableClassic = mgr.loadFloatingTurntableClassic(),
+            layoutStyle = mgr.loadFloatingLayoutStyle(),
             buttonStyle = mgr.loadAppButtonStyleSettings()
         )
     } catch (_: Throwable) {
@@ -574,6 +634,7 @@ fun FloatingDesktopPlayerContent(
     onDismiss: () -> Unit = {},
     onOpenApp: () -> Unit = {},
     onDragWindow: (Float, Float) -> Unit = { _, _ -> },
+    onResizeWindow: (Float, Float, FloatingLayoutStyle, Boolean) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val playerState = playerManager?.state?.collectAsState()?.value
@@ -582,8 +643,6 @@ fun FloatingDesktopPlayerContent(
     val isPlaying = playerState?.isPlaying ?: false
     val currentPosMs = progressState?.positionMs ?: playerState?.currentPositionMs ?: 0L
     val durationMs = (progressState?.durationMs?.takeIf { it > 0L } ?: playerState?.durationMs ?: 1L).coerceAtLeast(1L)
-    val shuffleEnabled = playerState?.shuffleEnabled ?: false
-    val repeatMode = playerState?.repeatMode ?: AppRepeatMode.OFF
 
     val floatingContext = LocalContext.current
     var prefsSnapshot by remember(floatingContext) {
@@ -641,17 +700,6 @@ fun FloatingDesktopPlayerContent(
         if (prefsSnapshot.syncButtonStyle) prefsSnapshot.buttonStyle else AppButtonStyleSettings(isEnabled = false)
     }
 
-    val accentPrimary = Color(appearance.accentPrimaryHex)
-    val accentSecondary = Color(appearance.accentSecondaryHex)
-    val cardBgTop = Color(appearance.cardBgTopHex)
-    val cardBgBottom = Color(appearance.cardBgBottomHex)
-    val titleColor = Color(appearance.titleColorHex)
-    val subtitleColor = Color(appearance.subtitleColorHex)
-    val controlTint = Color(appearance.controlTintHex)
-    val mutedControlTint = Color(appearance.mutedControlTintHex)
-    val cornerRadiusDp = appearance.cornerRadiusDp.coerceIn(10f, 26f)
-    val cardShape = remember(cornerRadiusDp) { RoundedCornerShape(cornerRadiusDp.dp) }
-
     val overlayColorScheme = remember(appearance) {
         if (appearance.isLightSurface) {
             lightColorScheme(
@@ -682,7 +730,7 @@ fun FloatingDesktopPlayerContent(
         if (appTextEditSettings.isEnabled) {
             androidx.compose.ui.unit.Density(
                 density = currentDensity.density,
-                fontScale = (currentDensity.fontScale * appTextEditSettings.textSizeScale).coerceIn(0.65f, 2.0f)
+                fontScale = (currentDensity.fontScale * appTextEditSettings.textSizeScale).coerceIn(0.85f, 1.25f)
             )
         } else {
             currentDensity
@@ -740,703 +788,243 @@ fun FloatingDesktopPlayerContent(
                 targetFps = AnimationFramePacer.TARGET_MAX_FPS
             )
 
-            val rainbowIntColors = remember {
-                intArrayOf(
-                    0xFFFF0055.toInt(),
-                    0xFFFF7700.toInt(),
-                    0xFFFFEE00.toInt(),
-                    0xFF00FF66.toInt(),
-                    0xFF00E5FF.toInt(),
-                    0xFF0066FF.toInt(),
-                    0xFF9900FF.toInt(),
-                    0xFFFF0055.toInt()
-                )
-            }
-            val rainbowPositions = remember { floatArrayOf(0f, 0.14f, 0.28f, 0.42f, 0.57f, 0.71f, 0.85f, 1f) }
-            val rainbowMatrix = remember { Matrix() }
-            var cachedCardSize by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
-            var cachedRainbowShader by remember { mutableStateOf<SweepGradient?>(null) }
-            var cachedRainbowBrush by remember { mutableStateOf<ShaderBrush?>(null) }
-
-            val safeOpacity = windowOpacity.coerceIn(0.20f, 1.0f)
-            val surfaceAlpha = if (appearance.isLightSurface) 0.92f else 0.84f
-
-            // Outer Card Container with drag detection and configurable window opacity
-            Box(
-                modifier = modifier
-                    .alpha(safeOpacity)
-                    .clip(cardShape)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            if (!change.isConsumed) {
-                                change.consume()
-                                onDragWindow(dragAmount.x, dragAmount.y)
-                            }
+            // Wavy groove phase for optional wavy progress track
+            var floatWavePhase by remember { mutableFloatStateOf(0f) }
+            val floatWaveScale by animateFloatAsState(
+                targetValue = if (isFloatingSeekBarWavy && isPlaying) 1.0f else 0f,
+                animationSpec = tween(durationMillis = 320),
+                label = "floating_wavy_amplitude"
+            )
+            val needsWaveMotion = (isFloatingSeekBarWavy || prefsSnapshot.layoutStyle == FloatingLayoutStyle.SLATE_FLOATING) &&
+                isPlaying &&
+                lifecycleActive
+            androidx.compose.runtime.LaunchedEffect(needsWaveMotion) {
+                if (!needsWaveMotion) return@LaunchedEffect
+                var lastNanos = 0L
+                var lastEmitNanos = 0L
+                val twoPi = (2.0 * kotlin.math.PI).toFloat()
+                val slowSpeed = 2.1f
+                while (coroutineContext.isActive) {
+                    androidx.compose.runtime.withFrameNanos { frameNanos ->
+                        if (lastNanos == 0L) {
+                            lastNanos = frameNanos
+                            lastEmitNanos = frameNanos
+                            return@withFrameNanos
+                        }
+                        if (frameNanos - lastEmitNanos >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
+                            val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                            lastNanos = frameNanos
+                            lastEmitNanos = frameNanos
+                            floatWavePhase = (floatWavePhase + slowSpeed * dt) % twoPi
                         }
                     }
-                    .testTag("floating_desktop_player_overlay")
-            ) {
-                // 1. Theme-Matched Frosted / Gradient Card Surface
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    cardBgTop.copy(alpha = surfaceAlpha),
-                                    cardBgBottom.copy(alpha = surfaceAlpha)
-                                )
-                            )
-                        )
-                )
+                }
+            }
 
-                // 2. Rainbow Edge Lighting Border (or theme-matched accent rim when disabled)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (size.width <= 2f || size.height <= 2f) return@Canvas
-                    val radiusPx = cornerRadiusDp.dp.toPx().coerceAtLeast(0f)
-                    if (rainbowEdgeEnabled) {
+            // Live device media volume tracking for the curved right-end volume arc slider
+            val audioManager = remember(floatingContext) {
+                floatingContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            }
+            var volumeFraction by remember(audioManager) {
+                mutableFloatStateOf(
+                    try {
+                        val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                        val cur = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: (max / 2)
+                        (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+                    } catch (_: Throwable) {
+                        0.45f
+                    }
+                )
+            }
+            androidx.compose.runtime.DisposableEffect(floatingContext, audioManager) {
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context?, intent: Intent?) {
                         try {
-                            if (cachedRainbowShader == null || cachedCardSize != size) {
-                                val shader = SweepGradient(center.x, center.y, rainbowIntColors, rainbowPositions)
-                                cachedRainbowShader = shader
-                                cachedRainbowBrush = ShaderBrush(shader)
-                                cachedCardSize = size
-                            }
-                            val sweepShader = cachedRainbowShader
-                            val brush = cachedRainbowBrush
-                            if (sweepShader != null && brush != null) {
-                                rainbowMatrix.setRotate(rainbowAngle, center.x, center.y)
-                                sweepShader.setLocalMatrix(rainbowMatrix)
-                                drawRoundRect(
-                                    brush = brush,
-                                    size = size,
-                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                    style = Stroke(width = borderSizeDp.coerceIn(1f, 12f).dp.toPx())
-                                )
-                            }
+                            val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: return
+                            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            volumeFraction = (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
                         } catch (_: Throwable) {}
+                    }
+                }
+                try {
+                    val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        floatingContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
                     } else {
-                        drawRoundRect(
-                            color = Color(appearance.borderColorHex).copy(alpha = appearance.borderAlpha.coerceIn(0.1f, 1f)),
-                            size = size,
-                            cornerRadius = CornerRadius(radiusPx, radiusPx),
-                            style = Stroke(width = 1.4.dp.toPx())
-                        )
+                        @Suppress("DEPRECATION")
+                        floatingContext.registerReceiver(receiver, filter)
                     }
-                }
-
-                // 3. Inner Content Layout
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        // TOP ROW: Mini Disc Thumbnail (44.dp), Track Title & Artist, Fav & Close Buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Mini Spinning Disc (44.dp, Click opens full-screen app)
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(appearance.discBgHex))
-                                    .border(1.5.dp, Color(appearance.discRingHex), CircleShape)
-                                    .rotate(discAngle)
-                                    .clickable { onOpenApp() }
-                                    .testTag("floating_player_disc_thumb"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    if (size.minDimension <= 2f) return@Canvas
-                                    val r = size.minDimension / 2f
-                                    for (i in 1..4) {
-                                        drawCircle(
-                                            color = Color(appearance.discGrooveHex).copy(alpha = 0.72f),
-                                            radius = r * (0.35f + i * 0.14f),
-                                            center = center,
-                                            style = Stroke(width = 1.dp.toPx())
-                                        )
-                                    }
-                                }
-                                var floatingArtFailed by remember(currentSong?.id, currentSong?.albumArtUri) { mutableStateOf(false) }
-                                var floatingArtSucceeded by remember(currentSong?.id, currentSong?.albumArtUri) { mutableStateOf(false) }
-                                val hasFloatingArt = currentSong?.albumArtUri != null && !floatingArtFailed
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Transparent)
-                                        .then(
-                                            if (floatingArtSucceeded) Modifier.border(1.dp, accentPrimary, CircleShape)
-                                            else Modifier
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (!floatingArtSucceeded) {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.ic_music_note_fallback),
-                                            contentDescription = null,
-                                            tint = accentPrimary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    if (hasFloatingArt) {
-                                        val floatingContext = LocalContext.current
-                                        val floatingImageLoader = remember(floatingContext) { AppImageLoader.get(floatingContext) }
-                                        val floatingArtUri = currentSong?.albumArtUri
-                                        val floatingRequest = remember(floatingContext, currentSong?.id, floatingArtUri) {
-                                            ImageRequest.Builder(floatingContext)
-                                                .data(floatingArtUri)
-                                                .size(96, 96)
-                                                .crossfade(false)
-                                                .build()
-                                        }
-                                        AsyncImage(
-                                            model = floatingRequest,
-                                            imageLoader = floatingImageLoader,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                            onSuccess = { result ->
-                                                val drawable = result.result.drawable
-                                                if (drawable.intrinsicWidth > 4 && drawable.intrinsicHeight > 4) {
-                                                    floatingArtSucceeded = true
-                                                } else {
-                                                    floatingArtFailed = true
-                                                }
-                                            },
-                                            onError = {
-                                                floatingArtSucceeded = false
-                                                floatingArtFailed = true
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            // Title & Artist column with AutoScrollText
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onOpenApp() }
-                            ) {
-                                AutoScrollText(
-                                    text = currentSong?.title ?: "Demo High-Fidelity Audio",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = titleColor,
-                                    enabled = isPlaying || FloatingPlayerService.isPreviewMode,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = currentSong?.artist ?: "Naasir Music • ${appearance.title}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = subtitleColor,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Favorite / Heart Button (Synced with Button Style when enabled)
-                            val isFavorite = currentSong?.let { playerState?.favoriteIds?.contains(it.id) } == true
-                            FloatingStyledControlButton(
-                                sizeDp = 28.dp,
-                                isPrimary = false,
-                                isActive = isFavorite,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                activeColorOverride = Color(0xFFEF4444),
-                                testTag = "floating_player_btn_favorite",
-                                onClick = {
-                                    currentSong?.let { song ->
-                                        playerManager?.toggleFavorite(song.id)
-                                    }
-                                }
-                            ) { contentColor ->
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = if (isFavorite) "Favorited" else "Favorite",
-                                    tint = if (isFavorite) Color(0xFFEF4444) else contentColor,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Close / Dismiss overlay button (does NOT stop music)
-                            FloatingStyledControlButton(
-                                sizeDp = 28.dp,
-                                isPrimary = false,
-                                isActive = false,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                testTag = "floating_player_btn_dismiss",
-                                onClick = onDismiss
-                            ) { contentColor ->
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Dismiss Floating Player",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-
-                        // MIDDLE ROW: Interactive Theme-Matched Wavy Seekbar & Timestamps
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 1.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = formatFloatingTime(currentPosMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accentPrimary,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            var isScrubbing by remember { mutableStateOf(false) }
-                            var scrubFraction by remember { mutableFloatStateOf(0f) }
-
-                            val activeFraction = if (isScrubbing) {
-                                scrubFraction
-                            } else {
-                                (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                            }
-
-                            var floatWavePhase by remember { mutableFloatStateOf(0f) }
-                            val floatWaveScale by androidx.compose.animation.core.animateFloatAsState(
-                                targetValue = if (isFloatingSeekBarWavy && isPlaying) 1.0f else 0f,
-                                animationSpec = tween(durationMillis = 320),
-                                label = "floating_wavy_amplitude"
-                            )
-                            androidx.compose.runtime.LaunchedEffect(isFloatingSeekBarWavy, isPlaying, lifecycleActive) {
-                                if (!isFloatingSeekBarWavy || !isPlaying || !lifecycleActive) return@LaunchedEffect
-                                var lastNanos = 0L
-                                var lastEmitNanos = 0L
-                                val twoPi = (2.0 * kotlin.math.PI).toFloat()
-                                val slowSpeed = 2.1f
-                                while (coroutineContext.isActive) {
-                                    androidx.compose.runtime.withFrameNanos { frameNanos ->
-                                        if (lastNanos == 0L) {
-                                            lastNanos = frameNanos
-                                            lastEmitNanos = frameNanos
-                                            return@withFrameNanos
-                                        }
-                                        if (frameNanos - lastEmitNanos >= AnimationFramePacer.MIN_FRAME_INTERVAL_NANOS) {
-                                            val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                                            lastNanos = frameNanos
-                                            lastEmitNanos = frameNanos
-                                            floatWavePhase = (floatWavePhase + slowSpeed * dt) % twoPi
-                                        }
-                                    }
-                                }
-                            }
-                            val floatWavePath = remember { androidx.compose.ui.graphics.Path() }
-
-                            Canvas(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(22.dp)
-                                    .pointerInput(durationMs) {
-                                        detectTapGestures { offset ->
-                                            if (size.width <= 0) return@detectTapGestures
-                                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                            val targetMs = (frac * durationMs).toLong()
-                                            playerManager?.seekTo(targetMs)
-                                        }
-                                    }
-                                    .pointerInput(durationMs) {
-                                        detectDragGestures(
-                                            onDragStart = { offset ->
-                                                if (size.width <= 0) return@detectDragGestures
-                                                isScrubbing = true
-                                                scrubFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                            },
-                                            onDrag = { change, _ ->
-                                                if (size.width <= 0) return@detectDragGestures
-                                                change.consume()
-                                                scrubFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                                val targetMs = (scrubFraction * durationMs).toLong()
-                                                playerManager?.seekTo(targetMs)
-                                            },
-                                            onDragEnd = {
-                                                val targetMs = (scrubFraction * durationMs).toLong()
-                                                playerManager?.seekTo(targetMs)
-                                                isScrubbing = false
-                                            },
-                                            onDragCancel = {
-                                                isScrubbing = false
-                                            }
-                                        )
-                                    }
-                                    .testTag("floating_player_seekbar")
-                            ) {
-                                val trackHeight = 3.2.dp.toPx()
-                                val yCenter = size.height / 2f
-                                val barWidth = size.width
-                                if (barWidth <= 2f || size.height <= 2f) return@Canvas
-                                val activeWidth = (barWidth * activeFraction).coerceIn(0f, barWidth)
-                                val amp = 3.2.dp.toPx() * floatWaveScale
-
-                                if (activeWidth < barWidth - 0.5f) {
-                                    drawLine(
-                                        color = Color(appearance.unplayedTrackHex).copy(alpha = appearance.unplayedTrackAlpha),
-                                        start = Offset(activeWidth, yCenter),
-                                        end = Offset(barWidth, yCenter),
-                                        strokeWidth = trackHeight * 0.85f,
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-
-                                if (activeWidth > 1f) {
-                                    if (amp > 0.25f && activeWidth > 5f) {
-                                        val wl = 18.dp.toPx()
-                                        val fadePx = minOf(6.dp.toPx(), activeWidth * 0.28f)
-                                        val twoPi = (2.0 * kotlin.math.PI).toFloat()
-                                        floatWavePath.reset()
-                                        var x = 0f
-                                        var first = true
-                                        while (true) {
-                                            val cx = x.coerceAtMost(activeWidth)
-                                            val sEnv = if (cx < fadePx && fadePx > 0f) kotlin.math.sin((cx / fadePx) * (kotlin.math.PI / 2.0)).toFloat() else 1f
-                                            val eEnv = if (activeWidth - cx < fadePx && fadePx > 0f) kotlin.math.sin(((activeWidth - cx) / fadePx) * (kotlin.math.PI / 2.0)).toFloat() else 1f
-                                            val y = yCenter + amp * minOf(sEnv, eEnv) * kotlin.math.sin((cx / wl) * twoPi - floatWavePhase)
-                                            if (first) {
-                                                floatWavePath.moveTo(cx, y)
-                                                first = false
-                                            } else {
-                                                floatWavePath.lineTo(cx, y)
-                                            }
-                                            if (cx >= activeWidth) break
-                                            x += 1.5.dp.toPx()
-                                        }
-                                        drawPath(
-                                            path = floatWavePath,
-                                            brush = Brush.horizontalGradient(listOf(accentSecondary, accentPrimary)),
-                                            style = Stroke(
-                                                width = trackHeight,
-                                                cap = StrokeCap.Round,
-                                                join = androidx.compose.ui.graphics.StrokeJoin.Round
-                                            )
-                                        )
-                                    } else {
-                                        drawLine(
-                                            brush = Brush.horizontalGradient(listOf(accentSecondary, accentPrimary)),
-                                            start = Offset(0f, yCenter),
-                                            end = Offset(activeWidth, yCenter),
-                                            strokeWidth = trackHeight,
-                                            cap = StrokeCap.Round
-                                        )
-                                    }
-                                }
-
-                                val pillW = 3.5.dp.toPx()
-                                val pillH = 12.dp.toPx()
-                                val tx = activeWidth.coerceIn(pillW / 2f, (barWidth - pillW / 2f).coerceAtLeast(pillW / 2f))
-                                drawRoundRect(
-                                    color = accentPrimary.copy(alpha = 0.35f),
-                                    topLeft = Offset(tx - pillW / 2f - 2.dp.toPx(), yCenter - pillH / 2f - 2.dp.toPx()),
-                                    size = androidx.compose.ui.geometry.Size(pillW + 4.dp.toPx(), pillH + 4.dp.toPx()),
-                                    cornerRadius = CornerRadius(pillW, pillW)
-                                )
-                                drawRoundRect(
-                                    color = accentPrimary,
-                                    topLeft = Offset(tx - pillW / 2f, yCenter - pillH / 2f),
-                                    size = androidx.compose.ui.geometry.Size(pillW, pillH),
-                                    cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            Text(
-                                text = formatFloatingTime(durationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = subtitleColor,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        // BOTTOM ROW: Playback Controls (Synced with Theme & Global Button Style)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Shuffle
-                            FloatingStyledControlButton(
-                                sizeDp = 32.dp,
-                                isPrimary = false,
-                                isActive = shuffleEnabled,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                testTag = "floating_btn_shuffle",
-                                onClick = { playerManager?.toggleShuffle() }
-                            ) { contentColor ->
-                                Icon(
-                                    imageVector = Icons.Default.Shuffle,
-                                    contentDescription = "Toggle Shuffle",
-                                    tint = if (shuffleEnabled) accentPrimary else contentColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-
-                            // Previous Track
-                            FloatingStyledControlButton(
-                                sizeDp = 32.dp,
-                                isPrimary = false,
-                                isActive = true,
-                                useNeutralControlTint = true,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                testTag = "floating_btn_previous",
-                                onClick = { playerManager?.skipToPrevious() }
-                            ) { contentColor ->
-                                Icon(
-                                    imageVector = Icons.Default.SkipPrevious,
-                                    contentDescription = "Previous Track",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            // Play / Pause Toggle Button
-                            FloatingStyledControlButton(
-                                sizeDp = 38.dp,
-                                isPrimary = true,
-                                isActive = true,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                testTag = "floating_btn_play_pause",
-                                onClick = { playerManager?.togglePlayPause() }
-                            ) { contentColor ->
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            // Next Track
-                            FloatingStyledControlButton(
-                                sizeDp = 32.dp,
-                                isPrimary = false,
-                                isActive = true,
-                                useNeutralControlTint = true,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                testTag = "floating_btn_next",
-                                onClick = { playerManager?.skipToNext() }
-                            ) { contentColor ->
-                                Icon(
-                                    imageVector = Icons.Default.SkipNext,
-                                    contentDescription = "Next Track",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            // Repeat Mode
-                            FloatingStyledControlButton(
-                                sizeDp = 32.dp,
-                                isPrimary = false,
-                                isActive = repeatMode != AppRepeatMode.OFF,
-                                appearance = appearance,
-                                buttonStyle = effectiveButtonStyle,
-                                testTag = "floating_btn_repeat",
-                                onClick = { playerManager?.cycleRepeatMode() }
-                            ) { contentColor ->
-                                val (icon, tint) = when (repeatMode) {
-                                    AppRepeatMode.ONE -> Icons.Default.RepeatOne to accentPrimary
-                                    AppRepeatMode.ALL -> Icons.Default.Repeat to accentPrimary
-                                    AppRepeatMode.OFF -> Icons.Default.Repeat to contentColor
-                                }
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = "Cycle Repeat Mode",
-                                    tint = tint,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
+                } catch (_: Throwable) {}
+                onDispose {
+                    try {
+                        floatingContext.unregisterReceiver(receiver)
+                    } catch (_: Throwable) {}
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun FloatingStyledControlButton(
-    sizeDp: Dp,
-    isPrimary: Boolean,
-    isActive: Boolean,
-    appearance: FloatingPlayerAppearance,
-    buttonStyle: AppButtonStyleSettings,
-    testTag: String,
-    useNeutralControlTint: Boolean = false,
-    activeColorOverride: Color? = null,
-    onClick: () -> Unit,
-    content: @Composable (Color) -> Unit
-) {
-    val accentPrimary = Color(appearance.accentPrimaryHex)
-    val accentSecondary = Color(appearance.accentSecondaryHex)
-    val fallbackPrimary = activeColorOverride ?: accentPrimary
-    val isSyncedStyle = buttonStyle.isEnabled
-
-    val shape: Shape = if (isSyncedStyle) buttonStyle.resolveOrbShape() else CircleShape
-
-    val resolvedPrimary = if (isSyncedStyle && activeColorOverride == null) {
-        buttonStyle.resolvePrimaryColor(fallbackPrimary)
-    } else {
-        fallbackPrimary
-    }
-    val resolvedSecondary = if (isSyncedStyle && activeColorOverride == null) {
-        buttonStyle.resolveSecondaryColor(accentSecondary)
-    } else {
-        accentSecondary
-    }
-
-    val floatSurface = Color(appearance.cardBgTopHex)
-    val bgBrush: Brush = when {
-        isPrimary && isSyncedStyle -> buttonStyle.resolveBackgroundBrush(
-            primaryFallback = accentPrimary,
-            secondaryFallback = accentSecondary,
-            surfaceColor = floatSurface
-        )
-        isPrimary -> Brush.linearGradient(listOf(accentPrimary, accentSecondary))
-        isSyncedStyle -> {
-            val baseAlpha = when (buttonStyle.surfaceStyle) {
-                ButtonSurfaceStyle.SOLID, ButtonSurfaceStyle.GRADIENT, ButtonSurfaceStyle.METALLIC_3D ->
-                    if (isActive && !useNeutralControlTint) 0.24f else 0.14f
-                ButtonSurfaceStyle.GLASS, ButtonSurfaceStyle.SOFT_TONAL ->
-                    if (isActive && !useNeutralControlTint) 0.20f else 0.11f
-                ButtonSurfaceStyle.NEON_OUTLINE ->
-                    if (isActive && !useNeutralControlTint) 0.26f else 0.16f
+            val playlistSnapshot = remember(playerManager, currentSong?.id) {
+                playerManager?.getPlaylist().orEmpty()
             }
-            Brush.linearGradient(
-                listOf(
-                    resolvedPrimary.copy(alpha = baseAlpha),
-                    resolvedSecondary.copy(alpha = (baseAlpha * 0.72f))
-                )
-            )
-        }
-        else -> {
-            val subtleBg = when {
-                activeColorOverride != null && isActive -> activeColorOverride.copy(alpha = 0.22f)
-                appearance.isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.07f)
-                else -> Color.White.copy(alpha = 0.08f)
-            }
-            Brush.linearGradient(listOf(subtleBg, subtleBg))
-        }
-    }
+            val shuffleEnabled = playerState?.shuffleEnabled ?: false
+            val repeatMode = playerState?.repeatMode ?: RepeatMode.OFF
+            val isFavorite = currentSong?.id?.let { songId ->
+                playerState?.favoriteIds?.contains(songId) == true
+            } ?: false
 
-    val border: BorderStroke? = when {
-        isPrimary && isSyncedStyle -> buttonStyle.resolveBorderStroke(
-            primaryFallback = accentPrimary,
-            isOutlinedVariant = false,
-            surfaceColor = floatSurface
-        )
-        isPrimary -> BorderStroke(1.dp, Color.White.copy(alpha = if (appearance.isLightSurface) 0.75f else 0.50f))
-        isSyncedStyle && buttonStyle.borderWidthDp > 0.2f -> {
-            val bColor = if (buttonStyle.useCustomBorderColor) {
-                Color(buttonStyle.borderColorHex).copy(alpha = 0.65f)
-            } else {
-                resolvedPrimary.copy(alpha = if (isActive && !useNeutralControlTint) 0.65f else 0.35f)
-            }
-            BorderStroke((buttonStyle.borderWidthDp * 0.6f).coerceIn(0.6f, 1.8f).dp, bColor)
-        }
-        else -> null
-    }
-
-    val iconTint: Color = when {
-        isPrimary && isSyncedStyle -> {
-            buttonStyle.resolveContentColor(
-                primaryFallback = accentPrimary,
-                textFallback = Color(appearance.playButtonContentHex),
-                surfaceColor = floatSurface
-            )
-        }
-        isPrimary -> Color(appearance.playButtonContentHex)
-        isSyncedStyle && buttonStyle.useCustomTextColor && useNeutralControlTint -> Color(buttonStyle.textColorHex)
-        isSyncedStyle && buttonStyle.useCustomButtonColor && useNeutralControlTint -> {
-            if (appearance.isLightSurface && resolvedPrimary.luminance() > 0.75f) Color(appearance.controlTintHex) else resolvedPrimary
-        }
-        useNeutralControlTint -> Color(appearance.controlTintHex)
-        isActive && activeColorOverride != null -> activeColorOverride
-        isActive -> if (isSyncedStyle && buttonStyle.useCustomButtonColor) resolvedPrimary else accentPrimary
-        else -> Color(appearance.mutedControlTintHex)
-    }
-
-    val glowElevation = if (isPrimary && isSyncedStyle && buttonStyle.glowEnabled) {
-        (buttonStyle.glowIntensity * 6f).coerceIn(1f, 6f).dp
-    } else 0.dp
-
-    Box(
-        modifier = Modifier
-            .size(sizeDp)
-            .then(
-                if (glowElevation > 0.dp) {
-                    Modifier.shadow(
-                        elevation = glowElevation,
-                        shape = shape,
-                        ambientColor = resolvedPrimary,
-                        spotColor = resolvedPrimary
+            when (prefsSnapshot.layoutStyle) {
+                FloatingLayoutStyle.LIQUID_GLASS -> {
+                    FloatingLiquidGlassPlayerCard(
+                        currentSong = currentSong,
+                        playlist = playlistSnapshot,
+                        isPlaying = isPlaying,
+                        isPreviewMode = FloatingPlayerService.isPreviewMode,
+                        currentPosMs = currentPosMs,
+                        durationMs = durationMs,
+                        shuffleEnabled = shuffleEnabled,
+                        repeatMode = repeatMode,
+                        isFavorite = isFavorite,
+                        appearance = appearance,
+                        buttonStyle = effectiveButtonStyle,
+                        rainbowEdgeEnabled = rainbowEdgeEnabled,
+                        rainbowAngle = rainbowAngle,
+                        borderSizeDp = borderSizeDp,
+                        windowOpacity = windowOpacity,
+                        seekBarWavy = isFloatingSeekBarWavy,
+                        wavePhase = floatWavePhase,
+                        waveScale = floatWaveScale,
+                        onTogglePlayPause = { playerManager?.togglePlayPause() },
+                        onPrevious = { playerManager?.skipToPrevious() },
+                        onNext = { playerManager?.skipToNext() },
+                        onStartFastForward = { playerManager?.startFastForward() },
+                        onStopFastForward = { playerManager?.stopFastForward() },
+                        onStartRewind = { playerManager?.startRewind() },
+                        onStopRewind = { playerManager?.stopRewind() },
+                        onSeekTo = { targetMs -> playerManager?.seekTo(targetMs) },
+                        onSelectQueueSong = { song ->
+                            playerManager?.playSongFromQueue(song, playlistSnapshot.ifEmpty { listOf(song) }, autoPlay = true)
+                        },
+                        onToggleShuffle = { playerManager?.toggleShuffle() },
+                        onCycleRepeat = { playerManager?.cycleRepeatMode() },
+                        onToggleFavorite = {
+                            val targetId = currentSong?.id
+                            if (targetId != null) {
+                                playerManager?.toggleFavorite(targetId)
+                            }
+                        },
+                        onOpenApp = onOpenApp,
+                        onDismiss = onDismiss,
+                        onDragWindow = onDragWindow,
+                        onResizeDelta = { dx, dy ->
+                            onResizeWindow(dx, dy, FloatingLayoutStyle.LIQUID_GLASS, false)
+                        },
+                        onResizeEnd = {
+                            onResizeWindow(0f, 0f, FloatingLayoutStyle.LIQUID_GLASS, true)
+                        },
+                        modifier = modifier
                     )
-                } else Modifier
-            )
-            .clip(shape)
-            .background(brush = bgBrush, shape = shape)
-            .then(
-                if (isPrimary && isSyncedStyle && buttonStyle.surfaceStyle == ButtonSurfaceStyle.METALLIC_3D) {
-                    Modifier.drawBehind {
-                        if (size.width > 1f && size.height > 1f) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                                    startY = 0f,
-                                    endY = size.height * 0.5f
-                                )
-                            )
-                        }
+                }
+                FloatingLayoutStyle.TURNTABLE_VINYL -> {
+                    FloatingTurntablePlayerCard(
+                        currentSong = currentSong,
+                        playlist = playlistSnapshot,
+                        isPlaying = isPlaying,
+                        isPreviewMode = FloatingPlayerService.isPreviewMode,
+                        discAngle = discAngle,
+                        currentPosMs = currentPosMs,
+                        durationMs = durationMs,
+                        volumeFraction = volumeFraction,
+                        appearance = appearance,
+                        buttonStyle = effectiveButtonStyle,
+                        useClassicBlushPearl = prefsSnapshot.turntableClassic,
+                        rainbowEdgeEnabled = rainbowEdgeEnabled,
+                        rainbowAngle = rainbowAngle,
+                        borderSizeDp = borderSizeDp,
+                        windowOpacity = windowOpacity,
+                        seekBarWavy = isFloatingSeekBarWavy,
+                        wavePhase = floatWavePhase,
+                        waveScale = floatWaveScale,
+                        onTogglePlayPause = { playerManager?.togglePlayPause() },
+                        onPrevious = { playerManager?.skipToPrevious() },
+                        onNext = { playerManager?.skipToNext() },
+                        onStartFastForward = { playerManager?.startFastForward() },
+                        onStopFastForward = { playerManager?.stopFastForward() },
+                        onStartRewind = { playerManager?.startRewind() },
+                        onStopRewind = { playerManager?.stopRewind() },
+                        onSeekTo = { targetMs -> playerManager?.seekTo(targetMs) },
+                        onSelectQueueSong = { song ->
+                            playerManager?.playSongFromQueue(song, playlistSnapshot.ifEmpty { listOf(song) }, autoPlay = true)
+                        },
+                        onVolumeChange = { newFrac ->
+                            val clamped = newFrac.coerceIn(0f, 1f)
+                            volumeFraction = clamped
+                            try {
+                                val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                                val target = (clamped * max).roundToInt().coerceIn(0, max)
+                                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                            } catch (_: Throwable) {}
+                        },
+                        onOpenApp = onOpenApp,
+                        onDismiss = onDismiss,
+                        onDragWindow = onDragWindow,
+                        onResizeDelta = { dx, dy ->
+                            onResizeWindow(dx, dy, FloatingLayoutStyle.TURNTABLE_VINYL, false)
+                        },
+                        onResizeEnd = {
+                            onResizeWindow(0f, 0f, FloatingLayoutStyle.TURNTABLE_VINYL, true)
+                        },
+                        modifier = modifier
+                    )
+                }
+                FloatingLayoutStyle.SLATE_FLOATING -> {
+                    fun stepMusicVolume(direction: Int) {
+                        try {
+                            val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                            val cur = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                ?: (volumeFraction * max).roundToInt()
+                            val step = (max / 15f).roundToInt().coerceAtLeast(1)
+                            val target = (cur + direction * step).coerceIn(0, max)
+                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                            volumeFraction = (target.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+                        } catch (_: Throwable) {}
                     }
-                } else Modifier
-            )
-            .then(if (border != null) Modifier.border(border, shape) else Modifier)
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-        contentAlignment = Alignment.Center
-    ) {
-        content(iconTint)
+                    FloatingSlatePlayerCard(
+                        currentSong = currentSong,
+                        isPlaying = isPlaying,
+                        isPreviewMode = FloatingPlayerService.isPreviewMode,
+                        currentPosMs = currentPosMs,
+                        durationMs = durationMs,
+                        volumeFraction = volumeFraction,
+                        buttonStyle = effectiveButtonStyle,
+                        rainbowEdgeEnabled = rainbowEdgeEnabled,
+                        rainbowAngle = rainbowAngle,
+                        borderSizeDp = borderSizeDp,
+                        windowOpacity = windowOpacity,
+                        seekBarWavy = isFloatingSeekBarWavy,
+                        wavePhase = floatWavePhase,
+                        waveScale = floatWaveScale,
+                        onTogglePlayPause = { playerManager?.togglePlayPause() },
+                        onPrevious = { playerManager?.skipToPrevious() },
+                        onNext = { playerManager?.skipToNext() },
+                        onStartFastForward = { playerManager?.startFastForward() },
+                        onStopFastForward = { playerManager?.stopFastForward() },
+                        onStartRewind = { playerManager?.startRewind() },
+                        onStopRewind = { playerManager?.stopRewind() },
+                        onSeekTo = { targetMs -> playerManager?.seekTo(targetMs) },
+                        onVolumeDown = { stepMusicVolume(-1) },
+                        onVolumeUp = { stepMusicVolume(+1) },
+                        onOpenApp = onOpenApp,
+                        onDismiss = onDismiss,
+                        onDragWindow = onDragWindow,
+                        onResizeDelta = { dx, dy ->
+                            onResizeWindow(dx, dy, FloatingLayoutStyle.SLATE_FLOATING, false)
+                        },
+                        onResizeEnd = {
+                            onResizeWindow(0f, 0f, FloatingLayoutStyle.SLATE_FLOATING, true)
+                        },
+                        modifier = modifier
+                    )
+                }
+            }
+        }
     }
-}
-
-private fun formatFloatingTime(ms: Long): String {
-    val totalSec = (ms / 1000).coerceAtLeast(0)
-    val mins = totalSec / 60
-    val secs = totalSec % 60
-    return "%d:%02d".format(mins, secs)
 }

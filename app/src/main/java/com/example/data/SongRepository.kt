@@ -72,9 +72,12 @@ class SongRepository(
     }
 
     suspend fun getCachedSongs(): List<Song> = withContext(Dispatchers.IO) {
-        val jsonSongs = try { songCacheManager?.getCachedSongs() } catch (_: Throwable) { null }
+        val deletedIds = try { dao.getDeletedSongIdsSync().toHashSet() } catch (_: Throwable) { emptySet() }
+        val jsonSongs = try {
+            songCacheManager?.getCachedSongs()?.filter { !deletedIds.contains(it.id) }
+        } catch (_: Throwable) { null }
         val dbSongs = try {
-            songDao.getAllSongsSync().map { it.toSong() }
+            songDao.getAllSongsSync().map { it.toSong() }.filter { !deletedIds.contains(it.id) }
         } catch (_: Throwable) {
             emptyList()
         }
@@ -102,9 +105,12 @@ class SongRepository(
     }
 
     suspend fun getCachedSongsSync(): List<Song> = withContext(Dispatchers.IO) {
-        val dbSongs = try { songDao.getAllSongsSync().map { it.toSong() } } catch (_: Throwable) { emptyList() }
+        val deletedIds = try { dao.getDeletedSongIdsSync().toHashSet() } catch (_: Throwable) { emptySet() }
+        val dbSongs = try {
+            songDao.getAllSongsSync().map { it.toSong() }.filter { !deletedIds.contains(it.id) }
+        } catch (_: Throwable) { emptyList() }
         if (dbSongs.isNotEmpty()) return@withContext dbSongs.distinctBy { it.id }
-        songCacheManager?.getCachedSongs()?.distinctBy { it.id } ?: emptyList()
+        songCacheManager?.getCachedSongs()?.filter { !deletedIds.contains(it.id) }?.distinctBy { it.id } ?: emptyList()
     }
 
     suspend fun getMetadata(songId: Long): SongMetadataEntity? = withContext(Dispatchers.IO) {
@@ -113,7 +119,9 @@ class SongRepository(
 
     suspend fun saveSongs(songs: List<Song>) = withContext(Dispatchers.IO) {
         if (songs.isEmpty()) return@withContext
-        val deduped = songs.distinctBy { it.id }
+        val deletedIds = try { dao.getDeletedSongIdsSync().toHashSet() } catch (_: Throwable) { emptySet() }
+        val deduped = songs.distinctBy { it.id }.filter { !deletedIds.contains(it.id) }
+        if (deduped.isEmpty()) return@withContext
         val existingIds = try {
             favoriteDao.getAllFavoriteIdsSync().toSet()
         } catch (_: Throwable) {
@@ -148,13 +156,16 @@ class SongRepository(
             return@withContext getCachedSongs()
         }
         syncMutex.withLock {
+            val deletedIds = try { dao.getDeletedSongIdsSync().toHashSet() } catch (_: Throwable) { emptySet() }
             var existingSongs = try {
-                songDao.getAllSongsSync().map { it.toSong() }
+                songDao.getAllSongsSync().map { it.toSong() }.filter { !deletedIds.contains(it.id) }
             } catch (_: Throwable) {
                 emptyList()
             }
             if (existingSongs.isEmpty()) {
-                val jsonBackup = try { songCacheManager?.getCachedSongs().orEmpty() } catch (_: Throwable) { emptyList() }
+                val jsonBackup = try {
+                    songCacheManager?.getCachedSongs().orEmpty().filter { !deletedIds.contains(it.id) }
+                } catch (_: Throwable) { emptyList() }
                 if (jsonBackup.isNotEmpty()) {
                     val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
                     try {
@@ -170,7 +181,7 @@ class SongRepository(
             val latestDateAdded = songDao.getLatestDateAdded() ?: 0L
             val existingIdSet = existingSongs.map { it.id }.toHashSet()
             val newlyAdded = AudioScanner.scanDeviceAudioAfter(appContext, latestDateAdded)
-                .filter { !existingIdSet.contains(it.id) }
+                .filter { !existingIdSet.contains(it.id) && !deletedIds.contains(it.id) }
             val validIds = AudioScanner.queryValidMediaStoreAudioIds(appContext)
             if (validIds == null) {
                 // MediaStore query failed or was denied transiently — never delete cached/DB songs!
@@ -180,9 +191,9 @@ class SongRepository(
             val dbDeviceIds = songDao.getAllDeviceSongIdsSync()
             val shouldAllowPrune = validIds.isNotEmpty() || AudioScanner.confirmMediaStoreTrulyEmpty(appContext)
             val removedIds = if (shouldAllowPrune) {
-                dbDeviceIds.filter { !validIds.contains(it) }
+                dbDeviceIds.filter { !validIds.contains(it) || deletedIds.contains(it) }
             } else {
-                emptyList()
+                dbDeviceIds.filter { deletedIds.contains(it) }
             }
 
             if (removedIds.isNotEmpty()) {
@@ -194,7 +205,7 @@ class SongRepository(
 
             if (newlyAdded.isNotEmpty()) {
                 val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
-                val remainingExisting = existingSongs.filter { !removedIds.contains(it.id) }
+                val remainingExisting = existingSongs.filter { !removedIds.contains(it.id) && !deletedIds.contains(it.id) }
                 val merged = AudioScanner.deduplicateSongs(newlyAdded + remainingExisting)
                 val mergedIdSet = merged.map { it.id }.toHashSet()
                 val insertedSongs = newlyAdded.filter { mergedIdSet.contains(it.id) }
@@ -208,7 +219,7 @@ class SongRepository(
                 }
             }
 
-            val finalSongs = existingSongs.filter { !removedIds.contains(it.id) }
+            val finalSongs = existingSongs.filter { !removedIds.contains(it.id) && !deletedIds.contains(it.id) }
             if (removedIds.isNotEmpty()) {
                 if (finalSongs.isEmpty()) {
                     songCacheManager?.clearCache()
@@ -227,13 +238,16 @@ class SongRepository(
     }
 
     private suspend fun syncWithMediaStoreInternalUnlocked(appContext: Context, forceFullScan: Boolean): List<Song> {
+        val deletedIds = try { dao.getDeletedSongIdsSync().toHashSet() } catch (_: Throwable) { emptySet() }
         var existingSongs = try {
-            songDao.getAllSongsSync().map { it.toSong() }
+            songDao.getAllSongsSync().map { it.toSong() }.filter { !deletedIds.contains(it.id) }
         } catch (_: Throwable) {
             emptyList()
         }
         if (existingSongs.isEmpty()) {
-            val jsonBackup = try { songCacheManager?.getCachedSongs().orEmpty() } catch (_: Throwable) { emptyList() }
+            val jsonBackup = try {
+                songCacheManager?.getCachedSongs().orEmpty().filter { !deletedIds.contains(it.id) }
+            } catch (_: Throwable) { emptyList() }
             if (jsonBackup.isNotEmpty()) {
                 existingSongs = jsonBackup.distinctBy { it.id }
             }
@@ -252,14 +266,14 @@ class SongRepository(
             return existingSongs
         }
 
-        val scanned = scannedResult.songs
+        val scanned = scannedResult.songs.filter { !deletedIds.contains(it.id) }
         val favIds = try { favoriteDao.getAllFavoriteIdsSync().toSet() } catch (_: Throwable) { emptySet() }
-        val demoSongs = existingSongs.filter { it.isDemoTrack }
+        val demoSongs = existingSongs.filter { it.isDemoTrack && !deletedIds.contains(it.id) }
         val canPruneStale = scanned.isNotEmpty() || AudioScanner.confirmMediaStoreTrulyEmpty(appContext)
 
         if (canPruneStale) {
             val validScannedIds = scanned.map { it.id }.toHashSet()
-            val staleDbDeviceIds = songDao.getAllDeviceSongIdsSync().filter { !validScannedIds.contains(it) }
+            val staleDbDeviceIds = songDao.getAllDeviceSongIdsSync().filter { !validScannedIds.contains(it) || deletedIds.contains(it) }
             if (staleDbDeviceIds.isNotEmpty()) {
                 staleDbDeviceIds.chunked(500).forEach { batch ->
                     songDao.deleteSongsByIds(batch)
@@ -269,7 +283,7 @@ class SongRepository(
             return existingSongs
         }
 
-        val merged = (demoSongs + scanned).distinctBy { it.id }
+        val merged = (demoSongs + scanned).distinctBy { it.id }.filter { !deletedIds.contains(it.id) }
         val entities = merged.map { s ->
             SongEntity.fromSong(s).copy(isFavorite = favIds.contains(s.id))
         }
@@ -338,32 +352,37 @@ class SongRepository(
     }
 
     suspend fun finalizeSongDeletionFromDb(songId: Long) = withContext(Dispatchers.IO) {
-        try {
-            AudioScanner.removeSongFromCache(songId)
-        } catch (_: Throwable) {}
-        try {
-            val updated = dao.markDeleted(songId)
-            if (updated == 0) {
-                dao.insertOrUpdate(SongMetadataEntity(songId = songId, isDeleted = true))
+        syncMutex.withLock {
+            try {
+                AudioScanner.removeSongFromCache(songId)
+            } catch (_: Throwable) {}
+            try {
+                val updated = dao.markDeleted(songId)
+                if (updated == 0) {
+                    dao.insertOrUpdate(SongMetadataEntity(songId = songId, isDeleted = true))
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "metadata markDeleted warning: ${t.message}")
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "metadata markDeleted warning: ${t.message}")
-        }
-        try {
-            songDao.deleteSongPermanently(songId)
-            favoriteDao.removeFavorite(songId)
-            playlistDao.removeSongFromAllPlaylists(songId)
-        } catch (t: Throwable) {
-            Log.w(TAG, "songDao delete warning: ${t.message}")
-        }
-        try {
-            val remaining = songDao.getAllSongsSync().map { it.toSong() }
-            if (remaining.isEmpty()) {
-                songCacheManager?.clearCache()
-            } else {
-                songCacheManager?.saveSongs(remaining)
+            try {
+                songDao.markDeleted(songId)
+                songDao.deleteSongPermanently(songId)
+                favoriteDao.removeFavorite(songId)
+                playlistDao.removeSongFromAllPlaylists(songId)
+            } catch (t: Throwable) {
+                Log.w(TAG, "songDao delete warning: ${t.message}")
             }
-        } catch (_: Throwable) {}
+            try {
+                val deletedIds = try { dao.getDeletedSongIdsSync().toHashSet() } catch (_: Throwable) { emptySet() }
+                val remaining = songDao.getAllSongsSync().map { it.toSong() }
+                    .filter { it.id != songId && !deletedIds.contains(it.id) }
+                if (remaining.isEmpty()) {
+                    songCacheManager?.clearCache()
+                } else {
+                    songCacheManager?.saveSongs(remaining)
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     suspend fun deleteSong(songId: Long) = finalizeSongDeletionFromDb(songId)
@@ -561,29 +580,40 @@ class SongRepository(
         song: Song
     ): DeviceDeleteResult? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return try {
-            val pendingIntent = MediaStore.createDeleteRequest(resolver, listOf(resolvedUri))
-            DeviceDeleteResult.RequiresUserConsent(
-                intentSender = pendingIntent.intentSender,
-                songId = song.id,
-                songTitle = song.title,
-                resolvedUri = resolvedUri,
-                requiresRetryDelete = false
-            )
-        } catch (se: SecurityException) {
-            Log.w(TAG, "createDeleteRequest SecurityException: ${se.message}")
-            null
-        } catch (iae: IllegalArgumentException) {
-            Log.w(TAG, "createDeleteRequest invalid/stale URI: ${iae.message}")
-            if (!doesMediaStoreUriExist(resolver, resolvedUri) && (song.path.isBlank() || !File(song.path).exists())) {
-                DeviceDeleteResult.Deleted
-            } else {
-                null
+        val urisToTry = buildList {
+            add(resolvedUri)
+            if (song.id > 0L) {
+                val canonical = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
+                if (canonical != resolvedUri && doesMediaStoreUriExist(resolver, canonical)) {
+                    add(canonical)
+                }
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "createDeleteRequest error: ${t.message}")
-            null
         }
+        for (candidateUri in urisToTry) {
+            try {
+                val pendingIntent = MediaStore.createDeleteRequest(resolver, listOf(candidateUri))
+                return DeviceDeleteResult.RequiresUserConsent(
+                    intentSender = pendingIntent.intentSender,
+                    songId = song.id,
+                    songTitle = song.title,
+                    resolvedUri = candidateUri,
+                    requiresRetryDelete = false
+                )
+            } catch (se: SecurityException) {
+                Log.w(TAG, "createDeleteRequest SecurityException ($candidateUri): ${se.message}")
+            } catch (iae: IllegalArgumentException) {
+                Log.w(TAG, "createDeleteRequest invalid/stale URI ($candidateUri): ${iae.message}")
+                if (candidateUri == urisToTry.last() &&
+                    !doesMediaStoreUriExist(resolver, resolvedUri) &&
+                    (song.path.isBlank() || !File(song.path).exists())
+                ) {
+                    return DeviceDeleteResult.Deleted
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "createDeleteRequest error ($candidateUri): ${t.message}")
+            }
+        }
+        return null
     }
 
     private fun resolveExistingMediaStoreUri(resolver: ContentResolver, song: Song): Uri? {

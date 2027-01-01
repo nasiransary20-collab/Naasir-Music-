@@ -96,6 +96,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1758,14 +1759,13 @@ private fun SongItemRow(
                     )
                 }
 
-                if (menuExpanded) {
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
-                    ) {
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
+                ) {
                         DropdownMenuItem(
                             text = { Text("Play Song") },
                             leadingIcon = {
@@ -1867,7 +1867,6 @@ private fun SongItemRow(
                             },
                             modifier = Modifier.testTag("menu_delete_${song.id}")
                         )
-                    }
                 }
             }
         }
@@ -1934,6 +1933,8 @@ private fun SpeedScrollHandle(
     var trackHeightPx by remember { mutableFloatStateOf(1f) }
 
     val totalItems = songs.size
+    val latestSongs by rememberUpdatedState(songs)
+    val latestTotalItems by rememberUpdatedState(totalItems)
     val firstVisible = listState.firstVisibleItemIndex
     val progress = if (totalItems > 1) {
         (firstVisible.toFloat() / (totalItems - 1).toFloat()).coerceIn(0f, 1f)
@@ -1950,29 +1951,41 @@ private fun SpeedScrollHandle(
             .onGloballyPositioned { coordinates ->
                 trackHeightPx = coordinates.size.height.toFloat().coerceAtLeast(1f)
             }
-            .pointerInput(totalItems) {
-                if (totalItems <= 1) return@pointerInput
+            .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
-                        if (totalItems <= 1) return@detectVerticalDragGestures
+                        val count = latestTotalItems
+                        if (count <= 1) return@detectVerticalDragGestures
                         isDragging = true
                         val fraction = (offset.y / trackHeightPx).coerceIn(0f, 1f)
-                        val target = (fraction * (totalItems - 1)).toInt().coerceIn(0, totalItems - 1)
-                        letterPreview = songs.getOrNull(target)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                        val target = (fraction * (count - 1)).toInt().coerceIn(0, count - 1)
+                        letterPreview = latestSongs.getOrNull(target)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
                         coroutineScope.launch {
-                            listState.scrollToItem(target)
+                            if (latestTotalItems > 1 && target in 0 until latestTotalItems) {
+                                try {
+                                    listState.scrollToItem(target)
+                                } catch (_: Throwable) {}
+                            }
                         }
                     },
                     onDragEnd = { isDragging = false },
                     onDragCancel = { isDragging = false },
                     onVerticalDrag = { change, _ ->
-                        if (totalItems <= 1) return@detectVerticalDragGestures
+                        val count = latestTotalItems
+                        if (count <= 1) {
+                            isDragging = false
+                            return@detectVerticalDragGestures
+                        }
                         change.consume()
                         val fraction = (change.position.y / trackHeightPx).coerceIn(0f, 1f)
-                        val target = (fraction * (totalItems - 1)).toInt().coerceIn(0, totalItems - 1)
-                        letterPreview = songs.getOrNull(target)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                        val target = (fraction * (count - 1)).toInt().coerceIn(0, count - 1)
+                        letterPreview = latestSongs.getOrNull(target)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
                         coroutineScope.launch {
-                            listState.scrollToItem(target)
+                            if (latestTotalItems > 1 && target in 0 until latestTotalItems) {
+                                try {
+                                    listState.scrollToItem(target)
+                                } catch (_: Throwable) {}
+                            }
                         }
                     }
                 )

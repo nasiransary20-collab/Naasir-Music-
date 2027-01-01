@@ -21,19 +21,99 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Shared modifier for Next / Previous transport buttons across every app UI:
+ * - Short tap (< [holdThresholdMs]): fires [onClick] cleanly without starting/stopping seek.
+ * - Long-press hold (>= [holdThresholdMs]): fires [onHoldStart], holds 2x seek until pointer release/cancel,
+ *   then ALWAYS fires [onHoldEnd] without firing [onClick].
+ */
+fun Modifier.holdableTransportGesture(
+    enabled: Boolean = true,
+    holdThresholdMs: Long = 350L,
+    onClick: () -> Unit,
+    onHoldStart: () -> Unit,
+    onHoldEnd: () -> Unit,
+    onPressedChange: (Boolean) -> Unit = {}
+): Modifier = composed {
+    val coroutineScope = rememberCoroutineScope()
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnHoldStart by rememberUpdatedState(onHoldStart)
+    val currentOnHoldEnd by rememberUpdatedState(onHoldEnd)
+    val currentOnPressedChange by rememberUpdatedState(onPressedChange)
+
+    this
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            if (enabled) {
+                onClick(action = {
+                    currentOnClick()
+                    true
+                })
+                onLongClick(action = {
+                    currentOnHoldStart()
+                    true
+                })
+            }
+        }
+        .pointerInput(enabled, holdThresholdMs) {
+            if (!enabled) {
+                currentOnPressedChange(false)
+                return@pointerInput
+            }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                currentOnPressedChange(true)
+                var isHoldingTriggered = false
+                val timerJob = coroutineScope.launch {
+                    delay(holdThresholdMs)
+                    isHoldingTriggered = true
+                    currentOnHoldStart()
+                }
+
+                var isReleased = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            isReleased = true
+                            break
+                        }
+                    }
+                } finally {
+                    currentOnPressedChange(false)
+                    timerJob.cancel()
+                    if (isHoldingTriggered) {
+                        currentOnHoldEnd()
+                    } else if (isReleased) {
+                        currentOnClick()
+                    }
+                }
+            }
+        }
+}
 
 /**
  * An interactive playback button that supports both single-tap clicks and sustained long-press holding.
@@ -53,7 +133,6 @@ fun HoldableIconButton(
     activeGlowColor: Color = Color.Unspecified,
     content: @Composable () -> Unit
 ) {
-    val coroutineScope = rememberCoroutineScope()
     val interactionSource = remember { MutableInteractionSource() }
     val springBounceEnabled = LocalSpringBounceEnabled.current
     val clickAnimationStyle = LocalClickAnimationStyle.current
@@ -195,38 +274,13 @@ fun HoldableIconButton(
                 } else Modifier
             )
             .indication(interactionSource, ripple(bounded = true, radius = size / 2))
-            .pointerInput(onClick, onHoldStart, onHoldEnd) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    isPressed = true
-                    var isHoldingTriggered = false
-                    val timerJob = coroutineScope.launch {
-                        delay(350L) // Long-press activation threshold
-                        isHoldingTriggered = true
-                        onHoldStart()
-                    }
-
-                    var isReleased = false
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                isReleased = true
-                                break
-                            }
-                        }
-                    } finally {
-                        isPressed = false
-                        timerJob.cancel()
-                        if (isHoldingTriggered) {
-                            onHoldEnd()
-                        } else if (isReleased) {
-                            onClick()
-                        }
-                    }
-                }
-            },
+            .holdableTransportGesture(
+                enabled = true,
+                onClick = onClick,
+                onHoldStart = onHoldStart,
+                onHoldEnd = onHoldEnd,
+                onPressedChange = { isPressed = it }
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (btnStyle.isEnabled && btnStyle.useCustomTextColor) {

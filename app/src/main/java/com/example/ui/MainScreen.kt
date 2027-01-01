@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.example.ui.components.DraggableNavGlowPillContainer
 import com.example.audio.FloatingPlayerService
 import com.example.storage.SettingsPreferencesManager
 import com.example.model.LibraryCategory
@@ -55,7 +56,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import com.example.R
-import com.example.ui.components.ListenTogetherDialog
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -91,6 +91,7 @@ import com.example.model.LocalAppThemePalette
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -111,6 +112,7 @@ import com.example.ui.components.LocalAppButtonStyleSettings
 import com.example.ui.components.LocalAppTextEditSettings
 import com.example.ui.components.LocalClickAnimationStyle
 import com.example.ui.components.LocalIsNeoLight
+import com.example.ui.components.LocalNavPillSettings
 import com.example.ui.components.LocalSpringBounceEnabled
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.NaasirMusicLogo
@@ -121,6 +123,37 @@ import com.example.ui.components.buildCustomTypography
 import com.example.ui.components.springBounce
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.ui.astralui.AstralBottomNavigationBar
+import com.example.ui.astralui.AstralColors
+import com.example.ui.astralui.AstralLibraryScreen
+import com.example.ui.astralui.AstralMiniPlayer
+import com.example.ui.astralui.AstralNowPlayingScreen
+import com.example.ui.astralui.AstralSideNavigationDrawerContent
+import com.example.ui.astralui.AstralTactileSquareButton
+import com.example.ui.astralui.AstralTopHeader
+import com.example.ui.astralui.AstralUiAppPalette
+import com.example.ui.astralui.AstralUiColorScheme
+import com.example.ui.astralui.LocalIsAstralUi
+import com.example.ui.cassate.CassateAppPalette
+import com.example.ui.cassate.CassateBottomNavigationBar
+import com.example.ui.cassate.CassateColors
+import com.example.ui.cassate.CassateLibraryScreen
+import com.example.ui.cassate.CassateMiniPlayer
+import com.example.ui.cassate.CassateNowPlayingScreen
+import com.example.ui.cassate.CassateSideNavigationDrawerContent
+import com.example.ui.cassate.CassateTactileSquareButton
+import com.example.ui.cassate.CassateTopHeader
+import com.example.ui.cassate.CassateUiColorScheme
+import com.example.ui.cassate.LocalIsCassateUi
+import com.example.ui.dualplayer.DualPlayerAppPalette
+import com.example.ui.dualplayer.DualPlayerBottomNavigationBar
+import com.example.ui.dualplayer.DualPlayerColors
+import com.example.ui.dualplayer.DualPlayerMiniPlayer
+import com.example.ui.dualplayer.DualPlayerNowPlayingScreen
+import com.example.ui.dualplayer.DualPlayerSideNavigationDrawerContent
+import com.example.ui.dualplayer.DualPlayerTopHeader
+import com.example.ui.dualplayer.DualPlayerUiColorScheme
+import com.example.ui.dualplayer.LocalIsDualPlayerUi
 import com.example.ui.greenhive.GreenHiveBottomNavigationBar
 import com.example.ui.greenhive.GreenHiveColorScheme
 import com.example.ui.greenhive.GreenHiveColors
@@ -131,6 +164,21 @@ import com.example.ui.greenhive.GreenHiveSideNavigationDrawerContent
 import com.example.ui.greenhive.GreenHiveTopHeader
 import com.example.ui.greenhive.GreenHiveAppPalette
 import com.example.ui.greenhive.LocalIsGreenHive
+import com.example.ui.greenhive.LocalOrbitalWaveSettings
+import com.example.ui.glassmorf.GlassmorfBackdrop
+import com.example.ui.glassmorf.GlassmorfBottomNavigationBar
+import com.example.ui.glassmorf.GlassmorfColors
+import com.example.ui.glassmorf.GlassmorfFrostedOrbButton
+import com.example.ui.glassmorf.GlassmorfLibraryScreen
+import com.example.ui.glassmorf.GlassmorfMiniPlayer
+import com.example.ui.glassmorf.GlassmorfNowPlayingScreen
+import com.example.ui.glassmorf.GlassmorfSideNavigationDrawerContent
+import com.example.ui.glassmorf.GlassmorfTopCapsuleContainer
+import com.example.ui.glassmorf.GlassmorfTopHeader
+import com.example.ui.glassmorf.GlassmorfUiAppPalette
+import com.example.ui.glassmorf.GlassmorfUiColorScheme
+import com.example.ui.glassmorf.LocalIsGlassmorfUi
+import com.example.ui.glassmorf.drawGlassBackdropDroplets
 import com.example.ui.neon.LocalIsNeonUi
 import com.example.ui.neon.NeonBottomNavigationBar
 import com.example.ui.neon.NeonFrostedBackdrop
@@ -142,12 +190,10 @@ import com.example.ui.neon.NeonTopHeader
 import com.example.ui.neon.NeonUiAppPalette
 import com.example.ui.neon.NeonUiColorScheme
 import com.example.ui.neon.NeonUiColors
-import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SpatialScreen
-import com.example.ui.screens.SpatialSubScreen
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PurpleNeon
@@ -261,19 +307,31 @@ fun MainScreen(
 
     val isNeonUiScreen = uiState.albumArtStyle == "Neon Ui"
     val isGreenHiveScreen = uiState.albumArtStyle == "Green Hive"
+    val isAstralUiScreen = uiState.albumArtStyle == "Astral UI"
+    val isCassateUiScreen = uiState.albumArtStyle == "Cassate UI"
+    val isDualPlayerUiScreen = uiState.albumArtStyle == "Dual player UI"
+    val isGlassmorfUiScreen = uiState.albumArtStyle == "Slate UI" || uiState.albumArtStyle == "Glassmorf UI"
 
-    DisposableEffect(isEdgeLightingActive, uiState.selectedTheme, isNeonUiScreen, isGreenHiveScreen) {
+    DisposableEffect(isEdgeLightingActive, uiState.selectedTheme, isNeonUiScreen, isGreenHiveScreen, isAstralUiScreen, isCassateUiScreen, isDualPlayerUiScreen, isGlassmorfUiScreen) {
         val window = activity?.window
         if (window != null) {
             val originalNavBarColor = try { window.navigationBarColor } catch (_: Throwable) { 0 }
             val resolvedLightNavBars = when {
                 isNeonUiScreen -> true
                 isGreenHiveScreen -> false
+                isAstralUiScreen -> false
+                isCassateUiScreen -> false
+                isDualPlayerUiScreen -> false
+                isGlassmorfUiScreen -> true
                 else -> !uiState.selectedTheme.isDark
             }
             val resolvedNavSurfaceColor = when {
                 isNeonUiScreen -> NeonUiColors.SurfaceBar
                 isGreenHiveScreen -> GreenHiveColors.SurfaceBar
+                isAstralUiScreen -> AstralColors.SurfaceBar
+                isCassateUiScreen -> CassateColors.SurfaceBar
+                isDualPlayerUiScreen -> DualPlayerColors.SurfaceBar
+                isGlassmorfUiScreen -> GlassmorfColors.SurfaceBar
                 else -> uiState.selectedTheme.surfaceColor
             }
             try {
@@ -363,49 +421,12 @@ fun MainScreen(
     val coroutineScope = rememberCoroutineScope()
     // Explicit local and ViewModel drawer state strictly initialized to false / closed on launch
     var isDrawerOpen by remember { mutableStateOf(false) }
-    var isListenTogetherOpen by remember { mutableStateOf(false) }
-    val syncManager = remember { com.example.sync.ListenTogetherSyncManager.getInstance(context) }
-    val syncSessionState by syncManager.sessionState.collectAsStateWithLifecycle()
-    val cloudManager = remember { com.example.sync.CloudPartySyncManager.getInstance(context) }
-    val cloudState by cloudManager.cloudState.collectAsStateWithLifecycle()
-    val isListenTogetherActive = syncSessionState.isHosting || syncSessionState.isConnectedToHost || cloudState.isHostingCloud || cloudState.isJoinedCloud
 
     // Enforce initial Closed state on app launch and screen creation
     LaunchedEffect(Unit) {
         isDrawerOpen = false
         viewModel.closeDrawer()
         viewModel.selectTab(AppTab.ALL_SONGS)
-    }
-
-    // Auto-navigate to Now Playing screen when successfully joined as a listener
-    LaunchedEffect(cloudState.isJoinedCloud) {
-        if (cloudState.isJoinedCloud) {
-            isListenTogetherOpen = false
-            viewModel.selectTab(AppTab.NOW_PLAYING)
-        }
-    }
-
-    // Auto-navigate to Now Playing screen on Host device when a friend connects
-    LaunchedEffect(cloudState.isHostingCloud, cloudState.activeListeners) {
-        if (cloudState.isHostingCloud && cloudState.activeListeners > 1) {
-            isListenTogetherOpen = false
-            viewModel.selectTab(AppTab.NOW_PLAYING)
-        }
-    }
-
-    // Local Wi-Fi sync fallback: auto-navigate to Now Playing on connect
-    LaunchedEffect(syncSessionState.isConnectedToHost) {
-        if (syncSessionState.isConnectedToHost) {
-            isListenTogetherOpen = false
-            viewModel.selectTab(AppTab.NOW_PLAYING)
-        }
-    }
-
-    LaunchedEffect(syncSessionState.isHosting, syncSessionState.connectedPeerCount) {
-        if (syncSessionState.isHosting && syncSessionState.connectedPeerCount > 0) {
-            isListenTogetherOpen = false
-            viewModel.selectTab(AppTab.NOW_PLAYING)
-        }
     }
 
     // Reactively dismiss drawer whenever ViewModel signals closed state
@@ -434,10 +455,18 @@ fun MainScreen(
     val isNowPlaying = uiState.selectedTab == AppTab.NOW_PLAYING
     val isNeonUi = uiState.albumArtStyle == "Neon Ui"
     val isGreenHive = uiState.albumArtStyle == "Green Hive"
+    val isAstralUi = uiState.albumArtStyle == "Astral UI"
+    val isCassateUi = uiState.albumArtStyle == "Cassate UI"
+    val isDualPlayerUi = uiState.albumArtStyle == "Dual player UI"
+    val isGlassmorfUi = uiState.albumArtStyle == "Slate UI" || uiState.albumArtStyle == "Glassmorf UI"
     val isNeoLight = uiState.albumArtStyle == "Neo Light" || uiState.albumArtStyle == "Cassette Tape"
     val palette = when {
         isNeonUi -> NeonUiAppPalette
         isGreenHive -> GreenHiveAppPalette
+        isAstralUi -> AstralUiAppPalette
+        isCassateUi -> CassateAppPalette
+        isDualPlayerUi -> DualPlayerAppPalette
+        isGlassmorfUi -> GlassmorfUiAppPalette
         else -> com.example.model.getPaletteForPreset(activeNaturalTheme)
     }
 
@@ -509,6 +538,78 @@ fun MainScreen(
                     content = content
                 )
             }
+            isAstralUi -> {
+                val view = androidx.compose.ui.platform.LocalView.current
+                if (!view.isInEditMode) {
+                    androidx.compose.runtime.SideEffect {
+                        val window = (view.context as? Activity)?.window
+                        if (window != null) {
+                            val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                            insetsController.isAppearanceLightStatusBars = false
+                            insetsController.isAppearanceLightNavigationBars = false
+                        }
+                    }
+                }
+                MaterialTheme(
+                    colorScheme = AstralUiColorScheme,
+                    typography = customTypography,
+                    content = content
+                )
+            }
+            isCassateUi -> {
+                val view = androidx.compose.ui.platform.LocalView.current
+                if (!view.isInEditMode) {
+                    androidx.compose.runtime.SideEffect {
+                        val window = (view.context as? Activity)?.window
+                        if (window != null) {
+                            val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                            insetsController.isAppearanceLightStatusBars = false
+                            insetsController.isAppearanceLightNavigationBars = false
+                        }
+                    }
+                }
+                MaterialTheme(
+                    colorScheme = CassateUiColorScheme,
+                    typography = customTypography,
+                    content = content
+                )
+            }
+            isDualPlayerUi -> {
+                val view = androidx.compose.ui.platform.LocalView.current
+                if (!view.isInEditMode) {
+                    androidx.compose.runtime.SideEffect {
+                        val window = (view.context as? Activity)?.window
+                        if (window != null) {
+                            val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                            insetsController.isAppearanceLightStatusBars = false
+                            insetsController.isAppearanceLightNavigationBars = false
+                        }
+                    }
+                }
+                MaterialTheme(
+                    colorScheme = DualPlayerUiColorScheme,
+                    typography = customTypography,
+                    content = content
+                )
+            }
+            isGlassmorfUi -> {
+                val view = androidx.compose.ui.platform.LocalView.current
+                if (!view.isInEditMode) {
+                    androidx.compose.runtime.SideEffect {
+                        val window = (view.context as? Activity)?.window
+                        if (window != null) {
+                            val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                            insetsController.isAppearanceLightStatusBars = true
+                            insetsController.isAppearanceLightNavigationBars = true
+                        }
+                    }
+                }
+                MaterialTheme(
+                    colorScheme = GlassmorfUiColorScheme,
+                    typography = customTypography,
+                    content = content
+                )
+            }
             else -> {
                 MyApplicationTheme(
                     naturalTheme = activeNaturalTheme,
@@ -524,11 +625,17 @@ fun MainScreen(
         LocalAppThemePalette provides palette,
         LocalIsNeonUi provides isNeonUi,
         LocalIsGreenHive provides isGreenHive,
+        LocalIsAstralUi provides isAstralUi,
+        LocalIsCassateUi provides isCassateUi,
+        LocalIsDualPlayerUi provides isDualPlayerUi,
+        LocalIsGlassmorfUi provides isGlassmorfUi,
         LocalIsNeoLight provides isNeoLight,
         LocalAppTextEditSettings provides textEditSettings,
         LocalAppButtonStyleSettings provides uiState.appButtonStyleSettings,
         LocalSpringBounceEnabled provides uiState.springBounceEnabled,
         LocalClickAnimationStyle provides uiState.clickAnimationStyle,
+        LocalOrbitalWaveSettings provides uiState.orbitalWaveSettings,
+        LocalNavPillSettings provides uiState.navPillSettings,
         LocalDensity provides customDensity
     ) {
         neonThemeWrapper {
@@ -539,21 +646,25 @@ fun MainScreen(
                         when {
                             isNeonUi -> Modifier.background(NeonUiColors.BackdropBrush)
                             isGreenHive -> Modifier.background(GreenHiveColors.BackdropBrush)
+                            isAstralUi -> Modifier.background(AstralColors.BackdropBrush)
+                            isCassateUi -> Modifier.background(CassateColors.BackdropBrush)
+                            isDualPlayerUi -> Modifier.background(DualPlayerColors.BackdropBrush)
+                            isGlassmorfUi -> Modifier.background(GlassmorfColors.BackdropBrush)
                             isNeoLight -> Modifier.background(NeoLightColors.BackdropBrush)
                             else -> Modifier
                         }
                     )
             ) {
-                val useFullBleedGreenHiveNowPlaying = isGreenHive && isNowPlaying
+                val useFullBleedStyledNowPlaying = (isGreenHive || isAstralUi || isCassateUi || isDualPlayerUi || isGlassmorfUi) && isNowPlaying
                 Scaffold(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-                    containerColor = if (isNeonUi || isGreenHive || isNeoLight) Color.Transparent else MaterialTheme.colorScheme.background,
+                    containerColor = if (isNeonUi || isGreenHive || isAstralUi || isCassateUi || isDualPlayerUi || isGlassmorfUi || isNeoLight) Color.Transparent else MaterialTheme.colorScheme.background,
                     topBar = {
-                        if (useFullBleedGreenHiveNowPlaying) {
-                            // Dedicated Green Hive Now Playing header is placed at exact top of screen below statusBars
+                        if (useFullBleedStyledNowPlaying) {
+                            // Dedicated Green Hive / Astral UI Now Playing header is placed at exact top of screen below statusBars
                         } else if (showTopBar) {
                             if (isNeonUi) {
                                 val neonHeaderTitle = when (uiState.selectedTab) {
@@ -565,13 +676,11 @@ fun MainScreen(
                                 }
                                 NeonTopHeader(
                                     title = neonHeaderTitle,
-                                    isListenTogetherActive = isListenTogetherActive,
                                     showRightShortcuts = !showBottomBar,
                                     onOpenDrawer = {
                                         isDrawerOpen = true
                                         viewModel.openDrawer()
                                     },
-                                    onOpenListenTogether = { isListenTogetherOpen = true },
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
                                 )
                             } else if (isGreenHive) {
@@ -584,13 +693,79 @@ fun MainScreen(
                                 }
                                 GreenHiveTopHeader(
                                     title = hiveHeaderTitle,
-                                    isListenTogetherActive = isListenTogetherActive,
                                     showRightShortcuts = !showBottomBar,
                                     onOpenDrawer = {
                                         isDrawerOpen = true
                                         viewModel.openDrawer()
                                     },
-                                    onOpenListenTogether = { isListenTogetherOpen = true },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                                )
+                            } else if (isAstralUi) {
+                                val astralHeaderTitle = when (uiState.selectedTab) {
+                                    AppTab.ALL_SONGS -> "LIBRARY"
+                                    AppTab.NOW_PLAYING -> "NOW PLAYING"
+                                    AppTab.EQUALIZER -> "EQUALIZER"
+                                    AppTab.SPATIAL_3D -> "3D EFFECTS"
+                                    AppTab.SETTINGS -> "SETTINGS"
+                                }
+                                AstralTopHeader(
+                                    title = astralHeaderTitle,
+                                    showRightShortcuts = !showBottomBar,
+                                    onOpenDrawer = {
+                                        isDrawerOpen = true
+                                        viewModel.openDrawer()
+                                    },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                                )
+                            } else if (isCassateUi) {
+                                val cassateHeaderTitle = when (uiState.selectedTab) {
+                                    AppTab.ALL_SONGS -> "LIBRARY"
+                                    AppTab.NOW_PLAYING -> "NOW PLAYING"
+                                    AppTab.EQUALIZER -> "EQUALIZER"
+                                    AppTab.SPATIAL_3D -> "3D EFFECTS"
+                                    AppTab.SETTINGS -> "SETTINGS"
+                                }
+                                CassateTopHeader(
+                                    title = cassateHeaderTitle,
+                                    showRightShortcuts = !showBottomBar,
+                                    onOpenDrawer = {
+                                        isDrawerOpen = true
+                                        viewModel.openDrawer()
+                                    },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                                )
+                            } else if (isDualPlayerUi) {
+                                val dualHeaderTitle = when (uiState.selectedTab) {
+                                    AppTab.ALL_SONGS -> "LIBRARY"
+                                    AppTab.NOW_PLAYING -> "NOW PLAYING"
+                                    AppTab.EQUALIZER -> "EQUALIZER"
+                                    AppTab.SPATIAL_3D -> "3D EFFECTS"
+                                    AppTab.SETTINGS -> "SETTINGS"
+                                }
+                                DualPlayerTopHeader(
+                                    title = dualHeaderTitle,
+                                    showRightShortcuts = !showBottomBar,
+                                    onOpenDrawer = {
+                                        isDrawerOpen = true
+                                        viewModel.openDrawer()
+                                    },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                                )
+                            } else if (isGlassmorfUi) {
+                                val glassmorfHeaderTitle = when (uiState.selectedTab) {
+                                    AppTab.ALL_SONGS -> "LIBRARY"
+                                    AppTab.NOW_PLAYING -> "NOW PLAYING"
+                                    AppTab.EQUALIZER -> "EQUALIZER"
+                                    AppTab.SPATIAL_3D -> "3D EFFECTS"
+                                    AppTab.SETTINGS -> "SETTINGS"
+                                }
+                                GlassmorfTopHeader(
+                                    title = glassmorfHeaderTitle,
+                                    showRightShortcuts = !showBottomBar,
+                                    onOpenDrawer = {
+                                        isDrawerOpen = true
+                                        viewModel.openDrawer()
+                                    },
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
                                 )
                             } else {
@@ -603,9 +778,6 @@ fun MainScreen(
                                     isNowPlaying = isNowPlaying,
                                     showSettingsGear = !showBottomBar,
                                     showEqualizerIcon = true,
-                                    showListenTogetherIcon = true,
-                                    isListenTogetherActive = isListenTogetherActive,
-                                    onOpenListenTogether = { isListenTogetherOpen = true },
                                     onOpenDrawer = {
                                         isDrawerOpen = true
                                         viewModel.openDrawer()
@@ -677,6 +849,204 @@ fun MainScreen(
                                     }
                                 }
                             }
+                        } else if (isAstralUi) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .height(44.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    AstralTactileSquareButton(
+                                        onClick = {
+                                            isDrawerOpen = true
+                                            viewModel.openDrawer()
+                                        },
+                                        size = 40.dp,
+                                        modifier = Modifier.testTag("top_bar_menu_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Menu,
+                                            contentDescription = "Open Navigation Menu",
+                                            tint = AstralColors.InkPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    NaasirMusicLogo(
+                                        size = 28.dp,
+                                        animatedWavePulse = true,
+                                        glowIntensity = 0.50f
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Naasir Music",
+                                        color = AstralColors.InkPrimary,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!showBottomBar) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        AstralTactileSquareButton(
+                                            onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+                                            size = 38.dp,
+                                            modifier = Modifier.testTag("now_playing_corner_equalizer_button")
+                                        ) {
+                                            Icon(Icons.Default.GraphicEq, contentDescription = "3D Effects", tint = AstralColors.NeonPink, modifier = Modifier.size(18.dp))
+                                        }
+                                        AstralTactileSquareButton(
+                                            onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                            size = 38.dp,
+                                            modifier = Modifier.testTag("now_playing_corner_settings_button")
+                                        ) {
+                                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = AstralColors.InkPrimary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (isCassateUi) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .height(48.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    CassateTactileSquareButton(
+                                        onClick = {
+                                            isDrawerOpen = true
+                                            viewModel.openDrawer()
+                                        },
+                                        size = 40.dp,
+                                        modifier = Modifier.testTag("top_bar_menu_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Menu,
+                                            contentDescription = "Open Navigation Menu",
+                                            tint = CassateColors.InkPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    NaasirMusicLogo(
+                                        size = 28.dp,
+                                        animatedWavePulse = true,
+                                        glowIntensity = 0.45f
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Naasir Music",
+                                        color = CassateColors.InkPrimary,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!showBottomBar) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CassateTactileSquareButton(
+                                            onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+                                            size = 38.dp,
+                                            modifier = Modifier.testTag("now_playing_corner_equalizer_button")
+                                        ) {
+                                            Icon(Icons.Default.GraphicEq, contentDescription = "3D Effects", tint = CassateColors.AmberGlow, modifier = Modifier.size(18.dp))
+                                        }
+                                        CassateTactileSquareButton(
+                                            onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                            size = 38.dp,
+                                            modifier = Modifier.testTag("now_playing_corner_settings_button")
+                                        ) {
+                                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = CassateColors.InkPrimary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (isGlassmorfUi) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                GlassmorfTopCapsuleContainer {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            GlassmorfFrostedOrbButton(
+                                                onClick = {
+                                                    isDrawerOpen = true
+                                                    viewModel.openDrawer()
+                                                },
+                                                size = 40.dp,
+                                                modifier = Modifier.testTag("top_bar_menu_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Menu,
+                                                    contentDescription = "Open Navigation Menu",
+                                                    tint = Color(0xFFA6B2C4),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            NaasirMusicLogo(
+                                                size = 28.dp,
+                                                animatedWavePulse = true,
+                                                glowIntensity = 0.50f
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Naasir Music",
+                                                color = GlassmorfColors.InkPrimary,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (!showBottomBar) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                GlassmorfFrostedOrbButton(
+                                                    onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+                                                    size = 38.dp,
+                                                    glowColor = GlassmorfColors.CrystalCyan,
+                                                    modifier = Modifier.testTag("now_playing_corner_equalizer_button")
+                                                ) {
+                                                    Icon(Icons.Default.GraphicEq, contentDescription = "3D Effects", tint = GlassmorfColors.CrystalCyan, modifier = Modifier.size(18.dp))
+                                                }
+                                                GlassmorfFrostedOrbButton(
+                                                    onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                                    size = 38.dp,
+                                                    isHighlighted = false,
+                                                    modifier = Modifier.testTag("now_playing_corner_settings_button")
+                                                ) {
+                                                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFFA6B2C4), modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else if (isNeonUi) {
                             val neonHeaderTitle = when (uiState.selectedTab) {
                                 AppTab.ALL_SONGS -> "LIBRARY"
@@ -687,13 +1057,11 @@ fun MainScreen(
                             }
                             NeonTopHeader(
                                 title = neonHeaderTitle,
-                                isListenTogetherActive = isListenTogetherActive,
                                 showRightShortcuts = !showBottomBar,
                                 onOpenDrawer = {
                                     isDrawerOpen = true
                                     viewModel.openDrawer()
                                 },
-                                onOpenListenTogether = { isListenTogetherOpen = true },
                                 onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
                             )
                         } else if (!showBottomBar) {
@@ -724,39 +1092,6 @@ fun MainScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
-                                        onClick = { isListenTogetherOpen = true },
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("now_playing_corner_listen_together_button")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Image(
-                                                painter = painterResource(id = R.drawable.ic_listen_together),
-                                                contentDescription = "Listen Together",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(21.dp)
-                                                    .clip(CircleShape)
-                                                    .then(
-                                                        if (isListenTogetherActive) {
-                                                            Modifier.border(1.dp, Color(0xFF10B981), CircleShape)
-                                                        } else Modifier
-                                                    )
-                                            )
-                                            if (isListenTogetherActive) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .align(Alignment.TopEnd)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFF10B981))
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(4.dp))
 
                                     IconButton(
                                         onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
@@ -792,43 +1127,11 @@ fun MainScreen(
                         }
                         },
                         bottomBar = {
-                            val isCloudGuest = cloudState.isJoinedCloud
-                            val isLocalGuest = syncSessionState.isConnectedToHost
-                            val isPartyGuest = viewModel.isPartyGuest() || isCloudGuest || isLocalGuest
-                            val syncedTitle = when {
-                                isCloudGuest && cloudState.syncedTitle.isNotEmpty() -> cloudState.syncedTitle
-                                isLocalGuest && syncSessionState.syncedSongTitle.isNotEmpty() -> syncSessionState.syncedSongTitle
-                                else -> cloudState.syncedTitle.ifEmpty { syncSessionState.syncedSongTitle }
-                            }
-                            val syncedArtist = when {
-                                isCloudGuest && cloudState.syncedArtist.isNotEmpty() -> cloudState.syncedArtist
-                                isLocalGuest && syncSessionState.syncedArtist.isNotEmpty() -> syncSessionState.syncedArtist
-                                else -> "Party Host"
-                            }
-                            val syncedDur = when {
-                                isCloudGuest && cloudState.syncedDurationMs > 0L -> cloudState.syncedDurationMs
-                                isLocalGuest && syncSessionState.syncedDurationMs > 0L -> syncSessionState.syncedDurationMs
-                                else -> uiState.playerState.durationMs.takeIf { it > 0L } ?: 180000L
-                            }
-                            val curGuestSong = uiState.playerState.currentSong
-                            val hasRealLoadedGuestPlayer = isPartyGuest &&
-                                    curGuestSong != null &&
-                                    curGuestSong.id != -999L
-
-                            val partySong = if (isPartyGuest && syncedTitle.isNotEmpty()) {
-                                com.example.model.Song(
-                                    id = uiState.playerState.currentSong?.id ?: -999L,
-                                    title = syncedTitle,
-                                    artist = syncedArtist,
-                                    album = "Listen Together",
-                                    durationMs = syncedDur,
-                                    uri = uiState.playerState.currentSong?.uri ?: android.net.Uri.EMPTY
-                                )
-                            } else null
-                            val activeSong = if (isPartyGuest && partySong != null) partySong else (uiState.playerState.currentSong ?: uiState.songs.firstOrNull())
+                            val activeSong = uiState.playerState.currentSong ?: uiState.songs.firstOrNull()
                             val shouldShowMiniPlayer = activeSong != null && uiState.selectedTab != AppTab.NOW_PLAYING
 
-                            if (shouldShowMiniPlayer || showBottomBar) {
+                            val showBottomBarHere = showBottomBar
+                            if (shouldShowMiniPlayer || showBottomBarHere) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -840,22 +1143,14 @@ fun MainScreen(
                                         MainMiniPlayerHost(
                                             playbackProgressFlow = viewModel.playbackProgress,
                                             activeSong = activeSong,
-                                            hasRealLoadedGuestPlayer = hasRealLoadedGuestPlayer,
-                                            isPartyGuest = isPartyGuest,
-                                            isCloudGuest = isCloudGuest,
-                                            isLocalGuest = isLocalGuest,
-                                            cloudSyncedPosMs = cloudState.syncedPositionMs,
-                                            localSyncedPosMs = syncSessionState.syncedPositionMs,
-                                            syncedDur = syncedDur,
                                             playerState = uiState.playerState,
-                                            effectiveMiniPlaying = when {
-                                                hasRealLoadedGuestPlayer -> uiState.playerState.isPlaying
-                                                isPartyGuest && isCloudGuest -> cloudState.isHostPlaying
-                                                isPartyGuest && isLocalGuest -> syncSessionState.isHostPlaying
-                                                else -> uiState.playerState.isPlaying
-                                            },
+                                            effectiveMiniPlaying = uiState.playerState.isPlaying,
                                             isNeonUi = isNeonUi,
                                             isGreenHive = isGreenHive,
+                                            isAstralUi = isAstralUi,
+                                            isCassateUi = isCassateUi,
+                                            isDualPlayerUi = isDualPlayerUi,
+                                            isGlassmorfUi = isGlassmorfUi,
                                             palettePrimaryAccent = palette.primaryAccent,
                                             customVisualizerText = uiState.customVisualizerText,
                                             showVisualizerText = uiState.showVisualizerText,
@@ -865,18 +1160,42 @@ fun MainScreen(
                                         )
                                     }
 
-                                    // Themed Bottom Navigation Bar (only rendered when showBottomBar is true)
-                                    if (showBottomBar) {
+                                    // Themed Bottom Navigation Bar (only rendered when showBottomBarHere is true)
+                                    if (showBottomBarHere) {
                                         if (isNeonUi) {
                                             NeonBottomNavigationBar(
                                                 selectedTab = uiState.selectedTab,
-                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled || uiState.playerState.equalizerState.isEnabled,
+                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled,
                                                 onSelectTab = { viewModel.selectTab(it) }
                                             )
                                         } else if (isGreenHive) {
                                             GreenHiveBottomNavigationBar(
                                                 selectedTab = uiState.selectedTab,
-                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled || uiState.playerState.equalizerState.isEnabled,
+                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled,
+                                                onSelectTab = { viewModel.selectTab(it) }
+                                            )
+                                        } else if (isAstralUi) {
+                                            AstralBottomNavigationBar(
+                                                selectedTab = uiState.selectedTab,
+                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled,
+                                                onSelectTab = { viewModel.selectTab(it) }
+                                            )
+                                        } else if (isCassateUi) {
+                                            CassateBottomNavigationBar(
+                                                selectedTab = uiState.selectedTab,
+                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled,
+                                                onSelectTab = { viewModel.selectTab(it) }
+                                            )
+                                        } else if (isDualPlayerUi) {
+                                            DualPlayerBottomNavigationBar(
+                                                selectedTab = uiState.selectedTab,
+                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled,
+                                                onSelectTab = { viewModel.selectTab(it) }
+                                            )
+                                        } else if (isGlassmorfUi) {
+                                            GlassmorfBottomNavigationBar(
+                                                selectedTab = uiState.selectedTab,
+                                                hasActiveAudioFx = uiState.playerState.autoRotateEnabled,
                                                 onSelectTab = { viewModel.selectTab(it) }
                                             )
                                         } else {
@@ -913,209 +1232,238 @@ fun MainScreen(
                                             )
                                     )
 
-                                    NavigationBar(
-                                        containerColor = Color.Transparent,
-                                        contentColor = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
-                                        tonalElevation = 0.dp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(72.dp)
-                                            .testTag("main_bottom_nav")
-                                    ) {
-                                        val navItemColors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
-                                            indicatorColor = if (isNeoLight) NeoLightColors.IconBoxSelectedBackground else MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                                            unselectedIconColor = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-
-                                        // Tab 1: Library
-                                        val isLibrarySelected = uiState.selectedTab == AppTab.ALL_SONGS
-                                        NavigationBarItem(
-                                            selected = isLibrarySelected,
-                                            onClick = { viewModel.selectTab(AppTab.ALL_SONGS) },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = Icons.Default.LibraryMusic,
-                                                    contentDescription = "Library",
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "Library",
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Clip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (isLibrarySelected) FontWeight.Bold else FontWeight.Medium,
-                                                        letterSpacing = (-0.2).sp
-                                                    ),
-                                                    color = when {
-                                                        isNeoLight && isLibrarySelected -> NeoLightColors.AccentBlue
-                                                        isNeoLight -> NeoLightColors.InkSecondary
-                                                        isLibrarySelected -> MaterialTheme.colorScheme.primary
-                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                    }
-                                                )
-                                            },
-                                            colors = navItemColors,
+                                    val defaultNavTabs = remember {
+                                        listOf(AppTab.ALL_SONGS, AppTab.NOW_PLAYING, AppTab.SPATIAL_3D, AppTab.SETTINGS)
+                                    }
+                                    val selectedDefaultNavIndex = when (uiState.selectedTab) {
+                                        AppTab.ALL_SONGS -> 0
+                                        AppTab.NOW_PLAYING -> 1
+                                        AppTab.SPATIAL_3D, AppTab.EQUALIZER -> 2
+                                        AppTab.SETTINGS -> 3
+                                        else -> -1
+                                    }
+                                    DraggableNavGlowPillContainer(
+                                        tabs = defaultNavTabs,
+                                        selectedIndex = selectedDefaultNavIndex,
+                                        onSelectTab = { viewModel.selectTab(it) },
+                                        pillGlowColor = if (isNeoLight) NeoLightColors.AccentBlue else palette.primaryAccent,
+                                        pillSecondaryGlowColor = if (isNeoLight) NeoLightColors.LightBlueOutlineActive else palette.secondaryAccent,
+                                        pillFillColor = if (isNeoLight) {
+                                            NeoLightColors.IconBoxSelectedBackground
+                                        } else {
+                                            palette.primaryAccent.copy(alpha = 0.20f)
+                                        },
+                                        pillBorderColor = if (isNeoLight) {
+                                            NeoLightColors.LightBlueOutlineActive.copy(alpha = 0.85f)
+                                        } else {
+                                            palette.primaryAccent.copy(alpha = 0.72f)
+                                        },
+                                        horizontalPadding = 0.dp
+                                    ) { dragHoverIndex ->
+                                        NavigationBar(
+                                            containerColor = Color.Transparent,
+                                            contentColor = if (isNeoLight) NeoLightColors.InkPrimary else MaterialTheme.colorScheme.onSurface,
+                                            tonalElevation = 0.dp,
                                             modifier = Modifier
-                                                .springBounce(
-                                                    shadowColor = palette.primaryAccent,
-                                                    pressedScale = 0.90f,
-                                                    restingGlowAlpha = if (isLibrarySelected) 0.16f else 0f,
-                                                    pressedGlowAlpha = 0.42f,
-                                                    glowSpreadDp = 6.dp,
-                                                    cornerRadiusDp = 14.dp
-                                                )
-                                                .testTag("nav_tab_library")
-                                        )
+                                                .fillMaxWidth()
+                                                .height(72.dp)
+                                                .testTag("main_bottom_nav")
+                                        ) {
+                                            val navItemColors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = if (isNeoLight) NeoLightColors.AccentBlue else MaterialTheme.colorScheme.primary,
+                                                indicatorColor = Color.Transparent,
+                                                unselectedIconColor = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = if (isNeoLight) NeoLightColors.InkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
 
-                                        // Tab 2: Now Playing
-                                        val isNowPlayingSelected = uiState.selectedTab == AppTab.NOW_PLAYING
-                                        NavigationBarItem(
-                                            selected = isNowPlayingSelected,
-                                            onClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = Icons.Default.PlayCircle,
-                                                    contentDescription = "Now Playing",
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "Now Playing",
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Clip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (isNowPlayingSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        letterSpacing = (-0.2).sp
-                                                    ),
-                                                    color = when {
-                                                        isNeoLight && isNowPlayingSelected -> NeoLightColors.AccentBlue
-                                                        isNeoLight -> NeoLightColors.InkSecondary
-                                                        isNowPlayingSelected -> MaterialTheme.colorScheme.primary
-                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                    }
-                                                )
-                                            },
-                                            colors = navItemColors,
-                                            modifier = Modifier
-                                                .springBounce(
-                                                    shadowColor = palette.primaryAccent,
-                                                    pressedScale = 0.90f,
-                                                    restingGlowAlpha = if (isNowPlayingSelected) 0.16f else 0f,
-                                                    pressedGlowAlpha = 0.42f,
-                                                    glowSpreadDp = 6.dp,
-                                                    cornerRadiusDp = 14.dp
-                                                )
-                                                .testTag("nav_tab_now_playing")
-                                        )
-
-                                        // Tab 3: 3D Effects (with 13-Band Equalizer & Spatial Audio FX)
-                                        val isSpatialSelected = uiState.selectedTab == AppTab.SPATIAL_3D || uiState.selectedTab == AppTab.EQUALIZER
-                                        NavigationBarItem(
-                                            selected = isSpatialSelected,
-                                            onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
-                                            icon = {
-                                                BadgedBox(
-                                                    badge = {
-                                                        if (uiState.playerState.autoRotateEnabled || uiState.playerState.equalizerState.isEnabled) {
-                                                            Badge(
-                                                                containerColor = palette.secondaryAccent,
-                                                                modifier = Modifier.size(6.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                ) {
+                                            // Tab 1: Library
+                                            val isLibrarySelected = uiState.selectedTab == AppTab.ALL_SONGS || dragHoverIndex == 0
+                                            NavigationBarItem(
+                                                selected = isLibrarySelected,
+                                                onClick = { viewModel.selectTab(AppTab.ALL_SONGS) },
+                                                icon = {
                                                     Icon(
-                                                        imageVector = Icons.Default.SurroundSound,
-                                                        contentDescription = "3D Effects",
+                                                        imageVector = Icons.Default.LibraryMusic,
+                                                        contentDescription = "Library",
                                                         modifier = Modifier.size(24.dp)
                                                     )
-                                                }
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "3D Effects",
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Clip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (isSpatialSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        letterSpacing = (-0.2).sp
-                                                    ),
-                                                    color = when {
-                                                        isNeoLight && isSpatialSelected -> NeoLightColors.AccentBlue
-                                                        isNeoLight -> NeoLightColors.InkSecondary
-                                                        isSpatialSelected -> MaterialTheme.colorScheme.primary
-                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                    }
-                                                )
-                                            },
-                                            colors = navItemColors,
-                                            modifier = Modifier
-                                                .springBounce(
-                                                    shadowColor = palette.secondaryAccent,
-                                                    pressedScale = 0.90f,
-                                                    restingGlowAlpha = if (isSpatialSelected) 0.16f else 0f,
-                                                    pressedGlowAlpha = 0.42f,
-                                                    glowSpreadDp = 6.dp,
-                                                    cornerRadiusDp = 14.dp
-                                                )
-                                                .testTag("nav_tab_spatial_3d")
-                                        )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = "Library",
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Clip,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = if (isLibrarySelected) FontWeight.Bold else FontWeight.Medium,
+                                                            letterSpacing = (-0.2).sp
+                                                        ),
+                                                        color = when {
+                                                            isNeoLight && isLibrarySelected -> NeoLightColors.AccentBlue
+                                                            isNeoLight -> NeoLightColors.InkSecondary
+                                                            isLibrarySelected -> MaterialTheme.colorScheme.primary
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                },
+                                                colors = navItemColors,
+                                                modifier = Modifier
+                                                    .springBounce(
+                                                        shadowColor = palette.primaryAccent,
+                                                        pressedScale = 0.90f,
+                                                        restingGlowAlpha = if (isLibrarySelected) 0.16f else 0f,
+                                                        pressedGlowAlpha = 0.42f,
+                                                        glowSpreadDp = 6.dp,
+                                                        cornerRadiusDp = 14.dp
+                                                    )
+                                                    .testTag("nav_tab_library")
+                                            )
 
-                                        // Tab 5: Settings
-                                        val isSettingsSelected = uiState.selectedTab == AppTab.SETTINGS
-                                        NavigationBarItem(
-                                            selected = isSettingsSelected,
-                                            onClick = { viewModel.selectTab(AppTab.SETTINGS) },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = Icons.Default.Settings,
-                                                    contentDescription = "Settings",
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "Settings",
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Clip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = if (isSettingsSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        letterSpacing = (-0.2).sp
-                                                    ),
-                                                    color = when {
-                                                        isNeoLight && isSettingsSelected -> NeoLightColors.AccentBlue
-                                                        isNeoLight -> NeoLightColors.InkSecondary
-                                                        isSettingsSelected -> MaterialTheme.colorScheme.primary
-                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            // Tab 2: Now Playing
+                                            val isNowPlayingSelected = uiState.selectedTab == AppTab.NOW_PLAYING || dragHoverIndex == 1
+                                            NavigationBarItem(
+                                                selected = isNowPlayingSelected,
+                                                onClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayCircle,
+                                                        contentDescription = "Now Playing",
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = "Now Playing",
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Clip,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = if (isNowPlayingSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            letterSpacing = (-0.2).sp
+                                                        ),
+                                                        color = when {
+                                                            isNeoLight && isNowPlayingSelected -> NeoLightColors.AccentBlue
+                                                            isNeoLight -> NeoLightColors.InkSecondary
+                                                            isNowPlayingSelected -> MaterialTheme.colorScheme.primary
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                },
+                                                colors = navItemColors,
+                                                modifier = Modifier
+                                                    .springBounce(
+                                                        shadowColor = palette.primaryAccent,
+                                                        pressedScale = 0.90f,
+                                                        restingGlowAlpha = if (isNowPlayingSelected) 0.16f else 0f,
+                                                        pressedGlowAlpha = 0.42f,
+                                                        glowSpreadDp = 6.dp,
+                                                        cornerRadiusDp = 14.dp
+                                                    )
+                                                    .testTag("nav_tab_now_playing")
+                                            )
+
+                                            // Tab 3: 3D Effects (360° Spatial Rotation)
+                                            val isSpatialSelected = uiState.selectedTab == AppTab.SPATIAL_3D || uiState.selectedTab == AppTab.EQUALIZER || dragHoverIndex == 2
+                                            NavigationBarItem(
+                                                selected = isSpatialSelected,
+                                                onClick = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+                                                icon = {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            if (uiState.playerState.autoRotateEnabled) {
+                                                                Badge(
+                                                                    containerColor = palette.secondaryAccent,
+                                                                    modifier = Modifier.size(6.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.SurroundSound,
+                                                            contentDescription = "3D Effects",
+                                                            modifier = Modifier.size(24.dp)
+                                                        )
                                                     }
-                                                )
-                                            },
-                                            colors = navItemColors,
-                                            modifier = Modifier
-                                                .springBounce(
-                                                    shadowColor = palette.primaryAccent,
-                                                    pressedScale = 0.90f,
-                                                    restingGlowAlpha = if (isSettingsSelected) 0.16f else 0f,
-                                                    pressedGlowAlpha = 0.42f,
-                                                    glowSpreadDp = 6.dp,
-                                                    cornerRadiusDp = 14.dp
-                                                )
-                                                .testTag("nav_tab_settings")
-                                        )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = "3D Effects",
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Clip,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = if (isSpatialSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            letterSpacing = (-0.2).sp
+                                                        ),
+                                                        color = when {
+                                                            isNeoLight && isSpatialSelected -> NeoLightColors.AccentBlue
+                                                            isNeoLight -> NeoLightColors.InkSecondary
+                                                            isSpatialSelected -> MaterialTheme.colorScheme.primary
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                },
+                                                colors = navItemColors,
+                                                modifier = Modifier
+                                                    .springBounce(
+                                                        shadowColor = palette.secondaryAccent,
+                                                        pressedScale = 0.90f,
+                                                        restingGlowAlpha = if (isSpatialSelected) 0.16f else 0f,
+                                                        pressedGlowAlpha = 0.42f,
+                                                        glowSpreadDp = 6.dp,
+                                                        cornerRadiusDp = 14.dp
+                                                    )
+                                                    .testTag("nav_tab_spatial_3d")
+                                            )
+
+                                            // Tab 5: Settings
+                                            val isSettingsSelected = uiState.selectedTab == AppTab.SETTINGS || dragHoverIndex == 3
+                                            NavigationBarItem(
+                                                selected = isSettingsSelected,
+                                                onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Settings,
+                                                        contentDescription = "Settings",
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = "Settings",
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Clip,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = if (isSettingsSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            letterSpacing = (-0.2).sp
+                                                        ),
+                                                        color = when {
+                                                            isNeoLight && isSettingsSelected -> NeoLightColors.AccentBlue
+                                                            isNeoLight -> NeoLightColors.InkSecondary
+                                                            isSettingsSelected -> MaterialTheme.colorScheme.primary
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                },
+                                                colors = navItemColors,
+                                                modifier = Modifier
+                                                    .springBounce(
+                                                        shadowColor = palette.primaryAccent,
+                                                        pressedScale = 0.90f,
+                                                        restingGlowAlpha = if (isSettingsSelected) 0.16f else 0f,
+                                                        pressedGlowAlpha = 0.42f,
+                                                        glowSpreadDp = 6.dp,
+                                                        cornerRadiusDp = 14.dp
+                                                    )
+                                                    .testTag("nav_tab_settings")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1211,6 +1559,126 @@ fun MainScreen(
                                         onSetCustomAlbumArt = { id, uri -> viewModel.setCustomAlbumArt(id, uri) },
                                         onSetSongLanguage = { id, lang -> viewModel.setSongLanguage(id, lang) }
                                     )
+                                } else if (isAstralUi) {
+                                    AstralLibraryScreen(
+                                        songs = uiState.songs,
+                                        filteredSongs = uiState.filteredSongs,
+                                        sortedSongs = sortedSongs,
+                                        categoryIndex = uiState.categoryIndex,
+                                        currentSong = uiState.playerState.currentSong,
+                                        isPlaying = uiState.playerState.isPlaying,
+                                        isScanning = uiState.isScanning,
+                                        isLoadingLibrary = uiState.isLoadingLibrary,
+                                        searchQuery = uiState.searchQuery,
+                                        hasStoragePermission = uiState.hasStoragePermission,
+                                        favoriteIds = uiState.playerState.favoriteIds,
+                                        activeCategory = uiState.activeCategory,
+                                        categoryEventId = uiState.categoryEventId,
+                                        sortOption = songSortOption,
+                                        onSortOptionSelected = { viewModel.setSongSortOption(it) },
+                                        onSelectCategory = { viewModel.setActiveCategory(it) },
+                                        onSearchChange = { viewModel.updateSearchQuery(it) },
+                                        onSongClick = { song, queueList, isScoped ->
+                                            viewModel.playSong(song, queueSongs = queueList, isScopedQueue = isScoped)
+                                            viewModel.selectTab(AppTab.NOW_PLAYING)
+                                        },
+                                        onShuffleAllClick = { queueList, isScoped ->
+                                            viewModel.playAllShuffled(queueSongs = queueList, isScopedQueue = isScoped)
+                                        },
+                                        onRescanClick = {
+                                            if (uiState.hasStoragePermission) {
+                                                viewModel.scanDeviceAudio(forceRescan = true)
+                                            } else {
+                                                permissionLauncher.launch(permissionsToRequest)
+                                            }
+                                        },
+                                        onRequestPermissionClick = { permissionLauncher.launch(permissionsToRequest) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                        onRenameSong = { id, title, artist -> viewModel.renameSong(id, title, artist) },
+                                        onDeleteSong = { id -> viewModel.deleteSong(id) },
+                                        onSetCustomAlbumArt = { id, uri -> viewModel.setCustomAlbumArt(id, uri) },
+                                        onSetSongLanguage = { id, lang -> viewModel.setSongLanguage(id, lang) }
+                                    )
+                                } else if (isCassateUi) {
+                                    CassateLibraryScreen(
+                                        songs = uiState.songs,
+                                        filteredSongs = uiState.filteredSongs,
+                                        sortedSongs = sortedSongs,
+                                        categoryIndex = uiState.categoryIndex,
+                                        currentSong = uiState.playerState.currentSong,
+                                        isPlaying = uiState.playerState.isPlaying,
+                                        isScanning = uiState.isScanning,
+                                        isLoadingLibrary = uiState.isLoadingLibrary,
+                                        searchQuery = uiState.searchQuery,
+                                        hasStoragePermission = uiState.hasStoragePermission,
+                                        favoriteIds = uiState.playerState.favoriteIds,
+                                        activeCategory = uiState.activeCategory,
+                                        categoryEventId = uiState.categoryEventId,
+                                        sortOption = songSortOption,
+                                        onSortOptionSelected = { viewModel.setSongSortOption(it) },
+                                        onSelectCategory = { viewModel.setActiveCategory(it) },
+                                        onSearchChange = { viewModel.updateSearchQuery(it) },
+                                        onSongClick = { song, queueList, isScoped ->
+                                            viewModel.playSong(song, queueSongs = queueList, isScopedQueue = isScoped)
+                                            viewModel.selectTab(AppTab.NOW_PLAYING)
+                                        },
+                                        onShuffleAllClick = { queueList, isScoped ->
+                                            viewModel.playAllShuffled(queueSongs = queueList, isScopedQueue = isScoped)
+                                        },
+                                        onRescanClick = {
+                                            if (uiState.hasStoragePermission) {
+                                                viewModel.scanDeviceAudio(forceRescan = true)
+                                            } else {
+                                                permissionLauncher.launch(permissionsToRequest)
+                                            }
+                                        },
+                                        onRequestPermissionClick = { permissionLauncher.launch(permissionsToRequest) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                        onRenameSong = { id, title, artist -> viewModel.renameSong(id, title, artist) },
+                                        onDeleteSong = { id -> viewModel.deleteSong(id) },
+                                        onSetCustomAlbumArt = { id, uri -> viewModel.setCustomAlbumArt(id, uri) },
+                                        onSetSongLanguage = { id, lang -> viewModel.setSongLanguage(id, lang) }
+                                    )
+                                } else if (isGlassmorfUi) {
+                                    GlassmorfLibraryScreen(
+                                        songs = uiState.songs,
+                                        filteredSongs = uiState.filteredSongs,
+                                        sortedSongs = sortedSongs,
+                                        categoryIndex = uiState.categoryIndex,
+                                        currentSong = uiState.playerState.currentSong,
+                                        isPlaying = uiState.playerState.isPlaying,
+                                        isScanning = uiState.isScanning,
+                                        isLoadingLibrary = uiState.isLoadingLibrary,
+                                        searchQuery = uiState.searchQuery,
+                                        hasStoragePermission = uiState.hasStoragePermission,
+                                        favoriteIds = uiState.playerState.favoriteIds,
+                                        activeCategory = uiState.activeCategory,
+                                        categoryEventId = uiState.categoryEventId,
+                                        sortOption = songSortOption,
+                                        onSortOptionSelected = { viewModel.setSongSortOption(it) },
+                                        onSelectCategory = { viewModel.setActiveCategory(it) },
+                                        onSearchChange = { viewModel.updateSearchQuery(it) },
+                                        onSongClick = { song, queueList, isScoped ->
+                                            viewModel.playSong(song, queueSongs = queueList, isScopedQueue = isScoped)
+                                            viewModel.selectTab(AppTab.NOW_PLAYING)
+                                        },
+                                        onShuffleAllClick = { queueList, isScoped ->
+                                            viewModel.playAllShuffled(queueSongs = queueList, isScopedQueue = isScoped)
+                                        },
+                                        onRescanClick = {
+                                            if (uiState.hasStoragePermission) {
+                                                viewModel.scanDeviceAudio(forceRescan = true)
+                                            } else {
+                                                permissionLauncher.launch(permissionsToRequest)
+                                            }
+                                        },
+                                        onRequestPermissionClick = { permissionLauncher.launch(permissionsToRequest) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                        onRenameSong = { id, title, artist -> viewModel.renameSong(id, title, artist) },
+                                        onDeleteSong = { id -> viewModel.deleteSong(id) },
+                                        onSetCustomAlbumArt = { id, uri -> viewModel.setCustomAlbumArt(id, uri) },
+                                        onSetSongLanguage = { id, lang -> viewModel.setSongLanguage(id, lang) }
+                                    )
                                 } else {
                                     LibraryScreen(
                                         songs = uiState.songs,
@@ -1257,70 +1725,17 @@ fun MainScreen(
                             }
 
                             AppTab.NOW_PLAYING -> {
-                                val isCloudGuestNP = cloudState.isJoinedCloud
-                                val isLocalGuestNP = syncSessionState.isConnectedToHost
-                                val isPartyGuestNowPlaying = viewModel.isPartyGuest() || isCloudGuestNP || isLocalGuestNP
-                                val syncedTitleNP = when {
-                                    isCloudGuestNP && cloudState.syncedTitle.isNotEmpty() -> cloudState.syncedTitle
-                                    isLocalGuestNP && syncSessionState.syncedSongTitle.isNotEmpty() -> syncSessionState.syncedSongTitle
-                                    else -> cloudState.syncedTitle.ifEmpty { syncSessionState.syncedSongTitle }
-                                }
-                                val syncedArtistNP = when {
-                                    isCloudGuestNP && cloudState.syncedArtist.isNotEmpty() -> cloudState.syncedArtist
-                                    isLocalGuestNP && syncSessionState.syncedArtist.isNotEmpty() -> syncSessionState.syncedArtist
-                                    else -> "Party Host"
-                                }
-                                val syncedDurNP = when {
-                                    isCloudGuestNP && cloudState.syncedDurationMs > 0L -> cloudState.syncedDurationMs
-                                    isLocalGuestNP && syncSessionState.syncedDurationMs > 0L -> syncSessionState.syncedDurationMs
-                                    else -> uiState.playerState.durationMs.takeIf { it > 0L } ?: 180000L
-                                }
-                                val curGuestSongNP = uiState.playerState.currentSong
-                                val hasRealLoadedPlayerNP = isPartyGuestNowPlaying &&
-                                        curGuestSongNP != null &&
-                                        curGuestSongNP.id != -999L
-
-                                val effectiveSong = if (isPartyGuestNowPlaying && syncedTitleNP.isNotEmpty()) {
-                                    com.example.model.Song(
-                                        id = uiState.playerState.currentSong?.id ?: -999L,
-                                        title = syncedTitleNP,
-                                        artist = syncedArtistNP,
-                                        album = "Listen Together",
-                                        durationMs = syncedDurNP,
-                                        uri = uiState.playerState.currentSong?.uri ?: android.net.Uri.EMPTY
-                                    )
-                                } else uiState.playerState.currentSong
-
-                                val effectiveIsPlaying = when {
-                                    hasRealLoadedPlayerNP -> uiState.playerState.isPlaying
-                                    isPartyGuestNowPlaying && isCloudGuestNP -> cloudState.isHostPlaying
-                                    isPartyGuestNowPlaying && isLocalGuestNP -> syncSessionState.isHostPlaying
-                                    else -> uiState.playerState.isPlaying
-                                }
-
-                                val partyStatusText = if (isPartyGuestNowPlaying) {
-                                    if (isCloudGuestNP) {
-                                        "${cloudState.syncQualityLabel} • Host Control"
-                                    } else {
-                                        "Wi-Fi Direct • Host Control"
-                                    }
-                                } else ""
-
                                 MainNowPlayingHost(
                                     uiState = uiState,
                                     palette = palette,
                                     isNeonUi = isNeonUi,
                                     isGreenHive = isGreenHive,
-                                    effectiveSong = effectiveSong,
-                                    effectiveIsPlaying = effectiveIsPlaying,
-                                    hasRealLoadedPlayerNP = hasRealLoadedPlayerNP,
-                                    isPartyGuestNowPlaying = isPartyGuestNowPlaying,
-                                    isCloudGuestNP = isCloudGuestNP,
-                                    isLocalGuestNP = isLocalGuestNP,
-                                    syncedDurNP = syncedDurNP,
-                                    cloudSyncedPositionMs = cloudState.syncedPositionMs,
-                                    localSyncedPositionMs = syncSessionState.syncedPositionMs,
-                                    partyStatusText = partyStatusText,
+                                    isAstralUi = isAstralUi,
+                                    isCassateUi = isCassateUi,
+                                    isDualPlayerUi = isDualPlayerUi,
+                                    isGlassmorfUi = isGlassmorfUi,
+                                    effectiveSong = uiState.playerState.currentSong,
+                                    effectiveIsPlaying = uiState.playerState.isPlaying,
                                     showBottomBar = showBottomBar,
                                     isSeekBarWavy = isSeekBarWavy,
                                     handleMinimizeNowPlaying = handleMinimizeNowPlaying,
@@ -1328,7 +1743,6 @@ fun MainScreen(
                                         isDrawerOpen = true
                                         viewModel.openDrawer()
                                     },
-                                    onOpenPartyControls = { isListenTogetherOpen = true },
                                     viewModel = viewModel
                                 )
                             }
@@ -1344,59 +1758,15 @@ fun MainScreen(
                                         viewModel.selectTab(AppTab.ALL_SONGS)
                                     }
                                 },
-                                onSetEqualizerEnabled = { viewModel.setEqualizerEnabled(it) },
-                                onSelectEqualizerPreset = { viewModel.setEqualizerPreset(it) },
-                                onSetEqualizerBandGain = { band, gain -> viewModel.setEqualizerBandGain(band, gain) },
-                                onSetEqualizerPreAmp = { viewModel.setEqualizerPreAmp(it) },
-                                onSetEqualizerBassPunch = { viewModel.setEqualizerBassPunch(it) },
-                                onSetEqualizerTrebleSparkle = { viewModel.setEqualizerTrebleSparkle(it) },
-                                onSetReverbMaster = { viewModel.setReverbMaster(it) },
-                                onSetReverbWetDryMix = { viewModel.setReverbWetDryMix(it) },
-                                onSetReverbDecayTime = { viewModel.setReverbDecayTime(it) },
-                                onSetReverbPreset = { viewModel.setReverbPreset(it) },
                                 onSetRotationMaster = { viewModel.setAutoRotateEnabled(it) },
                                 onSetRotationSpeedMultiplier = { viewModel.setRotationSpeedMultiplier(it) },
                                 onSetRotationDirection = { viewModel.setAutoRotateDirection(it) },
-                                onSetVirtualizerMaster = { viewModel.setVirtualizerMaster(it) },
-                                onSetVirtualizerStrength = { viewModel.setVirtualizerStrength(it) },
-                                onSetVirtualizerMode = { viewModel.setVirtualizerMode(it) },
-                                onSetDpsMaster = { viewModel.setDpsMaster(it) },
-                                onSetDpsProfile = { viewModel.setDpsProfile(it) },
-                                onSetDpsBassBoost = { viewModel.setDpsBassBoost(it) },
-                                onSetDpsClarity = { viewModel.setDpsClarity(it) },
                                 onToggleAutoRotate = { viewModel.setAutoRotateEnabled(it) },
                                 onSetAutoRotateSpeed = { viewModel.setAutoRotateSpeed(it) },
                                 onSetDirection = { viewModel.setAutoRotateDirection(it) },
                                 onSetStereoWidth = { viewModel.setStereoWidth(it) },
                                 onToggleRandomRotation = { viewModel.setRandomRotationEnabled(it) },
                                 onSetManualPan = { viewModel.setManualPan(it) },
-                                onSetVirtualizer = { enabled, strength -> viewModel.setVirtualizer(enabled, strength) },
-                                onSetBassBoost = { enabled, strength -> viewModel.setBassBoost(enabled, strength) },
-                                onSetEnvironment = { viewModel.setSpatialEnvironment(it) },
-                                onSetSoundstageDistance = { viewModel.setSoundstageDistance(it) },
-                                onSetElevation = { viewModel.setElevation(it) },
-                                onSetHeadShadow = { viewModel.setHeadShadow(it) },
-                                onSetBinauralWidener = { viewModel.setBinauralWidener(it) },
-                                onSetDelayEnabled = { viewModel.setDelayEnabled(it) },
-                                onSetDelayTimeMs = { viewModel.setDelayTimeMs(it) },
-                                onSetDelayFeedbackPercent = { viewModel.setDelayFeedbackPercent(it) },
-                                onSetDelayMixPercent = { viewModel.setDelayMixPercent(it) },
-                                onSetNaasir3dEnabled = { viewModel.setNaasir3dEnabled(it) },
-                                onSelectNaasir3dPreset = { viewModel.setNaasir3dPreset(it) },
-                                onSetNaasir3dDamp = { viewModel.setNaasir3dDamp(it) },
-                                onSetNaasir3dFilter = { viewModel.setNaasir3dFilter(it) },
-                                onSetNaasir3dFade = { viewModel.setNaasir3dFade(it) },
-                                onSetNaasir3dPreDelay = { viewModel.setNaasir3dPreDelay(it) },
-                                onSetNaasir3dPreDelayMix = { viewModel.setNaasir3dPreDelayMix(it) },
-                                onSetNaasir3dSize = { viewModel.setNaasir3dSize(it) },
-                                onSetNaasir3dMix = { viewModel.setNaasir3dMix(it) },
-                                onSaveNaasir3dSettings = { viewModel.saveNaasir3dSettings() },
-                                onResetNaasir3dDefaults = { viewModel.resetNaasir3dDefaults() },
-                                initialSubScreen = if (isNeonUi && uiState.selectedTab == AppTab.EQUALIZER) {
-                                    SpatialSubScreen.EQUALIZER_13_BAND
-                                } else {
-                                    null
-                                },
                                 orbitTelemetryFlow = viewModel.orbitTelemetry
                             )
                         }
@@ -1429,14 +1799,9 @@ fun MainScreen(
                                 onSetEdgeLightingMusicReactive = { viewModel.setEdgeLightingMusicReactive(it) },
                                 onToggleVisualizer = { viewModel.toggleVisualizer() },
                                 onSelectVisualizerEffect = { viewModel.selectVisualizerEffect(it) },
-                                onNavigateToEqualizer = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                 onNavigateToSpatial = { viewModel.selectTab(AppTab.SPATIAL_3D) },
                                 onToggleAutoRotate = { viewModel.setAutoRotateEnabled(it) },
                                 onSetAutoRotateSpeed = { viewModel.setAutoRotateSpeed(it) },
-                                onToggleEqualizer = { viewModel.setEqualizerEnabled(it) },
-                                onSelectEqualizerPreset = { viewModel.setEqualizerPreset(it) },
-                                onSetBassPunch = { viewModel.setEqualizerBassPunch(it) },
-                                onSetTrebleSparkle = { viewModel.setEqualizerTrebleSparkle(it) },
                                 onRescanLibrary = { viewModel.scanDeviceAudio(forceRescan = true) },
                                 onResetAudioSettings = { viewModel.resetAudioSettings() },
                                 onClearAllFavorites = { viewModel.clearAllFavorites() },
@@ -1465,14 +1830,6 @@ fun MainScreen(
                                 onSetPlaybackSpeed = { viewModel.setPlaybackSpeed(it) },
                                 playbackPitch = uiState.playerState.playbackPitch,
                                 onSetPlaybackPitch = { viewModel.setPlaybackPitch(it) },
-                                onSetDvcEnabled = { viewModel.setDvcEnabled(it) },
-                                onSetDvcHeadroomDb = { viewModel.setDvcHeadroomDb(it) },
-                                onSet64BitAudioEngineEnabled = { viewModel.set64BitAudioEngineEnabled(it) },
-                                onSetAaudioEngineEnabled = { viewModel.setAaudioEngineEnabled(it) },
-                                onSetBypassMixer = { viewModel.setBypassMixer(it) },
-                                onSetAaudioBufferMultiplier = { viewModel.setAaudioBufferMultiplier(it) },
-                                onSetOboeExclusiveMode = { viewModel.setOboeExclusiveMode(it) },
-                                onSetBitPerfectOutput = { viewModel.setBitPerfectOutput(it) },
                                 albumArtStyle = uiState.albumArtStyle,
                                 onSetAlbumArtStyle = { viewModel.setAlbumArtStyle(it) },
                                 spinningVinyl = uiState.spinningVinyl,
@@ -1501,7 +1858,11 @@ fun MainScreen(
                                 appButtonStyleSettings = uiState.appButtonStyleSettings,
                                 onUpdateAppButtonStyleSettings = { viewModel.updateAppButtonStyleSettings(it) },
                                 onApplyButtonStylePreset = { viewModel.applyButtonStylePreset(it) },
-                                onResetAppButtonStyleSettings = { viewModel.resetAppButtonStyleSettings() }
+                                onResetAppButtonStyleSettings = { viewModel.resetAppButtonStyleSettings() },
+                                orbitalWaveSettings = uiState.orbitalWaveSettings,
+                                onUpdateOrbitalWaveSettings = { viewModel.setOrbitalWaveSettings(it) },
+                                navPillSettings = uiState.navPillSettings,
+                                onUpdateNavPillSettings = { viewModel.setNavPillSettings(it) }
                             )
                         }
                     }
@@ -1589,11 +1950,6 @@ fun MainScreen(
                                     isDrawerOpen = false
                                     viewModel.closeDrawer()
                                 },
-                                onOpenListenTogether = {
-                                    isDrawerOpen = false
-                                    viewModel.closeDrawer()
-                                    isListenTogetherOpen = true
-                                },
                                 smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
                                 onToggleSmartShuffle = { viewModel.setSmartShuffleEnabled(it) },
                                 springBounceEnabled = uiState.springBounceEnabled,
@@ -1621,10 +1977,113 @@ fun MainScreen(
                                     isDrawerOpen = false
                                     viewModel.closeDrawer()
                                 },
-                                onOpenListenTogether = {
+                                smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
+                                onToggleSmartShuffle = { viewModel.setSmartShuffleEnabled(it) },
+                                springBounceEnabled = uiState.springBounceEnabled,
+                                onToggleSpringBounce = { viewModel.setSpringBounceEnabled(it) },
+                                clickAnimationStyleName = uiState.clickAnimationStyle.title
+                            )
+                        } else if (isAstralUi) {
+                            AstralSideNavigationDrawerContent(
+                                totalSongsCount = uiState.songs.size,
+                                activeCategory = uiState.activeCategory,
+                                onSelectCategory = { category ->
                                     isDrawerOpen = false
                                     viewModel.closeDrawer()
-                                    isListenTogetherOpen = true
+                                    viewModel.setActiveCategory(category)
+                                    if (uiState.selectedTab != AppTab.ALL_SONGS) {
+                                        viewModel.selectTab(AppTab.ALL_SONGS)
+                                    }
+                                },
+                                onNavigateSettings = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.selectTab(AppTab.SETTINGS)
+                                },
+                                onCloseDrawer = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                },
+                                smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
+                                onToggleSmartShuffle = { viewModel.setSmartShuffleEnabled(it) },
+                                springBounceEnabled = uiState.springBounceEnabled,
+                                onToggleSpringBounce = { viewModel.setSpringBounceEnabled(it) },
+                                clickAnimationStyleName = uiState.clickAnimationStyle.title
+                            )
+                        } else if (isCassateUi) {
+                            CassateSideNavigationDrawerContent(
+                                totalSongsCount = uiState.songs.size,
+                                activeCategory = uiState.activeCategory,
+                                onSelectCategory = { category ->
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.setActiveCategory(category)
+                                    if (uiState.selectedTab != AppTab.ALL_SONGS) {
+                                        viewModel.selectTab(AppTab.ALL_SONGS)
+                                    }
+                                },
+                                onNavigateSettings = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.selectTab(AppTab.SETTINGS)
+                                },
+                                onCloseDrawer = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                },
+                                smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
+                                onToggleSmartShuffle = { viewModel.setSmartShuffleEnabled(it) },
+                                springBounceEnabled = uiState.springBounceEnabled,
+                                onToggleSpringBounce = { viewModel.setSpringBounceEnabled(it) },
+                                clickAnimationStyleName = uiState.clickAnimationStyle.title
+                            )
+                        } else if (isDualPlayerUi) {
+                            DualPlayerSideNavigationDrawerContent(
+                                totalSongsCount = uiState.songs.size,
+                                activeCategory = uiState.activeCategory,
+                                onSelectCategory = { category ->
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.setActiveCategory(category)
+                                    if (uiState.selectedTab != AppTab.ALL_SONGS) {
+                                        viewModel.selectTab(AppTab.ALL_SONGS)
+                                    }
+                                },
+                                onNavigateSettings = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.selectTab(AppTab.SETTINGS)
+                                },
+                                onCloseDrawer = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                },
+                                smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
+                                onToggleSmartShuffle = { viewModel.setSmartShuffleEnabled(it) },
+                                springBounceEnabled = uiState.springBounceEnabled,
+                                onToggleSpringBounce = { viewModel.setSpringBounceEnabled(it) },
+                                clickAnimationStyleName = uiState.clickAnimationStyle.title
+                            )
+                        } else if (isGlassmorfUi) {
+                            GlassmorfSideNavigationDrawerContent(
+                                totalSongsCount = uiState.songs.size,
+                                activeCategory = uiState.activeCategory,
+                                onSelectCategory = { category ->
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.setActiveCategory(category)
+                                    if (uiState.selectedTab != AppTab.ALL_SONGS) {
+                                        viewModel.selectTab(AppTab.ALL_SONGS)
+                                    }
+                                },
+                                onNavigateSettings = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
+                                    viewModel.selectTab(AppTab.SETTINGS)
+                                },
+                                onCloseDrawer = {
+                                    isDrawerOpen = false
+                                    viewModel.closeDrawer()
                                 },
                                 smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
                                 onToggleSmartShuffle = { viewModel.setSmartShuffleEnabled(it) },
@@ -1653,11 +2112,6 @@ fun MainScreen(
                                     isDrawerOpen = false
                                     viewModel.closeDrawer()
                                 },
-                                onOpenListenTogether = {
-                                    isDrawerOpen = false
-                                    viewModel.closeDrawer()
-                                    isListenTogetherOpen = true
-                                },
                                 isCosmicOrbit = false,
                                 isNeoLight = isNeoLight,
                                 smartShuffleEnabled = uiState.playerState.smartShuffleEnabled,
@@ -1668,19 +2122,6 @@ fun MainScreen(
                             )
                         }
                     }
-                }
-
-                // Listen Together Dialog (rendered at top root layer so it opens on icon click)
-                if (isListenTogetherOpen) {
-                    ListenTogetherDialog(
-                        currentSong = uiState.playerState.currentSong,
-                        isPlaying = uiState.playerState.isPlaying,
-                        onDismissRequest = { isListenTogetherOpen = false },
-                        onNavigateToNowPlaying = {
-                            isListenTogetherOpen = false
-                            viewModel.selectTab(AppTab.NOW_PLAYING)
-                        }
-                    )
                 }
             }
         }
@@ -1700,9 +2141,6 @@ fun NaasirTopBar(
     isNowPlaying: Boolean = false,
     showSettingsGear: Boolean = false,
     showEqualizerIcon: Boolean = true,
-    showListenTogetherIcon: Boolean = true,
-    isListenTogetherActive: Boolean = false,
-    onOpenListenTogether: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpen3dEffects: () -> Unit = {},
@@ -1764,43 +2202,6 @@ fun NaasirTopBar(
                 modifier = Modifier.weight(1f)
             )
 
-            // Listen Together Icon (P2P music sharing) right next to Equalizer icon
-            if (showListenTogetherIcon) {
-                IconButton(
-                    onClick = onOpenListenTogether,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("top_bar_listen_together_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_listen_together),
-                            contentDescription = "Listen Together",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(21.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (isListenTogetherActive) {
-                                        Modifier.border(1.dp, Color(0xFF10B981), CircleShape)
-                                    } else Modifier
-                                )
-                        )
-                        if (isListenTogetherActive) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .align(Alignment.TopEnd)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-            }
-
             // Equalizer Icon: visible across screens so user can access 3D Effects from anywhere
             if (showEqualizerIcon) {
                 IconButton(
@@ -1860,17 +2261,14 @@ fun NaasirTopBar(
 private fun MainMiniPlayerHost(
     playbackProgressFlow: StateFlow<PlaybackProgress>,
     activeSong: com.example.model.Song,
-    hasRealLoadedGuestPlayer: Boolean,
-    isPartyGuest: Boolean,
-    isCloudGuest: Boolean,
-    isLocalGuest: Boolean,
-    cloudSyncedPosMs: Long,
-    localSyncedPosMs: Long,
-    syncedDur: Long,
     playerState: com.example.audio.PlayerState,
     effectiveMiniPlaying: Boolean,
     isNeonUi: Boolean,
     isGreenHive: Boolean,
+    isAstralUi: Boolean,
+    isCassateUi: Boolean,
+    isDualPlayerUi: Boolean,
+    isGlassmorfUi: Boolean,
     palettePrimaryAccent: Color,
     customVisualizerText: String,
     showVisualizerText: Boolean,
@@ -1879,19 +2277,13 @@ private fun MainMiniPlayerHost(
     viewModel: MusicViewModel
 ) {
     val liveProgress by playbackProgressFlow.collectAsStateWithLifecycle()
+    val dualDeckState by viewModel.dualDeckState.collectAsStateWithLifecycle()
     val effectiveMiniDuration = when {
-        hasRealLoadedGuestPlayer && liveProgress.durationMs > 0L -> liveProgress.durationMs
-        isPartyGuest -> syncedDur
         liveProgress.durationMs > 0L -> liveProgress.durationMs
         playerState.durationMs > 0L -> playerState.durationMs
         else -> activeSong.durationMs
     }
-    val effectiveMiniPosition = when {
-        hasRealLoadedGuestPlayer -> liveProgress.positionMs
-        isPartyGuest && isCloudGuest -> cloudSyncedPosMs
-        isPartyGuest && isLocalGuest -> localSyncedPosMs
-        else -> liveProgress.positionMs
-    }
+    val effectiveMiniPosition = liveProgress.positionMs
 
     if (isNeonUi) {
         NeonMiniPlayer(
@@ -1902,7 +2294,14 @@ private fun MainMiniPlayerHost(
             onPlayPauseClick = { viewModel.togglePlayPause() },
             onPreviousClick = { viewModel.playPrevious() },
             onNextClick = { viewModel.playNext() },
-            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) }
+            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+            isFastForwarding = playerState.isFastForwarding,
+            isRewinding = playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isSeekBarWavy = isSeekBarWavy
         )
     } else if (isGreenHive) {
         GreenHiveMiniPlayer(
@@ -1913,7 +2312,87 @@ private fun MainMiniPlayerHost(
             onPlayPauseClick = { viewModel.togglePlayPause() },
             onPreviousClick = { viewModel.playPrevious() },
             onNextClick = { viewModel.playNext() },
-            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) }
+            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+            isFastForwarding = playerState.isFastForwarding,
+            isRewinding = playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isAstralUi) {
+        AstralMiniPlayer(
+            currentSong = activeSong,
+            isPlaying = effectiveMiniPlaying,
+            progressMs = effectiveMiniPosition,
+            durationMs = effectiveMiniDuration,
+            onPlayPauseClick = { viewModel.togglePlayPause() },
+            onPreviousClick = { viewModel.playPrevious() },
+            onNextClick = { viewModel.playNext() },
+            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+            isFastForwarding = playerState.isFastForwarding,
+            isRewinding = playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isCassateUi) {
+        CassateMiniPlayer(
+            currentSong = activeSong,
+            isPlaying = effectiveMiniPlaying,
+            progressMs = effectiveMiniPosition,
+            durationMs = effectiveMiniDuration,
+            onPlayPauseClick = { viewModel.togglePlayPause() },
+            onPreviousClick = { viewModel.playPrevious() },
+            onNextClick = { viewModel.playNext() },
+            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+            isFastForwarding = playerState.isFastForwarding,
+            isRewinding = playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isDualPlayerUi) {
+        DualPlayerMiniPlayer(
+            currentSong = activeSong,
+            isPlaying = effectiveMiniPlaying,
+            deckBIsPlaying = dualDeckState.deckBIsPlaying,
+            progressMs = effectiveMiniPosition,
+            durationMs = effectiveMiniDuration,
+            onPlayPauseClick = { viewModel.dualDeckATogglePlayPause() },
+            onPreviousClick = { viewModel.dualDeckAPrevious() },
+            onNextClick = { viewModel.dualDeckANext() },
+            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+            isFastForwarding = playerState.isFastForwarding,
+            isRewinding = playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isGlassmorfUi) {
+        GlassmorfMiniPlayer(
+            currentSong = activeSong,
+            isPlaying = effectiveMiniPlaying,
+            progressMs = effectiveMiniPosition,
+            durationMs = effectiveMiniDuration,
+            onPlayPauseClick = { viewModel.togglePlayPause() },
+            onPreviousClick = { viewModel.playPrevious() },
+            onNextClick = { viewModel.playNext() },
+            onExpandClick = { viewModel.selectTab(AppTab.NOW_PLAYING) },
+            isFastForwarding = playerState.isFastForwarding,
+            isRewinding = playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isSeekBarWavy = isSeekBarWavy
         )
     } else {
         MiniPlayer(
@@ -1937,7 +2416,6 @@ private fun MainMiniPlayerHost(
             showVisualizerText = showVisualizerText,
             visualizerTextColor = if (visualizerTextColorHex == 0xFF00E5FFL) palettePrimaryAccent else Color(visualizerTextColorHex),
             isCosmicOrbit = false,
-            isPartyGuest = isPartyGuest,
             isSeekBarWavy = isSeekBarWavy
         )
     }
@@ -1949,36 +2427,26 @@ private fun MainNowPlayingHost(
     palette: com.example.model.AppThemePalette,
     isNeonUi: Boolean,
     isGreenHive: Boolean,
+    isAstralUi: Boolean,
+    isCassateUi: Boolean,
+    isDualPlayerUi: Boolean,
+    isGlassmorfUi: Boolean,
     effectiveSong: com.example.model.Song?,
     effectiveIsPlaying: Boolean,
-    hasRealLoadedPlayerNP: Boolean,
-    isPartyGuestNowPlaying: Boolean,
-    isCloudGuestNP: Boolean,
-    isLocalGuestNP: Boolean,
-    syncedDurNP: Long,
-    cloudSyncedPositionMs: Long,
-    localSyncedPositionMs: Long,
-    partyStatusText: String,
     showBottomBar: Boolean,
     isSeekBarWavy: Boolean,
     handleMinimizeNowPlaying: () -> Unit,
     onOpenDrawer: () -> Unit,
-    onOpenPartyControls: () -> Unit,
     viewModel: MusicViewModel
 ) {
     val liveProgress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    val volumeLevel by viewModel.volumeLevel.collectAsStateWithLifecycle()
+    val dualDeckState by viewModel.dualDeckState.collectAsStateWithLifecycle()
     val effectiveDuration = when {
-        hasRealLoadedPlayerNP && liveProgress.durationMs > 0L -> liveProgress.durationMs
-        isPartyGuestNowPlaying -> syncedDurNP
         liveProgress.durationMs > 0L -> liveProgress.durationMs
         else -> uiState.playerState.durationMs
     }
-    val effectivePosition = when {
-        hasRealLoadedPlayerNP -> liveProgress.positionMs
-        isPartyGuestNowPlaying && isCloudGuestNP -> cloudSyncedPositionMs
-        isPartyGuestNowPlaying && isLocalGuestNP -> localSyncedPositionMs
-        else -> liveProgress.positionMs
-    }
+    val effectivePosition = liveProgress.positionMs
 
     val activeNowPlayingSongs = uiState.playbackQueue.ifEmpty { uiState.songs }
     if (isNeonUi) {
@@ -2011,9 +2479,7 @@ private fun MainNowPlayingHost(
                 viewModel.requestScrollToCurrentSong()
                 viewModel.selectTab(AppTab.ALL_SONGS)
             },
-            isPartyGuest = isPartyGuestNowPlaying,
-            partyBadgeText = partyStatusText,
-            onOpenPartyControls = onOpenPartyControls
+            isSeekBarWavy = isSeekBarWavy
         )
     } else if (isGreenHive) {
         GreenHiveNowPlayingScreen(
@@ -2048,13 +2514,171 @@ private fun MainNowPlayingHost(
             onOpenDrawer = onOpenDrawer,
             onOpenEqualizer = { viewModel.selectTab(AppTab.SPATIAL_3D) },
             onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-            isPartyGuest = isPartyGuestNowPlaying,
-            partyBadgeText = partyStatusText,
-            onOpenPartyControls = onOpenPartyControls,
             isBottomBarVisible = showBottomBar,
             isVisualizationEnabled = uiState.greenHiveVisualizationEnabled,
             visualizationStyle = uiState.greenHiveVisualizationStyle,
-            audioSessionId = uiState.playerState.audioSessionId
+            audioSessionId = uiState.playerState.audioSessionId,
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isAstralUi) {
+        AstralNowPlayingScreen(
+            currentSong = effectiveSong,
+            isPlaying = effectiveIsPlaying,
+            currentPositionMs = effectivePosition,
+            durationMs = effectiveDuration,
+            shuffleEnabled = uiState.playerState.shuffleEnabled,
+            repeatMode = uiState.playerState.repeatMode,
+            isFavorite = uiState.playerState.currentSong?.let { uiState.playerState.favoriteIds.contains(it.id) } == true,
+            allSongs = activeNowPlayingSongs,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSeekTo = { viewModel.seekTo(it) },
+            onNext = { viewModel.playNext() },
+            onPrevious = { viewModel.playPrevious() },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavorite(it) },
+            onSongSelect = { song -> viewModel.playSong(song) },
+            onEnsureTrackLoaded = { viewModel.ensureTrackLoaded(autoPlay = false) },
+            onBack = {
+                viewModel.setActiveCategory(LibraryCategory.SONGS)
+                viewModel.requestScrollToCurrentSong()
+                viewModel.selectTab(AppTab.ALL_SONGS)
+            },
+            onOpenDrawer = onOpenDrawer,
+            onOpenEqualizer = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+            isFastForwarding = uiState.playerState.isFastForwarding,
+            isRewinding = uiState.playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isBottomBarVisible = showBottomBar,
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isCassateUi) {
+        CassateNowPlayingScreen(
+            currentSong = effectiveSong,
+            isPlaying = effectiveIsPlaying,
+            currentPositionMs = effectivePosition,
+            durationMs = effectiveDuration,
+            shuffleEnabled = uiState.playerState.shuffleEnabled,
+            repeatMode = uiState.playerState.repeatMode,
+            isFavorite = uiState.playerState.currentSong?.let { uiState.playerState.favoriteIds.contains(it.id) } == true,
+            allSongs = activeNowPlayingSongs,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSeekTo = { viewModel.seekTo(it) },
+            onNext = { viewModel.playNext() },
+            onPrevious = { viewModel.playPrevious() },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavorite(it) },
+            onSongSelect = { song -> viewModel.playSong(song) },
+            onLoadSongPreservingPlayState = { song -> viewModel.loadSongPreservingPlaybackState(song) },
+            onEnsureTrackLoaded = { viewModel.ensureTrackLoaded(autoPlay = false) },
+            onBack = {
+                viewModel.setActiveCategory(LibraryCategory.SONGS)
+                viewModel.requestScrollToCurrentSong()
+                viewModel.selectTab(AppTab.ALL_SONGS)
+            },
+            onOpenDrawer = onOpenDrawer,
+            onOpenEqualizer = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+            isFastForwarding = uiState.playerState.isFastForwarding,
+            isRewinding = uiState.playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isBottomBarVisible = showBottomBar,
+            isSeekBarWavy = isSeekBarWavy
+        )
+    } else if (isDualPlayerUi) {
+        DualPlayerNowPlayingScreen(
+            allSongs = activeNowPlayingSongs,
+            deckASong = effectiveSong,
+            deckAIsPlaying = effectiveIsPlaying,
+            deckAPositionMs = effectivePosition,
+            deckADurationMs = effectiveDuration,
+            deckAShuffleEnabled = uiState.playerState.shuffleEnabled,
+            deckARepeatMode = uiState.playerState.repeatMode,
+            deckAIsFastForwarding = uiState.playerState.isFastForwarding,
+            deckAIsRewinding = uiState.playerState.isRewinding,
+            dualState = dualDeckState,
+            onToggleSyncSameSong = { viewModel.setDualSyncSameSong(it) },
+            onSetDeckADelayMs = { viewModel.setDeckADelayMs(it) },
+            onSetDeckBDelayMs = { viewModel.setDeckBDelayMs(it) },
+            onSetBothDecksDelayMs = { viewModel.setBothDecksDelayMs(it) },
+            onTestDelayedPlay = { viewModel.triggerDualDelayedPlay() },
+            onDeckATogglePlayPause = { viewModel.dualDeckATogglePlayPause() },
+            onDeckASeekTo = { viewModel.dualDeckASeekTo(it) },
+            onDeckANext = { viewModel.dualDeckANext() },
+            onDeckAPrevious = { viewModel.dualDeckAPrevious() },
+            onDeckAToggleShuffle = { viewModel.toggleShuffle() },
+            onDeckACycleRepeat = { viewModel.cycleRepeatMode() },
+            onDeckASelectSong = { song -> viewModel.dualDeckASelectSong(song, autoPlay = true) },
+            onDeckAStartFastForward = { viewModel.startFastForward() },
+            onDeckAStopFastForward = { viewModel.stopFastForward() },
+            onDeckAStartRewind = { viewModel.startRewind() },
+            onDeckAStopRewind = { viewModel.stopRewind() },
+            onDeckBTogglePlayPause = { viewModel.dualDeckBTogglePlayPause() },
+            onDeckBSeekTo = { viewModel.dualDeckBSeekTo(it) },
+            onDeckBNext = { viewModel.dualDeckBNext() },
+            onDeckBPrevious = { viewModel.dualDeckBPrevious() },
+            onDeckBToggleShuffle = { viewModel.dualDeckBToggleShuffle() },
+            onDeckBCycleRepeat = { viewModel.dualDeckBCycleRepeat() },
+            onDeckBSelectSong = { song -> viewModel.dualDeckBSelectSong(song, autoPlay = true) },
+            onDeckBStartFastForward = { viewModel.dualDeckBStartFastForward() },
+            onDeckBStopFastForward = { viewModel.dualDeckBStopFastForward() },
+            onDeckBStartRewind = { viewModel.dualDeckBStartRewind() },
+            onDeckBStopRewind = { viewModel.dualDeckBStopRewind() },
+            onEnsureTrackLoaded = { viewModel.ensureTrackLoaded(autoPlay = false) },
+            onOpenDrawer = onOpenDrawer,
+            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+            onBack = {
+                viewModel.setActiveCategory(LibraryCategory.SONGS)
+                viewModel.requestScrollToCurrentSong()
+                viewModel.selectTab(AppTab.ALL_SONGS)
+            }
+        )
+    } else if (isGlassmorfUi) {
+        GlassmorfNowPlayingScreen(
+            currentSong = effectiveSong,
+            isPlaying = effectiveIsPlaying,
+            currentPositionMs = effectivePosition,
+            durationMs = effectiveDuration,
+            shuffleEnabled = uiState.playerState.shuffleEnabled,
+            repeatMode = uiState.playerState.repeatMode,
+            isFavorite = uiState.playerState.currentSong?.let { uiState.playerState.favoriteIds.contains(it.id) } == true,
+            allSongs = activeNowPlayingSongs,
+            volumeLevel = volumeLevel,
+            onVolumeUp = { viewModel.adjustVolumeStep(isUp = true, showHud = false) },
+            onVolumeDown = { viewModel.adjustVolumeStep(isUp = false, showHud = false) },
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSeekTo = { viewModel.seekTo(it) },
+            onNext = { viewModel.playNext() },
+            onPrevious = { viewModel.playPrevious() },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavorite(it) },
+            onSongSelect = { song -> viewModel.playSong(song) },
+            onEnsureTrackLoaded = { viewModel.ensureTrackLoaded(autoPlay = false) },
+            onBack = {
+                viewModel.setActiveCategory(LibraryCategory.SONGS)
+                viewModel.requestScrollToCurrentSong()
+                viewModel.selectTab(AppTab.ALL_SONGS)
+            },
+            onOpenDrawer = onOpenDrawer,
+            onOpenEqualizer = { viewModel.selectTab(AppTab.SPATIAL_3D) },
+            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+            isFastForwarding = uiState.playerState.isFastForwarding,
+            isRewinding = uiState.playerState.isRewinding,
+            onStartFastForward = { viewModel.startFastForward() },
+            onStopFastForward = { viewModel.stopFastForward() },
+            onStartRewind = { viewModel.startRewind() },
+            onStopRewind = { viewModel.stopRewind() },
+            isBottomBarVisible = showBottomBar,
+            isSeekBarWavy = isSeekBarWavy
         )
     } else {
         NowPlayingScreen(
@@ -2094,9 +2718,6 @@ private fun MainNowPlayingHost(
                 viewModel.selectTab(AppTab.ALL_SONGS)
             },
             onMinimize = handleMinimizeNowPlaying,
-            isPartyGuest = isPartyGuestNowPlaying,
-            partyBadgeText = partyStatusText,
-            onOpenPartyControls = onOpenPartyControls,
             isSeekBarWavy = isSeekBarWavy
         )
     }
