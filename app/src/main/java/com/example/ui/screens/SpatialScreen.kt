@@ -422,13 +422,16 @@ private fun Studio3DFxContent(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "Poweramp Tone & Output",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = inkSecondary
+                        color = inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     DirectionOptionCard(
                         title = if (fx.limiterEnabled) "Limiter ON" else "Limiter OFF",
@@ -436,7 +439,9 @@ private fun Studio3DFxContent(
                         enabled = true,
                         accentColor = accentColor,
                         compact = true,
-                        modifier = Modifier.testTag("fx_limiter_toggle"),
+                        modifier = Modifier
+                            .width(108.dp)
+                            .testTag("fx_limiter_toggle"),
                         onClick = { onSetFxLimiterEnabled(!fx.limiterEnabled) }
                     )
                 }
@@ -508,15 +513,32 @@ private fun Equalizer10BandContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             EqPreset.selectablePresets.forEach { preset ->
-                DirectionOptionCard(
-                    title = preset.displayName,
-                    selected = fx.eqPreset == preset,
-                    enabled = true,
-                    accentColor = accentColor,
-                    compact = true,
-                    modifier = Modifier.testTag("eq_preset_${preset.name.lowercase()}"),
-                    onClick = { onSelectEqPreset(preset) }
-                )
+                val selected = fx.eqPreset == preset
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (selected) accentColor.copy(alpha = 0.22f)
+                            else inkPrimary.copy(alpha = 0.06f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) accentColor else inkSecondary.copy(alpha = 0.30f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onSelectEqPreset(preset) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("eq_preset_${preset.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = preset.displayName,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) accentColor else inkPrimary,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
