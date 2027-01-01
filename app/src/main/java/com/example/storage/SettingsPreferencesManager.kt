@@ -62,6 +62,21 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_SPATIAL_WIDTH = "key_spatial_width"
         private const val KEY_SPATIAL_RANDOM = "key_spatial_random"
 
+        // 3D Audio DSP & 10-Band EQ Settings
+        private const val KEY_FX_ENABLED = "key_fx_enabled"
+        private const val KEY_FX_SPACE = "key_fx_space"
+        private const val KEY_FX_WIDTH = "key_fx_width"
+        private const val KEY_FX_REVERB = "key_fx_reverb"
+        private const val KEY_FX_ORBIT = "key_fx_orbit"
+        private const val KEY_FX_ECHO = "key_fx_echo"
+        private const val KEY_FX_AQUA = "key_fx_aqua"
+        private const val KEY_FX_PREAMP = "key_fx_preamp"
+        private const val KEY_FX_BASS = "key_fx_bass"
+        private const val KEY_FX_TREBLE = "key_fx_treble"
+        private const val KEY_FX_LIMITER = "key_fx_limiter"
+        private const val KEY_FX_EQ_PRESET = "key_fx_eq_preset"
+        private const val KEY_FX_EQ_BANDS = "key_fx_eq_bands"
+
         // Favorites
         private const val KEY_FAVORITES = "key_favorite_ids"
 
@@ -582,6 +597,59 @@ class SettingsPreferencesManager(context: Context) {
             stereoWidth = width,
             randomRotationEnabled = randomRot
         )
+    }
+
+    // --- 3D AUDIO DSP & 10-BAND EQ SETTINGS ---
+    fun saveAudioFx(fx: com.example.model.AudioFxState) {
+        val clean = fx.normalized()
+        val bandsCsv = clean.eqBandsDb.joinToString(",")
+        prefs.edit()
+            .putBoolean(KEY_FX_ENABLED, clean.enabled)
+            .putString(KEY_FX_SPACE, clean.space.name)
+            .putFloat(KEY_FX_WIDTH, clean.stereoExpand)
+            .putFloat(KEY_FX_REVERB, clean.reverbMix)
+            .putFloat(KEY_FX_ORBIT, clean.orbitIntensity)
+            .putFloat(KEY_FX_ECHO, clean.echoMix)
+            .putFloat(KEY_FX_AQUA, clean.aquaDepth)
+            .putFloat(KEY_FX_PREAMP, clean.preampDb)
+            .putFloat(KEY_FX_BASS, clean.bassDb)
+            .putFloat(KEY_FX_TREBLE, clean.trebleDb)
+            .putBoolean(KEY_FX_LIMITER, clean.limiterEnabled)
+            .putString(KEY_FX_EQ_PRESET, clean.eqPreset.name)
+            .putString(KEY_FX_EQ_BANDS, bandsCsv)
+            .apply()
+    }
+
+    fun loadAudioFx(): com.example.model.AudioFxState {
+        val enabled = prefs.getBoolean(KEY_FX_ENABLED, false)
+        val space = com.example.model.AcousticSpace.fromNameOrDefault(
+            prefs.getString(KEY_FX_SPACE, com.example.model.AcousticSpace.OFF.name)
+        )
+        val eqPreset = com.example.model.EqPreset.fromNameOrDefault(
+            prefs.getString(KEY_FX_EQ_PRESET, com.example.model.EqPreset.FLAT.name)
+        )
+        val rawBands = prefs.getString(KEY_FX_EQ_BANDS, null)
+        val parsedBands = rawBands
+            ?.split(",")
+            ?.mapNotNull { it.trim().toFloatOrNull() }
+            ?.takeIf { it.size == 10 }
+            ?: com.example.model.EqPreset.FLAT.bandsDb
+
+        return com.example.model.AudioFxState(
+            enabled = enabled,
+            space = space,
+            stereoExpand = prefs.getFloat(KEY_FX_WIDTH, 100f),
+            reverbMix = prefs.getFloat(KEY_FX_REVERB, 0f),
+            orbitIntensity = prefs.getFloat(KEY_FX_ORBIT, 0f),
+            echoMix = prefs.getFloat(KEY_FX_ECHO, 0f),
+            aquaDepth = prefs.getFloat(KEY_FX_AQUA, 0f),
+            preampDb = prefs.getFloat(KEY_FX_PREAMP, 0f),
+            bassDb = prefs.getFloat(KEY_FX_BASS, 0f),
+            trebleDb = prefs.getFloat(KEY_FX_TREBLE, 0f),
+            limiterEnabled = prefs.getBoolean(KEY_FX_LIMITER, true),
+            eqPreset = eqPreset,
+            eqBandsDb = parsedBands
+        ).normalized()
     }
 
     // --- FAVORITES ---

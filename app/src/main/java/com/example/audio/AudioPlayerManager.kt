@@ -15,7 +15,10 @@ import android.os.Build
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import com.example.model.AcousticSpace
+import com.example.model.AudioFxState
 import com.example.model.AutoRotateDirection
+import com.example.model.EqPreset
 import com.example.model.RepeatMode
 import com.example.model.Song
 import com.example.storage.SettingsPreferencesManager
@@ -69,6 +72,8 @@ data class PlayerState(
     val manualPan: Float = 0.0f, // -1.0 (full left) to 1.0 (full right)
     val currentAngleDegrees: Float = 0.0f, // 0 to 360 for UI Radar
     val currentPanValue: Float = 0.0f, // -1.0 to 1.0 for UI meter
+    // 3D Audio DSP & 10-Band Equalizer (Defaults to OFF/Flat)
+    val audioFx: AudioFxState = AudioFxState(),
     // In-memory Favorite song IDs set (session-only)
     val favoriteIds: Set<Long> = emptySet(),
     // Long-Press Fast-Forward (2x speed) & Continuous Rewind states
@@ -90,6 +95,7 @@ class AudioPlayerManager(
     @Volatile
     private var mediaPlayer: MediaPlayer? = null
     private val mediaPlayerLock = Any()
+    private val fxEngine = AudioFxEngine()
     private val releasedPlayers: MutableSet<MediaPlayer> =
         java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap()))
     private val nativeTeardownMutex = Mutex()
@@ -182,6 +188,7 @@ class AudioPlayerManager(
 
     private fun releaseMediaPlayerInstance(oldPlayer: MediaPlayer?) {
         if (oldPlayer == null) return
+        fxEngine.detachPlayer(oldPlayer)
         synchronized(oldPlayer) {
             if (!releasedPlayers.add(oldPlayer)) return
             try { oldPlayer.setOnErrorListener(null) } catch (_: Throwable) {}
@@ -1420,6 +1427,7 @@ class AudioPlayerManager(
             }
 
             val sessionId = try { player.audioSessionId } catch (t: Throwable) { 0 }
+            fxEngine.attachSession(player, sessionId, _state.value.audioFx)
             val shouldAutoStart = autoPlay && isUserInitiatedPlay
             if (shouldAutoStart) {
                 applyPlaybackParams()
@@ -1728,6 +1736,7 @@ class AudioPlayerManager(
                     return@launch
                 }
                 applyPlaybackParams()
+                fxEngine.attachSession(player, sessionId, _state.value.audioFx)
                 val curPan = if (_state.value.autoRotateEnabled) {
                     latestPanValue * _state.value.stereoWidth
                 } else {
@@ -2184,6 +2193,161 @@ class AudioPlayerManager(
         }
     }
 
+    // --- 3D Audio DSP & 10-Band Equalizer Controls ---
+
+    fun restoreAudioFx(fxState: AudioFxState) {
+        val clean = fxState.normalized()
+        _state.update { it.copy(audioFx = clean) }
+        fxEngine.apply(clean)
+        if (clean.enabled && clean.orbitIntensity > 0f) {
+            syncOrbitFromFxIntensity(clean.orbitIntensity)
+        }
+    }
+
+    private fun updateAudioFx(transform: (AudioFxState) -> AudioFxState) {
+        var nextFx: AudioFxState = AudioFxState()
+        _state.update { cur ->
+            nextFx = transform(cur.audioFx).normalized()
+            cur.copy(audioFx = nextFx)
+        }
+        fxEngine.apply(nextFx)
+    }
+
+    private fun syncOrbitFromFxIntensity(intensityPercent: Float) {
+        val clamped = intensityPercent.coerceIn(0f, 100f)
+        if (clamped <= 0.5f) {
+            if (_state.value.autoRotateEnabled && _state.value.audioFx.orbitIntensity <= 0.5f) {
+                setAutoRotateEnabled(false)
+            }
+        } else {
+            // Map 0..100% orbit intensity smoothly to 0.35x..2.6x rotation speed multiplier
+            val mult = (0.35f + (clamped / 100f) * 2.25f).coerceIn(0.2f, 4.0f)
+            _state.update { it.copy(rotationSpeedMultiplier = mult) }
+            if (!_state.value.autoRotateEnabled) {
+                setAutoRotateEnabled(true)
+            }
+        }
+    }
+
+    fun setFxEnabled(enabled: Boolean) {
+        val curSpace = _state.value.audioFx.space
+        if (enabled && curSpace == AcousticSpace.OFF) {
+            selectAcousticSpace(AcousticSpace.HALL)
+            return
+        }
+        updateAudioFx { it.copy(enabled = enabled) }
+        if (!enabled) {
+            if (_state.value.audioFx.orbitIntensity > 0f && _state.value.autoRotateEnabled) {
+                setAutoRotateEnabled(false)
+            }
+        } else if (_state.value.audioFx.orbitIntensity > 0f) {
+            syncOrbitFromFxIntensity(_state.value.audioFx.orbitIntensity)
+        }
+    }
+
+    fun selectAcousticSpace(space: AcousticSpace) {
+        updateAudioFx { it.withSpace(space) }
+        if (space == AcousticSpace.OFF) {
+            setAutoRotateEnabled(false)
+            setStereoWidth(1.0f)
+        } else {
+            syncOrbitFromFxIntensity(space.orbitIntensity)
+            val widthNorm = (space.stereoExpand / 100f).coerceIn(0.2f, 1.0f)
+            setStereoWidth(if (space.stereoExpand >= 100f) 1.0f else widthNorm)
+        }
+    }
+
+    fun setFxStereoExpand(percent: Float) {
+        val clamped = percent.coerceIn(0f, 200f)
+        updateAudioFx {
+            it.copy(
+                enabled = true,
+                space = if (it.space == AcousticSpace.OFF) AcousticSpace.STUDIO else it.space,
+                stereoExpand = clamped
+            )
+        }
+        if (clamped < 100f) {
+            setStereoWidth((clamped / 100f).coerceIn(0.2f, 1.0f))
+        } else {
+            setStereoWidth(1.0f)
+        }
+    }
+
+    fun setFxReverbMix(percent: Float) {
+        val clamped = percent.coerceIn(0f, 100f)
+        updateAudioFx {
+            it.copy(
+                enabled = true,
+                space = if (it.space == AcousticSpace.OFF) AcousticSpace.HALL else it.space,
+                reverbMix = clamped
+            )
+        }
+    }
+
+    fun setFxOrbitIntensity(percent: Float) {
+        val clamped = percent.coerceIn(0f, 100f)
+        updateAudioFx {
+            it.copy(
+                enabled = true,
+                space = if (it.space == AcousticSpace.OFF) AcousticSpace.SURROUND else it.space,
+                orbitIntensity = clamped
+            )
+        }
+        syncOrbitFromFxIntensity(clamped)
+    }
+
+    fun setFxEchoMix(percent: Float) {
+        val clamped = percent.coerceIn(0f, 80f)
+        updateAudioFx {
+            it.copy(
+                enabled = true,
+                space = if (it.space == AcousticSpace.OFF) AcousticSpace.STUDIO else it.space,
+                echoMix = clamped
+            )
+        }
+    }
+
+    fun setFxAquaDepth(percent: Float) {
+        val clamped = percent.coerceIn(0f, 100f)
+        updateAudioFx {
+            it.copy(
+                enabled = true,
+                space = if (it.space == AcousticSpace.OFF) AcousticSpace.AQUATICS else it.space,
+                aquaDepth = clamped
+            )
+        }
+    }
+
+    fun setFxPreampDb(db: Float) {
+        updateAudioFx { it.copy(enabled = true, preampDb = db.coerceIn(-12f, 12f)) }
+    }
+
+    fun setFxBassDb(db: Float) {
+        updateAudioFx { it.copy(enabled = true, bassDb = db.coerceIn(-12f, 12f)) }
+    }
+
+    fun setFxTrebleDb(db: Float) {
+        updateAudioFx { it.copy(enabled = true, trebleDb = db.coerceIn(-12f, 12f)) }
+    }
+
+    fun setFxLimiterEnabled(enabled: Boolean) {
+        updateAudioFx { it.copy(limiterEnabled = enabled) }
+    }
+
+    fun selectEqPreset(preset: EqPreset) {
+        updateAudioFx { it.withEqPreset(preset) }
+    }
+
+    fun setEqBandGain(index: Int, db: Float) {
+        updateAudioFx { it.withEqBand(index, db) }
+    }
+
+    fun resetAudioFx() {
+        updateAudioFx { AudioFxState.FLAT_RESET }
+        setAutoRotateEnabled(false)
+        setStereoWidth(1.0f)
+    }
+
     fun resetSpatialEffects() {
         orbitAngleRad = 0.0f
         latestPanValue = 0.0f
@@ -2195,9 +2359,11 @@ class AudioPlayerManager(
                 manualPan = 0.0f,
                 currentAngleDegrees = 0.0f,
                 currentPanValue = 0.0f,
-                stereoWidth = 1.0f
+                stereoWidth = 1.0f,
+                audioFx = it.audioFx.copy(orbitIntensity = 0f)
             )
         }
+        fxEngine.apply(_state.value.audioFx)
         applyVolumePan(pan = 0.0f, immediate = true)
     }
 
@@ -2215,9 +2381,11 @@ class AudioPlayerManager(
                 stereoWidth = 1.0f,
                 manualPan = 0.0f,
                 currentAngleDegrees = 0.0f,
-                currentPanValue = 0.0f
+                currentPanValue = 0.0f,
+                audioFx = AudioFxState.FLAT_RESET
             )
         }
+        fxEngine.apply(AudioFxState.FLAT_RESET)
         applyVolumePan(pan = 0.0f, immediate = true)
         withActivePlayer { it.setVolume(1.0f, 1.0f) }
     }
@@ -2319,6 +2487,12 @@ class AudioPlayerManager(
 
                     // Audio Parameter Smoothing (De-zippering) execution
                     performDezipperingStep()
+
+                    // Aquatics submerged low-pass LFO modulation (internally throttled)
+                    fxEngine.tickAquaLfo(
+                        dtSec = ORBIT_UPDATE_INTERVAL_MS / 1000.0f,
+                        isPlaying = currentState.isPlaying
+                    )
 
                 } catch (t: Throwable) {
                     Log.w(TAG, "Error in 360 rotation tick: ${t.message}")
@@ -2478,6 +2652,7 @@ class AudioPlayerManager(
 
     fun applyAllEffects() {
         applyPlaybackParams()
+        fxEngine.apply(_state.value.audioFx)
     }
 
     fun release() {
@@ -2496,6 +2671,7 @@ class AudioPlayerManager(
             activeReleaseJob?.cancel()
             activeReleaseJob = null
         } catch (_: Throwable) {}
+        fxEngine.release()
         val oldPlayer = detachCurrentPlayer()
         releaseMediaPlayerInstance(oldPlayer)
         try {

@@ -1751,6 +1751,11 @@ fun MainScreen(
                         AppTab.SPATIAL_3D -> {
                             SpatialScreen(
                                 playerState = uiState.playerState,
+                                initialSubScreen = if (uiState.selectedTab == AppTab.EQUALIZER) {
+                                    com.example.ui.screens.SpatialSubScreen.EQUALIZER_10
+                                } else {
+                                    com.example.ui.screens.SpatialSubScreen.STUDIO_3D
+                                },
                                 onNavigateBack = {
                                     if (uiState.playerState.currentSong != null) {
                                         viewModel.selectTab(AppTab.NOW_PLAYING)
@@ -1767,6 +1772,20 @@ fun MainScreen(
                                 onSetStereoWidth = { viewModel.setStereoWidth(it) },
                                 onToggleRandomRotation = { viewModel.setRandomRotationEnabled(it) },
                                 onSetManualPan = { viewModel.setManualPan(it) },
+                                onSetFxEnabled = { viewModel.setFxEnabled(it) },
+                                onSelectAcousticSpace = { viewModel.selectAcousticSpace(it) },
+                                onSetFxStereoExpand = { viewModel.setFxStereoExpand(it) },
+                                onSetFxReverbMix = { viewModel.setFxReverbMix(it) },
+                                onSetFxOrbitIntensity = { viewModel.setFxOrbitIntensity(it) },
+                                onSetFxEchoMix = { viewModel.setFxEchoMix(it) },
+                                onSetFxAquaDepth = { viewModel.setFxAquaDepth(it) },
+                                onSetFxPreampDb = { viewModel.setFxPreampDb(it) },
+                                onSetFxBassDb = { viewModel.setFxBassDb(it) },
+                                onSetFxTrebleDb = { viewModel.setFxTrebleDb(it) },
+                                onSetFxLimiterEnabled = { viewModel.setFxLimiterEnabled(it) },
+                                onSelectEqPreset = { viewModel.selectEqPreset(it) },
+                                onSetEqBandGain = { idx, db -> viewModel.setEqBandGain(idx, db) },
+                                onResetAudioFx = { viewModel.resetAudioFx() },
                                 orbitTelemetryFlow = viewModel.orbitTelemetry
                             )
                         }

@@ -21,7 +21,9 @@ import com.example.audio.SampleAudioGenerator
 import com.example.data.DeviceDeleteResult
 import com.example.data.SongRepository
 import com.example.database.AppDatabase
+import com.example.model.AcousticSpace
 import com.example.model.AppButtonStyleSettings
+import com.example.model.EqPreset
 import com.example.model.NavPillSettings
 import com.example.model.OrbitalWaveSettings
 import com.example.model.AppNaturalTheme
@@ -657,6 +659,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         )
         playerManager.setPlaybackSpeed(prefsManager.loadPlaybackSpeed())
         playerManager.setPlaybackPitch(prefsManager.loadPlaybackPitch())
+        playerManager.restoreAudioFx(prefsManager.loadAudioFx())
         playerManager.warmUpEngine()
     }
 
@@ -1608,9 +1611,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setStereoWidth(width: Float) = playerManager.setStereoWidth(width)
     fun setManualPan(pan: Float) = playerManager.setManualPan(pan)
 
-    fun resetSpatialEffects() = playerManager.resetSpatialEffects()
-    fun resetAudioSettings() = playerManager.resetAudioSettings()
-    fun saveAllSettingsNow() = prefsManager.saveSpatial(playerManager.state.value)
+    // --- 3D Audio DSP & 10-Band EQ Delegates ---
+    private fun persistFx() = prefsManager.saveAudioFx(playerManager.state.value.audioFx)
+    fun setFxEnabled(enabled: Boolean) { playerManager.setFxEnabled(enabled); persistFx() }
+    fun selectAcousticSpace(space: AcousticSpace) { playerManager.selectAcousticSpace(space); persistFx(); prefsManager.saveSpatial(playerManager.state.value) }
+    fun setFxStereoExpand(percent: Float) { playerManager.setFxStereoExpand(percent); persistFx() }
+    fun setFxReverbMix(percent: Float) { playerManager.setFxReverbMix(percent); persistFx() }
+    fun setFxOrbitIntensity(percent: Float) { playerManager.setFxOrbitIntensity(percent); persistFx(); prefsManager.saveSpatial(playerManager.state.value) }
+    fun setFxEchoMix(percent: Float) { playerManager.setFxEchoMix(percent); persistFx() }
+    fun setFxAquaDepth(percent: Float) { playerManager.setFxAquaDepth(percent); persistFx() }
+    fun setFxPreampDb(db: Float) { playerManager.setFxPreampDb(db); persistFx() }
+    fun setFxBassDb(db: Float) { playerManager.setFxBassDb(db); persistFx() }
+    fun setFxTrebleDb(db: Float) { playerManager.setFxTrebleDb(db); persistFx() }
+    fun setFxLimiterEnabled(enabled: Boolean) { playerManager.setFxLimiterEnabled(enabled); persistFx() }
+    fun selectEqPreset(preset: EqPreset) { playerManager.selectEqPreset(preset); persistFx() }
+    fun setEqBandGain(index: Int, db: Float) { playerManager.setEqBandGain(index, db); persistFx() }
+    fun resetAudioFx() { playerManager.resetAudioFx(); persistFx(); prefsManager.saveSpatial(playerManager.state.value) }
+
+    fun resetSpatialEffects() { playerManager.resetSpatialEffects(); persistFx() }
+    fun resetAudioSettings() { playerManager.resetAudioSettings(); persistFx() }
+    fun saveAllSettingsNow() {
+        prefsManager.saveSpatial(playerManager.state.value)
+        persistFx()
+    }
     fun resetAllSettings() {
         prefsManager.resetAllSettings()
         setSmartShuffleEnabled(true)
